@@ -1,6 +1,9 @@
-# goisam
+# Disseny de goisam
 
-Motor d'emmagatzematge embegut en Go, amb un format de fitxer propi.
+Base de dades embeguda per a Go: taules amb índexs i transaccions en un sol fitxer.
+Aquest document és per a qui en modifica el codi: les decisions preses, el que cada
+capa espera de les altres i com es prova. Per fer-la servir hi ha la [guia](docs/README.md).
+
 Mòdul: `github.com/jncss/goisam`.
 
 ## Objectius
@@ -9,7 +12,7 @@ Mòdul: `github.com/jncss/goisam`.
   `pager.ErrLocked`); amb `Options.Shared`, de diversos de la mateixa màquina.
 - **Un sol fitxer** amb dades i índexs dins el mateix espai de pàgines.
 - **Registres de mida variable**, amb esquema opcional de camps tipats.
-- API amb **cursors explícits** (sense l'estat ocult de "registre actual").
+- API amb **cursors explícits**, sense cap estat ocult de "registre actual".
 - **Molt fàcil de programar**: la interfície principal són estructures Go amb tags
   (`OpenStore`).
 

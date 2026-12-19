@@ -32,7 +32,7 @@ func pages(t *testing.T) []string {
 	if err != nil || len(files) < 11 {
 		t.Fatal(files, err)
 	}
-	return append(files, "../README.md", "../examples/botiga/README.md")
+	return append(files, "../README.md", "../DISSENY.md", "../examples/botiga/README.md")
 }
 
 func blocks(t *testing.T, page string) []block {
