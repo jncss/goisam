@@ -29,6 +29,30 @@ type Store[T any] struct {
 	m  *model
 }
 
+// Validator és una estructura que sap si es pot desar. Si T o *T ho és, Insert,
+// Update, Upsert i Query.Update criden Validate abans de desar cada registre. Si
+// retorna un error, no es desa, i l'error és també ErrInvalid.
+//
+// Amb un receptor punter, Validate també pot arreglar el registre, per exemple
+// traient espais. Un camp serial encara val zero. No ha de fer servir la base de
+// dades. En llegir no es crida.
+//
+// Si la signatura no és exactament aquesta, el mètode no es crida. Ho comprova el
+// compilador amb:
+//
+//	var _ goisam.Validator = (*Client)(nil)
+type Validator interface{ Validate() error }
+
+// validate crida el Validate de rec, que és un *T, si en té.
+func validate(rec any) error {
+	if v, ok := rec.(Validator); ok {
+		if err := v.Validate(); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+	}
+	return nil
+}
+
 // OpenStore obre la taula name per desar-hi estructures T, i la crea si no
 // existeix.
 //
@@ -255,15 +279,21 @@ func (m *model) replace(t *Table, v reflect.Value) error {
 	return nil
 }
 
-// write aplica f a cada registre dins d'una sola transacció. Si la transacció
-// és pròpia i falla, torna a posar a zero els serials que s'havien assignat.
+// write valida tots els registres i després aplica f a cadascun dins d'una sola
+// transacció. Si la transacció és pròpia i falla, torna a posar a zero els serials
+// que s'havien assignat.
 func (s *Store[T]) write(recs []*T, f func(t *Table, v reflect.Value) error) error {
+	for i, r := range recs {
+		if r == nil {
+			return fmt.Errorf("%w: el registre %d és nil", ErrRow, i)
+		}
+		if err := validate(r); err != nil {
+			return err
+		}
+	}
 	var assigned []reflect.Value
 	err := s.run(s.db.Update, func(t *Table) error {
-		for i, r := range recs {
-			if r == nil {
-				return fmt.Errorf("%w: el registre %d és nil", ErrRow, i)
-			}
+		for _, r := range recs {
 			v := reflect.ValueOf(r).Elem()
 			field, auto := s.m.serialField(v)
 			if err := f(t, v); err != nil {
@@ -639,7 +669,10 @@ func (q Query[T]) Update(f func(*T)) (int, error) {
 			}
 		}
 		f(rec)
-		after, err := m.key(v)
+		if err := validate(rec); err != nil {
+			return err
+		}
+		after, err := m.key(v) // Validate també la podria haver canviat
 		if err != nil {
 			return err
 		}

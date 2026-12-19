@@ -23,6 +23,7 @@ default:
 | `ErrDuplicate` | La clau primària o un valor `unique` ja hi són |
 | `ErrNoRef` | Un camp [`ref`](06-relacions.md#referències) diu un registre que no existeix |
 | `ErrInUse` | No es pot esborrar: altres registres hi fan referència sense [`cascade`](06-relacions.md#esborrar-en-cascada) |
+| `ErrInvalid` | El [`Validate`](03-registres.md#validar-abans-de-desar) del registre ha retornat un error |
 | `ErrBusy` | S'ha esperat massa per escriure |
 | `ErrLocked` | Un altre procés té el fitxer obert |
 

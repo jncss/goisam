@@ -108,6 +108,10 @@ var (
 	// és de la transacció. Cal passar-l'hi amb With.
 	ErrNeedWith = errors.New("goisam: dins d'un Update cal fer servir la seva transacció (vegeu With)")
 
+	// ErrInvalid indica que el mètode Validate del registre ha retornat un error,
+	// que també es pot comprovar amb errors.Is o errors.As. Vegeu Validator.
+	ErrInvalid = errors.New("goisam: registre no vàlid")
+
 	// ErrCorrupt indica que el fitxer està malmès, sigui quina sigui la capa
 	// que ho ha detectat.
 	ErrCorrupt = errors.New("goisam: fitxer corrupte")

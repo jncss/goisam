@@ -125,4 +125,108 @@ if errors.Is(err, goisam.ErrDuplicate) {
 }
 ```
 
+## Validar abans de desar
+
+Si l'estructura té un mètode `Validate() error`, goisam el crida abans de desar cada
+registre, i no el desa si retorna un error. Així la regla és en un sol lloc:
+
+```go
+package main
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/jncss/goisam"
+)
+
+type Producte struct {
+	Codi string `goisam:"codi,key"`
+	Nom  string `goisam:"nom"`
+	Preu int64  `goisam:"preu"` // en cèntims
+}
+
+var ErrPreu = errors.New("el preu no pot ser negatiu")
+
+func (p *Producte) Validate() error {
+	p.Nom = strings.TrimSpace(p.Nom) // també pot arreglar el registre
+	if p.Nom == "" {
+		return fmt.Errorf("el producte %q no té nom", p.Codi)
+	}
+	if p.Preu < 0 {
+		return ErrPreu
+	}
+	return nil
+}
+
+// El compilador comprova que la signatura sigui la bona.
+var _ goisam.Validator = (*Producte)(nil)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	dir, err := os.MkdirTemp("", "productes")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	db, err := goisam.Open(filepath.Join(dir, "productes.db"), nil)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	productes, err := goisam.OpenStore[Producte](db, "productes")
+	if err != nil {
+		return err
+	}
+
+	if err := productes.Insert(&Producte{"A1", "  Cadira ", 4950}); err != nil {
+		return err
+	}
+	p, err := productes.Get("A1")
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%q\n", p.Nom)
+
+	err = productes.Insert(&Producte{"A2", "", 100})
+	fmt.Println(err)
+	fmt.Println(errors.Is(err, goisam.ErrInvalid))
+
+	// També en una consulta: no en modifica cap.
+	_, err = productes.By("").Update(func(p *Producte) { p.Preu -= 5000 })
+	fmt.Println(errors.Is(err, ErrPreu))
+	return nil
+}
+```
+
+Escriu:
+
+```text
+"Cadira"
+goisam: registre no vàlid: el producte "A2" no té nom
+true
+true
+```
+
+- Es crida a `Insert`, `Update`, `Upsert` i l'`Update` d'una consulta. Si es desen
+  diversos registres alhora, `Insert`, `Update` i `Upsert` els validen tots abans de
+  desar-ne cap.
+- No es crida en llegir ni en esborrar, i els registres que ja hi havia no es
+  revisen. Tampoc amb les [taules sense estructures](10-taules-dinamiques.md) ni amb
+  `goisam load`.
+- En inserir, un camp `serial` encara val 0.
+- No hi feu servir la base de dades. Per comprovar que un altre registre existeix hi
+  ha les [referències](06-relacions.md#referències).
+- Si ve d'una estructura incrustada, també es crida, tret que la vostra en tingui un
+  de propi: llavors l'heu de cridar vosaltres.
+
 Següent: [Consultes](04-consultes.md).

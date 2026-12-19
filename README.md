@@ -35,6 +35,7 @@ n, err := clients.Where(func(c *Client) bool { return c.NIF == nil }).Delete()
 
 - **Estructures amb tags**: claus compostes, numeració automàtica, índexs, valors
   únics, `nil`, JSON i [referències](docs/06-relacions.md#referències) entre taules. Si canvieu l'estructura, la taula s'adapta sola.
+- **Validació**: un mètode `Validate` a l'estructura decideix què es pot desar.
 - **Consultes** per índex, per rang, amb filtres i amb qualsevol ordre.
 - **Transaccions**: es fa tot o res, i els que llegeixen no esperen mai els que
   escriuen. [`OpenAll`](docs/05-transaccions.md#sense-with-openall) hi posa totes les

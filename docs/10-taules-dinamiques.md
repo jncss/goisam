@@ -5,7 +5,8 @@ qualsevol fitxer), es pot treballar directament amb les taules. Un registre és 
 llista de valors, en l'ordre dels camps.
 
 **Per a un programa normal és millor `OpenStore`.** Les taules són les mateixes: es
-poden fer servir totes dues maneres alhora.
+poden fer servir totes dues maneres alhora. Però aquí no es crida el
+[`Validate`](03-registres.md#validar-abans-de-desar) de cap estructura.
 
 ## Un exemple complet
 
