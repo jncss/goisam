@@ -87,6 +87,24 @@ els canvis encara no confirmats.
 Hi ha un sol escriptor alhora i tants lectors com calgui (`db.View`), que no es
 bloquegen entre ells. Només un procés pot tenir el fitxer obert.
 
+Un `db.View` llarg reté l'espai que alliberen les escriptures mentre dura: el
+fitxer creix i els commits s'alenteixen. Convé que siguin curts.
+
+## Velocitat
+
+Cada commit espera el disc, i és això el que mana: val la pena agrupar les
+escriptures. Mesurat en un SSD NVMe i btrfs, registres petits i un índex:
+
+| Operació | Registres per segon |
+|---|---|
+| Inserir, 1 per commit | 370 |
+| Inserir, 100 per commit | 30.000 |
+| Inserir, 200.000 en un commit | 440.000 |
+| `Get` aleatori | 180.000 |
+| Recórrer tota la taula | 2.800.000 |
+
+Per repetir-ho: `TMPDIR=$HOME go test -run xxx -bench Disc .`
+
 ## Canvis a l'estructura
 
 `OpenStore` adapta la taula: afegeix els camps nous (amb el valor zero als

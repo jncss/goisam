@@ -54,7 +54,8 @@ Cap pas pendent decidit.
 - `ReadTx.Read` retorna un `[]byte` **immutable** compartit amb la cache: no el modifiquis.
 - Els buffers de `WriteTx.Alloc` es poden modificar fins al `Commit`; després són immutables.
 - Només una pàgina amb `WriteTx.IsDirty(id)` es pot modificar in-place; la resta s'ha de copiar.
-- Una pàgina alliberada per la transacció T només es reutilitza quan cap lector amb txid < T és viu.
+- Una pàgina alliberada per la transacció T només es reutilitza quan cap lector amb txid < T és viu. Excepció: la cadena de la llista de lliures antiga (`oldFreelist`), que cap lector llegeix, es reutilitza a la transacció següent; si esperés els lectors, el fitxer creixeria exponencialment.
+- Cada commit reescriu tota la llista de lliures: el cost és proporcional a les pàgines lliures o pendents (uns 0,5 ms amb 50.000). No s'ha d'ordenar al commit; ho fa `loadFreelist`.
 - Amb una `WriteTx` oberta, `BeginWrite()` i `Close()` esperen com a màxim `BusyTimeout` i llavors donen `ErrBusy` (al pager, 0 = sense límit). `Stats()` no espera mai: dona els comptadors publicats per l'últim escriptor, coherents amb `TxID`.
 - Si `fsync` falla, el pager queda en `ErrFailed` i s'ha de tancar i reobrir.
 - Els **primers 4 bytes** de cada pàgina (`PageHeader`) són del pager: hi posa el checksum al `Commit`. La capa superior no els ha de fer servir.
@@ -115,6 +116,7 @@ Cap pas pendent decidit.
 
 - Idioma dels comentaris, errors i missatges: **català**.
 - Tests: `go test ./...`. Abans de donar res per bo: `go vet ./...` i `go test -race ./...`.
+- Velocitat amb disc real: `TMPDIR=$HOME go test -run xxx -bench Disc .` (`/tmp` sol ser memòria). Els tests que fan créixer el fitxer han de tenir un límit de pàgines.
 - Fuzzing: `go test ./keyenc -run xxx -fuzz FuzzBytes -fuzztime 30s`.
 - Cada capa nova s'ha de validar com les anteriors: tests unitaris + **test amb model aleatori** contra un model simple en memòria + **caigudes simulades** (restaurar la meta-page antiga després d'un commit). Per comprovar que els tests serveixen, trenca el codi a propòsit (mutació) i verifica que algun test falla.
 - Si un test pot quedar-se penjat amb una `WriteTx` oberta, assegura un `Rollback` automàtic amb `t.Cleanup`.

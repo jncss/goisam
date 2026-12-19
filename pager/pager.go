@@ -82,6 +82,10 @@ const (
 	version  = 2
 	metaSize = 52
 	flHeader = 16
+
+	// oldFreelist és la clau de Pager.pending per a la cadena de lliures de la
+	// meta anterior. Cap transacció que alliberi pàgines té el txid 0.
+	oldFreelist = 0
 )
 
 var (
@@ -413,6 +417,7 @@ func (p *Pager) loadFreelist() error {
 		p.flPages = append(p.flPages, id)
 		id = PageID(le.Uint64(buf[8:]))
 	}
+	slices.Sort(p.free)
 	all := append(slices.Clone(p.free), p.flPages...)
 	slices.Sort(all)
 	for i := 1; i < len(all); i++ {
@@ -611,6 +616,7 @@ func (p *Pager) BeginWrite() (*WriteTx, error) {
 	p.mu.Unlock()
 
 	// Una pàgina alliberada per la tx T només és visible per a lectors < T.
+	// oldFreelist passa sempre, hi hagi els lectors que hi hagi.
 	for txid, ids := range p.pending {
 		if !hasReaders || txid <= minR {
 			p.free = append(p.free, ids...)
@@ -771,8 +777,16 @@ func (t *WriteTx) commit() error {
 	for k, v := range p.pending {
 		newPending[k] = v
 	}
-	if cur := append(slices.Clone(t.freed), p.flPages...); len(cur) > 0 {
-		newPending[txid] = cur
+	if len(t.freed) > 0 {
+		newPending[txid] = t.freed
+	}
+	// La cadena antiga només la necessita la meta anterior, per si aquest
+	// commit queda a mitges: cap lector la llegeix, i la transacció següent ja
+	// la pot reutilitzar. Si hagués d'esperar els lectors, amb un de llarg cada
+	// commit deixaria pendent una cadena sencera i el fitxer creixeria
+	// exponencialment.
+	if len(p.flPages) > 0 {
+		newPending[oldFreelist] = p.flPages
 	}
 	pendingCount := 0
 	for _, v := range newPending {
@@ -800,7 +814,8 @@ func (t *WriteTx) commit() error {
 	for _, v := range newPending {
 		ids = append(ids, v...)
 	}
-	slices.Sort(ids)
+	// Es desen sense ordenar: amb moltes pàgines lliures, fer-ho a cada commit
+	// és el més car de tot. Les ordena loadFreelist.
 
 	// El fitxer ha de cobrir totes les pàgines abans d'escriure.
 	if need := int64(numPages) * ps; need > p.fileSize {
