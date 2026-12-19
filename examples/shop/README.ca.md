@@ -31,6 +31,7 @@ carpeta ha d'existir.
 | No repetir correus, però deixar-ne de buits | `*string` amb `unique:text` | `Client` |
 | Avisar del que està mal omplert | `Validate` i un tipus d'error propi (`Notice`) | `saveClient` |
 | Saber quin camp és repetit | `goisam.ConflictError` | `saveClient` |
+| Canviar un client sense perdre el que el formulari no té | `Modify` | `editClient` |
 | Desar la factura i les línies, o res | `Update` | `Bill` |
 | No esborrar un client que té factures | `ref` i `ErrInUse` | `deleteClient` |
 | Esborrar les línies amb la factura | `ref=invoices:cascade` | `Line` |

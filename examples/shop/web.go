@@ -187,17 +187,18 @@ func (s *web) editClient(w http.ResponseWriter, r *http.Request) error {
 		}
 		return show(w, http.StatusOK, "clientform", clientForm{Client: c})
 	}
-	// It is read and saved in the same transaction: the fields that the form does
-	// not have are kept, even if somebody else changes them at the same time.
+	// The form is read before Modify: while a slow browser sends it, nobody else
+	// could write.
+	if err := r.ParseForm(); err != nil {
+		return err
+	}
+	// The fields that the form does not have are kept, even if somebody else
+	// changes them at the same time.
 	var c Client
-	err = s.b.Update(func(b *Shop) error {
-		var err error
-		if c, err = b.Clients.Get(id); err != nil {
-			return err
-		}
-		readClient(r, &c)
-		return b.Clients.Update(&c)
-	})
+	err = s.b.Clients.Modify(func(saved *Client) {
+		readClient(r, saved)
+		c = *saved // to show it again if it is not valid
+	}, id)
 	return saveClient(w, r, &c, err)
 }
 

@@ -12,7 +12,7 @@ l'ordre. Cada pàgina es pot llegir sola.
 |---|---|
 | [1. Primers passos](01-first-steps.md) | Instal·lar-lo i un primer programa complet |
 | [2. Estructures i tags](02-structs.md) | Claus, índexs, tipus, `nil`, JSON i què passa en canviar l'estructura |
-| [3. Desar i llegir registres](03-records.md) | `Insert`, `Get`, `Update`, `Upsert`, `Delete`, i validar amb `Validate` |
+| [3. Desar i llegir registres](03-records.md) | `Insert`, `Get`, `Update`, `Modify`, `Upsert`, `Delete`, i validar amb `Validate` |
 | [4. Consultes](04-queries.md) | Cercar per índex, per rang, filtrar, ordenar, modificar i esborrar en bloc |
 | [5. Transaccions](05-transactions.md) | Agrupar operacions, `OpenAll`, goroutines i què és `With` |
 | [6. Relacionar taules](06-relations.md) | Referències entre taules, i un exemple sencer amb clients, factures i línies |

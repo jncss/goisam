@@ -6,6 +6,7 @@
 |---|---|---|
 | `Insert` | `ErrDuplicate` | Lo añade |
 | `Update` | Lo sustituye | `ErrNotFound` |
+| `Modify` | Lo cambia | `ErrNotFound` |
 | `Upsert` | Lo sustituye | Lo añade |
 | `Delete` | Lo borra, o `ErrInUse` si otro le hace [referencia](06-relations.md#referencias) | `ErrNotFound` |
 | `Get` | Lo devuelve | `ErrNotFound` |
@@ -61,6 +62,19 @@ line, err := lines.Get(invoiceID, 1)
 
 ## Modificar
 
+Para cambiar algo de un registro que ya está guardado, lo mejor es `Modify`. Lo lee, se lo da
+a la función y lo guarda tal como ella lo deja:
+
+```go
+err := clients.Modify(func(c *Client) { c.City = "Olot" }, 7)
+```
+
+Nadie más lo puede cambiar mientras tanto, así que no se pierde ningún cambio de otra
+goroutine. La función no debe usar la base de datos. Si tiene que mirar alguna otra cosa, o
+poder echarse atrás, hazlo en [una transacción](05-transactions.md).
+
+`Update` sustituye el registro entero. Sirve para cuando ya lo tienes completo:
+
 ```go
 c, err := clients.Get(7)
 if err != nil {
@@ -70,19 +84,11 @@ c.City = "Olot"
 err = clients.Update(&c)
 ```
 
-`Update` sustituye el registro entero. Por eso hay que leerlo primero: si hicieras
-uno nuevo con solo el ID y la ciudad, los demás campos quedarían a cero.
+Si hicieras uno nuevo con solo el ID y la ciudad, los demás campos quedarían a cero. Y si otra
+goroutine modificara el mismo cliente entre el `Get` y el `Update`, se perdería su cambio.
 
-Entre el `Get` y el `Update`, otra goroutine podría haber modificado el mismo
-cliente, y se perdería su cambio. Si puede pasar, hazlo en
-[una transacción](05-transactions.md), o con una consulta, que ya lo es:
-
-```go
-_, err := clients.By("").Eq(7).Update(func(c *Client) { c.City = "Olot" })
-```
-
-La clave primaria no se puede modificar. Hay que borrar el registro e insertar
-otro, dentro de una transacción.
+La clave primaria no se puede modificar: `Modify` da `ErrBadRow`. Hay que borrar el registro e
+insertar otro, dentro de una transacción.
 
 ## Insertar o modificar
 
@@ -222,7 +228,7 @@ true
 true
 ```
 
-- Se llama en `Insert`, `Update`, `Upsert` y el `Update` de una consulta. Si se guardan
+- Se llama en `Insert`, `Update`, `Modify`, `Upsert` y el `Update` de una consulta. Si se guardan
   varios registros a la vez, `Insert`, `Update` y `Upsert` los validan todos antes de
   guardar ninguno.
 - No se llama al leer ni al borrar, y los registros que ya existían no se

@@ -12,7 +12,7 @@ the order. Each page can also be read on its own.
 |---|---|
 | [1. First steps](01-first-steps.md) | Installing it and a first complete program |
 | [2. Structs and tags](02-structs.md) | Keys, indexes, types, `nil`, JSON and what happens when the struct changes |
-| [3. Saving and reading records](03-records.md) | `Insert`, `Get`, `Update`, `Upsert`, `Delete`, and validating with `Validate` |
+| [3. Saving and reading records](03-records.md) | `Insert`, `Get`, `Update`, `Modify`, `Upsert`, `Delete`, and validating with `Validate` |
 | [4. Queries](04-queries.md) | Searching by index, by range, filtering, sorting, modifying and deleting in bulk |
 | [5. Transactions](05-transactions.md) | Grouping operations, `OpenAll`, goroutines and what `With` is |
 | [6. Relating tables](06-relations.md) | References between tables, and a full example with clients, invoices and lines |

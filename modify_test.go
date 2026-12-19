@@ -6,7 +6,9 @@ import (
 	"maps"
 	"math"
 	"math/rand"
+	"reflect"
 	"slices"
+	"sync"
 	"testing"
 )
 
@@ -36,6 +38,64 @@ func TestQueryUpdate(t *testing.T) {
 		t.Fatal(n)
 	}
 	must(t, s.db.Check())
+}
+
+func TestModify(t *testing.T) {
+	s := clientStore(t)
+	must(t, s.Modify(func(c *client) { c.City = "Olot"; c.Age++ }, 1))
+	want := client{ID: 1, Name: "Carla", City: "Olot", TaxID: ptr("C"), Age: 31}
+	if c, err := s.Get(1); err != nil || !reflect.DeepEqual(c, want) {
+		t.Fatalf("%+v, %v", c, err)
+	}
+	if got := names(t, s.By("city_name").Eq("Olot")); got != "C" {
+		t.Fatal(got)
+	}
+	never := func(*client) { t.Error("it must not be called") }
+	wantErr(t, s.Modify(never, 99), ErrNotFound)
+	wantErr(t, s.Modify(never, "x"), ErrKeyType)
+	if s.Modify(never) == nil || s.Modify(never, 1, 2) == nil {
+		t.Error("the whole key is needed, and nothing else")
+	}
+	wantErr(t, s.Modify(func(c *client) { c.ID = 2 }, 1), ErrBadRow)
+	wantErr(t, s.Modify(func(c *client) { c.TaxID = ptr("C") }, 2), ErrDuplicate)
+	if c := must2(s.Get(2)); c.Name != "Bernat" || c.TaxID != nil {
+		t.Fatal(c)
+	}
+
+	// Within a transaction it sees what has been done, and it is undone with it.
+	boom := errors.New("boom")
+	wantErr(t, s.db.Update(func(tx *Tx) error {
+		in := s.With(tx)
+		must(t, in.Modify(func(c *client) { c.Age = 1 }, 1))
+		must(t, in.Modify(func(c *client) { c.Age++ }, 1))
+		if c := must2(in.Get(1)); c.Age != 2 {
+			t.Error(c.Age)
+		}
+		wantErr(t, s.Modify(never, 1), ErrNeedWith)
+		return boom
+	}), boom)
+	wantErr(t, s.db.View(func(tx *Tx) error { return s.With(tx).Modify(func(*client) {}, 1) }), ErrReadOnly)
+	if c := must2(s.Get(1)); c.Age != 31 {
+		t.Fatal(c.Age)
+	}
+
+	// No change is lost with many goroutines.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				if err := s.Modify(func(c *client) { c.Age++ }, 1); err != nil {
+					t.Error(err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if c := must2(s.Get(1)); c.Age != 431 {
+		t.Fatal(c.Age)
+	}
 }
 
 func TestQueryUpdateIsAllOrNothing(t *testing.T) {

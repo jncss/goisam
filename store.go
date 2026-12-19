@@ -31,8 +31,8 @@ type Store[T any] struct {
 }
 
 // Validator is a struct that knows whether it can be saved. If T or *T is one,
-// Insert, Update, Upsert and Query.Update call Validate before saving each
-// record. If it returns an error, the record is not saved, and the error is
+// Insert, Update, Modify, Upsert and Query.Update call Validate before saving
+// each record. If it returns an error, the record is not saved, and the error is
 // also ErrInvalid.
 //
 // With a pointer receiver, Validate can also fix the record, for example by
@@ -335,6 +335,32 @@ func (s *Store[T]) Insert(recs ...*T) error { return s.write(recs, s.m.insert) }
 // Update replaces the records that have the same primary key. If any is not
 // there, it returns ErrNotFound.
 func (s *Store[T]) Update(recs ...*T) error { return s.write(recs, s.m.replace) }
+
+// Modify calls f with the record that has this primary key and saves it as f
+// leaves it, or returns ErrNotFound:
+//
+//	err := clients.Modify(func(c *Client) { c.City = "Olot" }, 7)
+//
+// Nobody can change the record between reading it and saving it, so no change
+// of another goroutine is lost. f cannot change the primary key (ErrBadRow) or
+// use the database.
+func (s *Store[T]) Modify(f func(*T), key ...any) error {
+	key, err := s.m.args("", key)
+	if err != nil {
+		return err
+	}
+	return s.run(s.db.Update, func(t *Table) error {
+		row, err := t.Get(key...)
+		if err != nil {
+			return err
+		}
+		rec := new(T)
+		if err := s.m.toStruct(t, row, reflect.ValueOf(rec).Elem()); err != nil {
+			return err
+		}
+		return change(s.m, t, rec, f)
+	})
+}
 
 // Upsert replaces the records that are already there and inserts the others.
 func (s *Store[T]) Upsert(recs ...*T) error {
@@ -683,39 +709,40 @@ func (q Query[T]) Count() (int, error) {
 // repeated even for a moment: to add 1 to a unique field, start with the
 // largest.
 func (q Query[T]) Update(f func(*T)) (int, error) {
-	m := q.s.m
-	update := func(t *Table, rec *T) error {
-		v := reflect.ValueOf(rec).Elem()
-		before, err := m.key(v)
-		if err != nil {
-			return err
-		}
-		for i, k := range before {
-			if b, ok := k.([]byte); ok {
-				before[i] = bytes.Clone(b) // f could modify it
-			}
-		}
-		f(rec)
-		if err := validate(rec); err != nil {
-			return err
-		}
-		after, err := m.key(v) // Validate could have changed it too
-		if err != nil {
-			return err
-		}
-		if !slices.EqualFunc(before, after, sameValue) {
-			return fmt.Errorf("%w: Update cannot change the primary key (%v to %v)", ErrBadRow, before, after)
-		}
-		return m.replace(t, v)
-	}
 	return q.modify(func(t *Table, recs []*T) error {
 		for _, rec := range recs {
-			if err := update(t, rec); err != nil {
+			if err := change(q.s.m, t, rec, f); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// change calls f with a record that has just been read and saves it.
+func change[T any](m *model, t *Table, rec *T, f func(*T)) error {
+	v := reflect.ValueOf(rec).Elem()
+	before, err := m.key(v)
+	if err != nil {
+		return err
+	}
+	for i, k := range before {
+		if b, ok := k.([]byte); ok {
+			before[i] = bytes.Clone(b) // f could modify it
+		}
+	}
+	f(rec)
+	if err := validate(rec); err != nil {
+		return err
+	}
+	after, err := m.key(v) // Validate could have changed it too
+	if err != nil {
+		return err
+	}
+	if !slices.EqualFunc(before, after, sameValue) {
+		return fmt.Errorf("%w: the primary key cannot be changed (%v to %v)", ErrBadRow, before, after)
+	}
+	return m.replace(t, v)
 }
 
 // Delete deletes the records of the query and returns how many there were. It

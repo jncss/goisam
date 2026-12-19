@@ -70,7 +70,7 @@ Salen enseguida, la primera vez que se ejecuta aquel código:
 | `ErrNeedWith` | Dentro de un `Update` falta un [`With(tx)`](05-transactions.md#usa-siempre-with), o la `tx` es de otro fichero |
 | `ErrNoIndex` | `By` con un índice que no existe |
 | `ErrKeyType` | Se busca un valor de un tipo que no es el del campo |
-| `ErrBadRow` | El registro no se puede guardar, o `Query.Update` ha cambiado su clave primaria |
+| `ErrBadRow` | El registro no se puede guardar, o `Modify` o `Query.Update` han cambiado su clave primaria |
 | `ErrSumOverflow` | El resultado de `Sum` o `GroupBy` no cabe en el tipo de los valores |
 | `ErrReadOnly` | Se intenta escribir dentro de un `View` |
 | `ErrTxDone`, `ErrClosed` | Se usa una transacción acabada o una base de datos cerrada |

@@ -6,6 +6,7 @@
 |---|---|---|
 | `Insert` | `ErrDuplicate` | Adds it |
 | `Update` | Replaces it | `ErrNotFound` |
+| `Modify` | Changes it | `ErrNotFound` |
 | `Upsert` | Replaces it | Adds it |
 | `Delete` | Deletes it, or `ErrInUse` if another one has a [reference](06-relations.md#references) to it | `ErrNotFound` |
 | `Get` | Returns it | `ErrNotFound` |
@@ -61,6 +62,19 @@ line, err := lines.Get(invoiceID, 1)
 
 ## Modifying
 
+To change something in a record that is already saved, `Modify` is the best option. It reads
+it, gives it to the function and saves it as the function leaves it:
+
+```go
+err := clients.Modify(func(c *Client) { c.City = "Olot" }, 7)
+```
+
+Nobody else can change it in between, so no change of another goroutine is lost. The
+function must not use the database. If it has to look at something else, or be able to back
+out, do it in [a transaction](05-transactions.md).
+
+`Update` replaces the whole record. It is for when you already have it complete:
+
 ```go
 c, err := clients.Get(7)
 if err != nil {
@@ -70,19 +84,12 @@ c.City = "Olot"
 err = clients.Update(&c)
 ```
 
-`Update` replaces the whole record. That is why it has to be read first: if you made a
-new one with only the ID and the city, the other fields would become zero.
+If you made a new one with only the ID and the city, the other fields would become zero. And
+if another goroutine modified the same client between the `Get` and the `Update`, its change
+would be lost.
 
-Between the `Get` and the `Update`, another goroutine could have modified the same
-client, and its change would be lost. If that can happen, do it in
-[a transaction](05-transactions.md), or with a query, which already is one:
-
-```go
-_, err := clients.By("").Eq(7).Update(func(c *Client) { c.City = "Olot" })
-```
-
-The primary key cannot be modified. You have to delete the record and insert another
-one, within a transaction.
+The primary key cannot be modified: `Modify` gives `ErrBadRow`. You have to delete the record
+and insert another one, within a transaction.
 
 ## Inserting or modifying
 
@@ -224,7 +231,7 @@ true
 true
 ```
 
-- It is called in `Insert`, `Update`, `Upsert` and the `Update` of a query. If several
+- It is called in `Insert`, `Update`, `Modify`, `Upsert` and the `Update` of a query. If several
   records are saved at once, `Insert`, `Update` and `Upsert` validate them all before
   saving any.
 - It is not called when reading or deleting, and the records that were already there

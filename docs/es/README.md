@@ -12,7 +12,7 @@ orden. Cada página se puede leer por separado.
 |---|---|
 | [1. Primeros pasos](01-first-steps.md) | Instalarlo y un primer programa completo |
 | [2. Estructuras y tags](02-structs.md) | Claves, índices, tipos, `nil`, JSON y qué pasa al cambiar la estructura |
-| [3. Guardar y leer registros](03-records.md) | `Insert`, `Get`, `Update`, `Upsert`, `Delete`, y validar con `Validate` |
+| [3. Guardar y leer registros](03-records.md) | `Insert`, `Get`, `Update`, `Modify`, `Upsert`, `Delete`, y validar con `Validate` |
 | [4. Consultas](04-queries.md) | Buscar por índice, por rango, filtrar, ordenar, modificar y borrar en bloque |
 | [5. Transacciones](05-transactions.md) | Agrupar operaciones, `OpenAll`, goroutines y qué es `With` |
 | [6. Relacionar tablas](06-relations.md) | Referencias entre tablas, y un ejemplo entero con clientes, facturas y líneas |

@@ -69,7 +69,7 @@ They come up right away, the first time that code runs:
 | `ErrNeedWith` | Within an `Update` a [`With(tx)`](05-transactions.md#always-use-with) is missing, or the `tx` belongs to another file |
 | `ErrNoIndex` | `By` with an index that does not exist |
 | `ErrKeyType` | Searching for a value of a type that is not that of the field |
-| `ErrBadRow` | The record cannot be saved, or `Query.Update` changed its primary key |
+| `ErrBadRow` | The record cannot be saved, or `Modify` or `Query.Update` changed its primary key |
 | `ErrSumOverflow` | The result of `Sum` or `GroupBy` does not fit in the type of the values |
 | `ErrReadOnly` | Trying to write within a `View` |
 | `ErrTxDone`, `ErrClosed` | Using a finished transaction or a closed database |

@@ -6,6 +6,7 @@
 |---|---|---|
 | `Insert` | `ErrDuplicate` | L'afegeix |
 | `Update` | El substitueix | `ErrNotFound` |
+| `Modify` | El canvia | `ErrNotFound` |
 | `Upsert` | El substitueix | L'afegeix |
 | `Delete` | L'esborra, o `ErrInUse` si un altre hi fa [referència](06-relations.md#referències) | `ErrNotFound` |
 | `Get` | El retorna | `ErrNotFound` |
@@ -61,6 +62,19 @@ line, err := lines.Get(invoiceID, 1)
 
 ## Modificar
 
+Per canviar alguna cosa d'un registre que ja està desat, el millor és `Modify`. El llegeix, el
+dona a la funció i el desa tal com ella el deixa:
+
+```go
+err := clients.Modify(func(c *Client) { c.City = "Olot" }, 7)
+```
+
+Ningú més no el pot canviar mentrestant, i per tant no es perd cap canvi d'una altra
+goroutine. La funció no ha de fer servir la base de dades. Si ha de mirar alguna altra cosa, o
+s'ha de poder fer enrere, feu-ho en [una transacció](05-transactions.md).
+
+`Update` substitueix el registre sencer. Serveix per quan ja el teniu complet:
+
 ```go
 c, err := clients.Get(7)
 if err != nil {
@@ -70,19 +84,12 @@ c.City = "Olot"
 err = clients.Update(&c)
 ```
 
-`Update` substitueix el registre sencer. Per això cal llegir-lo primer: si en
-féssiu un de nou amb només l'ID i la ciutat, la resta de camps quedarien a zero.
+Si en féssiu un de nou amb només l'ID i la ciutat, la resta de camps quedarien a zero. I si una
+altra goroutine modifiqués el mateix client entre el `Get` i l'`Update`, es perdria el seu
+canvi.
 
-Entre el `Get` i l'`Update`, una altra goroutine podria haver modificat el mateix
-client, i es perdria el seu canvi. Si pot passar, feu-ho en
-[una transacció](05-transactions.md), o amb una consulta, que ja ho és:
-
-```go
-_, err := clients.By("").Eq(7).Update(func(c *Client) { c.City = "Olot" })
-```
-
-La clau primària no es pot modificar. Cal esborrar el registre i inserir-ne un
-altre, dins d'una transacció.
+La clau primària no es pot modificar: `Modify` dona `ErrBadRow`. Cal esborrar el registre i
+inserir-ne un altre, dins d'una transacció.
 
 ## Inserir o modificar
 
@@ -222,7 +229,7 @@ true
 true
 ```
 
-- Es crida a `Insert`, `Update`, `Upsert` i l'`Update` d'una consulta. Si es desen
+- Es crida a `Insert`, `Update`, `Modify`, `Upsert` i l'`Update` d'una consulta. Si es desen
   diversos registres alhora, `Insert`, `Update` i `Upsert` els validen tots abans de
   desar-ne cap.
 - No es crida en llegir ni en esborrar, i els registres que ja hi havia no es

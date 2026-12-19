@@ -31,6 +31,7 @@ folder must exist.
 | Not repeat emails, but allow empty ones | `*string` with `unique:text` | `Client` |
 | Report what is filled in wrong | `Validate` and its own error type (`Notice`) | `saveClient` |
 | Know which field is repeated | `goisam.ConflictError` | `saveClient` |
+| Change a client without losing what the form does not have | `Modify` | `editClient` |
 | Save the invoice and its lines, or nothing | `Update` | `Bill` |
 | Not delete a client who has invoices | `ref` and `ErrInUse` | `deleteClient` |
 | Delete the lines with the invoice | `ref=invoices:cascade` | `Line` |

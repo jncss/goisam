@@ -70,7 +70,7 @@ Surten de seguida, la primera vegada que s'executa aquell codi:
 | `ErrNeedWith` | Dins d'un `Update` hi falta un [`With(tx)`](05-transactions.md#feu-servir-sempre-with), o la `tx` és d'un altre fitxer |
 | `ErrNoIndex` | `By` amb un índex que no existeix |
 | `ErrKeyType` | Es cerca un valor d'un tipus que no és el del camp |
-| `ErrBadRow` | El registre no es pot desar, o `Query.Update` n'ha canviat la clau primària |
+| `ErrBadRow` | El registre no es pot desar, o `Modify` o `Query.Update` n'han canviat la clau primària |
 | `ErrSumOverflow` | El resultat de `Sum` o `GroupBy` no cap al tipus dels valors |
 | `ErrReadOnly` | S'intenta escriure dins d'un `View` |
 | `ErrTxDone`, `ErrClosed` | Es fa servir una transacció acabada o una base de dades tancada |

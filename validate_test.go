@@ -65,6 +65,7 @@ func TestValidate(t *testing.T) {
 	bad(s.Insert(&valid{Name: " "}))
 	bad(s.Update(&valid{ID: 1}))
 	bad(s.Upsert(&valid{ID: 1}))
+	bad(s.Modify(func(v *valid) { v.Name = "" }, 1))
 	if db.Stats().TxID != before {
 		t.Fatal("nothing should have been written")
 	}
