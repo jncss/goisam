@@ -515,9 +515,11 @@ func writeRow(out io.Writer, indent string, cells []string, w []int, right []boo
 		}
 		pad := strings.Repeat(" ", max(0, w[i]-width(s)))
 		if right != nil && right[i] {
-			b.WriteString(pad + s)
+			b.WriteString(pad)
+			b.WriteString(s)
 		} else {
-			b.WriteString(s + pad)
+			b.WriteString(s)
+			b.WriteString(pad)
 		}
 	}
 	_, err := fmt.Fprintln(out, strings.TrimRight(b.String(), " "))
