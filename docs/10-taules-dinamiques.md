@@ -140,6 +140,7 @@ tret que una altra hi faci referència.
 | `Insert`, `Update`, `Upsert` | Reben un valor per a cada camp, en ordre |
 | `InsertSerial` | Com `Insert`, i retorna el número assignat |
 | `Get`, `Delete` | Reben la clau primària |
+| `DeleteAll` | Esborra diverses claus alhora, o cap |
 | `Columns`, `Def` | Els noms dels camps, o la definició sencera |
 | `AddField`, `DropField` | Afegir o treure un camp |
 | `AddIndex`, `DropIndex` | Crear o esborrar un índex |

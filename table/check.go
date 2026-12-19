@@ -9,9 +9,9 @@ import (
 )
 
 // Check comprova tot el fitxer: l'estructura de cada arbre, que cada registre
-// es pugui llegir i tingui la clau que li toca, i que cada índex tingui
-// exactament una entrada per registre, i que les referències existeixin. Si visit no és nil, la crida un cop per
-// pàgina en ús.
+// es pugui llegir i tingui la clau que li toca, que cada índex tingui
+// exactament una entrada per registre, i que les referències existeixin. Si visit
+// no és nil, la crida un cop per pàgina en ús.
 func (tx *Tx) Check(visit func(pager.PageID)) error {
 	if _, err := tx.cat.Check(visit); err != nil {
 		return fmt.Errorf("catàleg: %w", err)

@@ -65,7 +65,7 @@ Surten de seguida, la primera vegada que s'executa aquell codi:
 | Error | Vol dir |
 |---|---|
 | `ErrSchema` | Un tag està mal escrit, o l'estructura no encaixa amb la taula que hi ha |
-| `ErrNeedWith` | Dins d'un `Update` hi falta un [`With(tx)`](05-transaccions.md#feu-servir-sempre-with) |
+| `ErrNeedWith` | Dins d'un `Update` hi falta un [`With(tx)`](05-transaccions.md#feu-servir-sempre-with), o la `tx` és d'un altre fitxer |
 | `ErrNoIndex` | `By` amb un índex que no existeix |
 | `ErrKeyType` | Es cerca un valor d'un tipus que no és el del camp |
 | `ErrRow` | El registre no es pot desar, o `Query.Update` n'ha canviat la clau primària |
@@ -85,7 +85,7 @@ Surten de seguida, la primera vegada que s'executa aquell codi:
 
 El de les claus és el que es pot trobar sense voler: si poseu un índex a un camp de
 text, limiteu-ne la llargada abans de desar-lo. Amb pàgines de menys de 4096 bytes,
-el límit és un quart de pàgina.
+el límit és un quart de pàgina. Cercar un text més llarg no és cap error: no es troba.
 
 ## Problemes amb el disc
 

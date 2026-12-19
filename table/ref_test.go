@@ -409,6 +409,14 @@ func TestCascadeModel(t *testing.T) {
 				continue
 			}
 			gone := map[id]bool{x: true}
+			pks := [][]any{pk(x)}
+			for y := range rows { // de vegades, més d'un de la mateixa taula
+				if y.table == x.table && rng.Intn(6) == 0 {
+					gone[y] = true
+					pks = append(pks, pk(y))
+				}
+			}
+			asked := len(gone)
 			refers := func(r [2]any, from, j int) bool {
 				v, ok := r[j].(int64)
 				return ok && gone[id{table: edges[from][j].to, k: [2]int64{v}}]
@@ -429,7 +437,7 @@ func TestCascadeModel(t *testing.T) {
 					inUse = inUse || !gone[y] && refers(r, y.table, j)
 				}
 			}
-			if err := tb.Delete(pk(x)...); inUse {
+			if err := tb.DeleteAll(pks...); inUse {
 				wantErr(t, err, ErrInUse)
 				restricted++
 			} else {
@@ -437,7 +445,7 @@ func TestCascadeModel(t *testing.T) {
 				for y := range gone {
 					delete(rows, y)
 				}
-				cascaded += len(gone) - 1
+				cascaded += len(gone) - asked
 			}
 			if step%10 == 0 {
 				must(t, tx.Check(nil))

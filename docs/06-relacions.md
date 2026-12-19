@@ -42,8 +42,8 @@ if errors.Is(err, goisam.ErrInUse) {
 - **Si pot faltar**, feu servir un punter. El `0` no vol dir «cap»: es buscaria el
   registre 0.
 - **L'ordre compta.** Primer s'insereix el client i després la comanda, i s'esborren
-  al revés. `Delete` d'una consulta ja ho té en compte si els registres que esborra
-  es refereixen els uns als altres.
+  al revés. Els que esborra alhora el `Delete` d'una consulta es poden referir els uns
+  als altres, en qualsevol ordre.
 - **En obrir les taules**, `OpenStore` necessita que l'altra ja existeixi. `OpenAll`
   accepta qualsevol ordre.
 - **En una taula amb dades**, afegir `ref` les comprova totes. Si alguna no ho

@@ -98,6 +98,9 @@ func OpenStore[T any](db *DB, name string) (*Store[T], error) {
 // With retorna el mateix Store lligat a una transacció.
 func (s *Store[T]) With(tx *Tx) *Store[T] { return &Store[T]{db: s.db, tx: tx, m: s.m} }
 
+// errOtherDB evita llegir o escriure a un altre fitxer sense adonar-se'n.
+var errOtherDB = fmt.Errorf("%w: la transacció de With és d'un altre DB", ErrNeedWith)
+
 func (s *Store[T]) run(own func(func(*Tx) error) error, f func(t *Table) error) error {
 	g := func(tx *Tx) error {
 		t, err := tx.Table(s.m.def.Name)
@@ -107,6 +110,9 @@ func (s *Store[T]) run(own func(func(*Tx) error) error, f func(t *Table) error) 
 		return f(t)
 	}
 	if s.tx != nil {
+		if s.tx.db != s.db {
+			return errOtherDB
+		}
 		return g(s.tx)
 	}
 	return own(g)
@@ -704,35 +710,21 @@ func (q Query[T]) Update(f func(*T)) (int, error) {
 	})
 }
 
-// Delete esborra els registres de la consulta i retorna quants n'hi havia. Com a
-// Update, o els esborra tots o cap. Poden fer referència els uns als altres, però
+// Delete esborra els registres de la consulta i retorna quants n'hi havia. O els
+// esborra tots o cap, també amb With. Poden fer referència els uns als altres, però
 // si n'hi fa algun altre registre, retorna ErrInUse. No compta els que s'esborren
 // en cascada.
 func (q Query[T]) Delete() (int, error) {
 	m := q.s.m
 	return q.modify(func(t *Table, recs []*T) error {
-		for {
-			var inUse []*T
-			var last error
-			for _, rec := range recs {
-				pk, err := m.key(reflect.ValueOf(rec).Elem())
-				if err == nil {
-					err = t.Delete(pk...)
-				}
-				if errors.Is(err, ErrInUse) {
-					inUse, last = append(inUse, rec), err
-				} else if err != nil && !errors.Is(err, ErrNotFound) { // l'ha esborrat la cascada
-					return err
-				}
+		pks := make([][]any, len(recs))
+		for i, rec := range recs {
+			var err error
+			if pks[i], err = m.key(reflect.ValueOf(rec).Elem()); err != nil {
+				return err
 			}
-			// Potser els que hi feien referència ja s'han esborrat. En una llista
-			// de pares a fills, a l'inrevés surten tots a la segona volta.
-			if len(inUse) == 0 || len(inUse) == len(recs) {
-				return last
-			}
-			slices.Reverse(inUse)
-			recs = inUse
 		}
+		return t.DeleteAll(pks...)
 	})
 }
 

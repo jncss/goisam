@@ -98,7 +98,8 @@ err = botiga.Update(func(b *Botiga) error {
   sols o des d'un altre. L'exemple de [Relacionar taules](06-relacions.md) ho fa.
 - Sense tag, la taula es diu com el camp. Amb `goisam:"-"`, el camp no s'obre.
 - L'estructura pot tenir altres camps. Dins d'una transacció, `b` n'és una còpia: si
-  hi canvieu un d'aquests camps, fora no es veurà.
+  hi canvieu un d'aquests camps, fora no es veurà. Un `sync.Mutex`, per exemple, hi
+  ha de ser com a punter.
 - `botiga.With(tx)` serveix si ja teniu una `tx` de `db.Update`.
 
 ## Retorneu els errors

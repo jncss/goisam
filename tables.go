@@ -62,7 +62,8 @@ var tableStoreType = reflect.TypeFor[tableStore]()
 //
 // El tag diu el nom de la taula; si no n'hi ha, és el del camp, i amb "-" no
 // s'obre. T també pot tenir altres camps, que OpenAll no toca. Dins d'una
-// transacció es treballa amb una còpia de T.
+// transacció es treballa amb una còpia de T: si hi ha un sync.Mutex o un camp que
+// s'ha de veure des de fora, ha de ser un punter.
 func OpenAll[T any](db *DB) (*T, error) {
 	typ := reflect.TypeFor[T]()
 	if typ.Kind() != reflect.Struct {
@@ -120,6 +121,8 @@ func OpenAll[T any](db *DB) (*T, error) {
 				all, models = append(all, p), append(models, m)
 			case hasTag:
 				return fail("té tag però no és un *goisam.Store")
+			case sf.Anonymous && hasStores(elem(sf.Type)) && sf.Type.Kind() == reflect.Pointer:
+				return fail("una estructura amb taules s'ha d'incrustar sense punter")
 			case sf.Anonymous && sf.Type.Kind() == reflect.Struct:
 				if err := walk(sf.Type, p); err != nil {
 					return err
@@ -159,6 +162,19 @@ func OpenAll[T any](db *DB) (*T, error) {
 		*tables = Tables[T]{self: out, db: db, path: tablesPath, all: all}
 	}
 	return out, nil
+}
+
+// hasStores diu si t és una estructura amb algun camp *Store.
+func hasStores(t reflect.Type) bool {
+	if t.Kind() != reflect.Struct {
+		return false
+	}
+	for i := range t.NumField() {
+		if t.Field(i).Type.Implements(tableStoreType) {
+			return true
+		}
+	}
+	return false
 }
 
 // With retorna les taules lligades a una transacció, per fer-les servir dins d'un

@@ -93,16 +93,19 @@ type recordID struct {
 	pk string
 }
 
-// closure retorna el registre row de clau pk i tots els que s'han d'esborrar amb
-// ell perquè hi fan referència amb Cascade. No modifica res. Si hi fa referència
-// algun registre que no s'ha d'esborrar, retorna ErrInUse.
-func (t *Table) closure(row []any, pk []byte) ([]doomed, error) {
+// closure retorna els registres de t amb aquestes claus primàries i tots els que
+// s'han d'esborrar amb ells perquè hi fan referència amb Cascade. No modifica res.
+// Si hi fa referència algun registre que no s'ha d'esborrar, retorna ErrInUse.
+func (t *Table) closure(pks [][]any) ([]doomed, error) {
 	var list []doomed
 	seen := map[recordID]bool{}
-	add := func(t *Table, row []any, pk []byte) error {
+	add := func(t *Table, pk, rec []byte) error {
+		row, err := t.decode(rec)
+		if err != nil {
+			return err
+		}
 		d := doomed{t, pk, row, make([][]byte, len(t.indexes))}
 		for i, ix := range t.indexes {
-			var err error
 			if d.entries[i], _, err = t.entry(ix, row, pk); err != nil {
 				return err
 			}
@@ -111,8 +114,24 @@ func (t *Table) closure(row []any, pk []byte) ([]doomed, error) {
 		seen[recordID{t, string(pk)}] = true
 		return nil
 	}
-	if err := add(t, row, pk); err != nil {
-		return nil, err
+	for _, vals := range pks {
+		pk, err := t.encodePK(vals)
+		if err != nil {
+			return nil, err
+		}
+		if seen[recordID{t, string(pk)}] {
+			continue // repetit
+		}
+		rec, ok, err := t.primary.Get(pk)
+		if err == nil && !ok {
+			err = ErrNotFound
+		}
+		if err == nil {
+			err = add(t, pk, rec)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// Els que hi fan referència sense Cascade, però que encara es podrien haver
@@ -156,11 +175,7 @@ func (t *Table) closure(row []any, pk []byte) ([]doomed, error) {
 					if err != nil {
 						return err
 					}
-					row, err := o.decode(rec)
-					if err != nil {
-						return err
-					}
-					return add(o, row, pk)
+					return add(o, pk, rec)
 				})
 				if err != nil {
 					return nil, err
@@ -245,8 +260,8 @@ func (tx *Tx) referers(name string) ([]*Table, error) {
 }
 
 // AddRef fa que un camp hagi de tenir la clau primària d'un registre de la taula
-// target, com Field.Ref i Field.Cascade. Si algun registre ja no ho compleix, retorna ErrNoRef i
-// la taula queda igual.
+// target, com Field.Ref i Field.Cascade. Si algun registre no ho compleix, retorna
+// ErrNoRef i la taula queda igual.
 func (t *Table) AddRef(field, target string, cascade bool) error {
 	if err := t.writable(); err != nil {
 		return err

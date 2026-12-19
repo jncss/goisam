@@ -85,6 +85,16 @@ type Spec []Field
 //
 // Els camps Nullable accepten també nil.
 func (s Spec) Encode(dst []byte, vals ...any) ([]byte, error) {
+	out, err := s.EncodeSearch(dst, vals...)
+	if err == nil && len(out)-len(dst) > MaxKeySize {
+		return dst, ErrKeyTooLarge
+	}
+	return out, err
+}
+
+// EncodeSearch és com Encode, però sense límit de mida: la clau només serveix per
+// cercar. Així, un valor massa llarg per desar-lo no és cap error: no hi és, i prou.
+func (s Spec) EncodeSearch(dst []byte, vals ...any) ([]byte, error) {
 	if len(vals) > len(s) {
 		return dst, ErrTooManyVals
 	}
@@ -98,13 +108,10 @@ func (s Spec) Encode(dst []byte, vals ...any) ([]byte, error) {
 				ErrType, f.Name, f.Kind, v)
 		}
 	}
-	if len(dst)-start > MaxKeySize {
-		return dst[:start], ErrKeyTooLarge
-	}
 	return dst, nil
 }
 
-// EncodePrefix és com Encode, però l'últim valor és només el començament d'un camp
+// EncodePrefix és com EncodeSearch, però l'últim valor és només el començament d'un camp
 // String: el resultat és prefix de les claus que hi comencen, i només d'aquestes.
 // Amb "" ho és de totes les que no tenen NULL en aquest camp.
 func (s Spec) EncodePrefix(dst []byte, vals ...any) ([]byte, error) {
@@ -113,7 +120,7 @@ func (s Spec) EncodePrefix(dst []byte, vals ...any) ([]byte, error) {
 	} else if n == 0 || s[n-1].Kind != String || vals[n-1] == nil {
 		return dst, fmt.Errorf("%w: un prefix ha de ser el començament d'un camp string", ErrType)
 	}
-	dst, err := s.Encode(dst, vals...)
+	dst, err := s.EncodeSearch(dst, vals...)
 	if err != nil {
 		return dst, err
 	}

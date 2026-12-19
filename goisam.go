@@ -108,7 +108,7 @@ var (
 	ErrBusy = pager.ErrBusy
 
 	// ErrNeedWith indica que, dins d'un Update, s'ha fet servir un Store que no
-	// és de la transacció. Cal passar-l'hi amb With.
+	// és de la transacció, o amb la d'un altre DB. Cal passar-l'hi amb With.
 	ErrNeedWith = errors.New("goisam: dins d'un Update cal fer servir la seva transacció (vegeu With)")
 
 	// ErrInvalid indica que el mètode Validate del registre ha retornat un error,
@@ -201,7 +201,7 @@ func Open(path string, opts *Options) (*DB, error) {
 // retorna ErrBusy i el fitxer continua obert. Els View han d'haver acabat abans.
 func (db *DB) Close() error {
 	if db.insideUpdate() {
-		return nestedError{}
+		return fmt.Errorf("%w: Close dins d'un Update", ErrBusy)
 	}
 	return db.p.Close()
 }
@@ -210,7 +210,10 @@ func (db *DB) Close() error {
 func (db *DB) Stats() Stats { return db.p.Stats() }
 
 // Tx és una transacció.
-type Tx struct{ tx *table.Tx }
+type Tx struct {
+	tx *table.Tx
+	db *DB
+}
 
 // Table obre una taula, o retorna ErrNoTable.
 func (tx *Tx) Table(name string) (*Table, error) { return tx.tx.Table(name) }
@@ -245,7 +248,7 @@ func (db *DB) Update(f func(tx *Tx) error) error {
 	// del Commit, ja hi pot haver el d'una altra goroutine.
 	db.updater.Store(me)
 	defer db.updater.CompareAndSwap(me, 0)
-	if err := f(&Tx{tx}); err != nil {
+	if err := f(&Tx{tx, db}); err != nil {
 		return wrap(err)
 	}
 	db.updater.CompareAndSwap(me, 0)
@@ -298,7 +301,7 @@ func (db *DB) View(f func(tx *Tx) error) error {
 		return err
 	}
 	defer tx.Rollback()
-	return wrap(f(&Tx{tx}))
+	return wrap(f(&Tx{tx, db}))
 }
 
 // Check comprova tot el fitxer: checksums, estructura, que els índexs quadrin

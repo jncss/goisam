@@ -99,7 +99,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - Un registre és un `[]any` **posicional**, en l'ordre de la definició; `DropField` fa córrer les posicions dels camps de darrere.
 - Entrada d'índex = camps indexats + clau primària, amb valor buit. Tota sencera ha de cabre en `btree.MaxKey`.
 - Els errors previsibles (duplicats, tipus, mides, esquema) es detecten **abans** de modificar res i la transacció continua sent vàlida. Si una modificació falla a mitges, la `Tx` retorna `ErrTxBroken` i `Commit` s'hi nega.
-- Referències ([table/ref.go](table/ref.go)): només les desa la taula que té el camp. Qui fa referència a qui surt de recórrer el catàleg, un cop per transacció i només si s'esborra alguna cosa (`Tx.refs`, uns 0,1 ms amb 20 taules amb referències); tot canvi d'esquema l'ha de buidar. `Delete` calcula primer tot el que ha de caure (`closure`, en memòria: claus i entrades d'índex) i després ho esborra; una referència sense `Cascade` només és un error si el registre que la té no cau també per un altre camí.
+- Referències ([table/ref.go](table/ref.go)): només les desa la taula que té el camp. Qui fa referència a qui surt de recórrer el catàleg, un cop per transacció i només si s'esborra alguna cosa (`Tx.refs`, uns 0,1 ms amb 20 taules amb referències); tot canvi d'esquema l'ha de buidar. `DeleteAll` (i `Delete`, que en fa servir) calcula primer tot el que ha de caure (`closure`, en memòria: claus i entrades d'índex) i després ho esborra; els registres demanats es poden referir en cercle; una referència sense `Cascade` només és un error si el registre que la té no cau també per un altre camí.
 - `ErrDuplicate`, `ErrNoRef` i `ErrInUse` es retornen sempre dins d'un `*Conflict` ([table/conflict.go](table/conflict.go)), que diu la taula, els camps i els valors.
 - `Default` només s'aplica als registres anteriors a `AddField`; a `Insert` s'han de donar tots els valors.
 - `Update` no pot canviar la clau primària: cal `Delete` + `Insert`.
@@ -137,6 +137,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - `Field.Nullable` posa un byte de marca davant del valor (`0x00` = NULL, `0x01` = valor); sense `Nullable`, la codificació no canvia.
 - `Field.Text` codifica un `String` simplificat amb `Fold` ([keyenc/fold.go](keyenc/fold.go)): minúscules, sense accents. **`Fold` no pot canviar mai** per a cap caràcter, perquè els índexs desats en depenen; `TestFoldIsStable` ho comprova, també entre versions de Go. Per això només passa a minúscules els blocs Unicode tancats. Text no pot ser a la clau primària ni servir per a un camp amb `Ref`.
 - `Spec.EncodePrefix` treu el terminador de l'últim camp `String`: és prefix de les claus amb un text que comença així, també si és descendent. Els cursors l'apliquen quan l'últim valor és un `table.Prefix`; `Get` i `Delete` el rebutgen.
+- Per desar, `Encode` (amb límit de mida); per cercar, `EncodeSearch` i `EncodePrefix` (sense): un valor massa llarg no es troba, i no és cap error.
 - `Spec.PrefixLen` diu on acaben els camps: serveix per separar la clau primària del final d'una entrada d'índex.
 - No hi ha tipus de data: `Store` desa `time.Time` com a `Int64` en microsegons.
 

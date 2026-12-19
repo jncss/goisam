@@ -221,11 +221,12 @@ func (t *Table) pageKey(key []byte, what string) error {
 	return nil
 }
 
+// encodePK codifica la clau primària d'un registre que es busca.
 func (t *Table) encodePK(vals []any) ([]byte, error) {
 	if len(vals) != len(t.pk.spec) {
 		return nil, fmt.Errorf("%w: la clau primària té %d camps i s'han donat %d valors", ErrRow, len(t.pk.spec), len(vals))
 	}
-	return t.pk.spec.Encode(nil, vals...)
+	return t.pk.spec.EncodeSearch(nil, vals...)
 }
 
 // entry retorna l'entrada d'índex d'un registre i quants bytes en són els
@@ -447,26 +448,16 @@ func (t *Table) removeEntry(ix *index, entry []byte) error {
 // Delete esborra el registre amb aquesta clau primària, o retorna ErrNotFound.
 // També esborra els que hi fan referència amb Field.Cascade, i els que en fan a
 // aquests. Si n'hi fa algun altre, retorna ErrInUse i no esborra res.
-func (t *Table) Delete(pk ...any) error {
+func (t *Table) Delete(pk ...any) error { return t.DeleteAll(pk) }
+
+// DeleteAll esborra alhora els registres amb aquestes claus primàries, o cap si hi
+// ha un error. És com Delete amb cadascun, però poden fer referència els uns als
+// altres, en qualsevol ordre.
+func (t *Table) DeleteAll(pks ...[]any) error {
 	if err := t.writable(); err != nil {
 		return err
 	}
-	key, err := t.encodePK(pk)
-	if err != nil {
-		return err
-	}
-	rec, ok, err := t.primary.Get(key)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return ErrNotFound
-	}
-	row, err := t.decode(rec)
-	if err != nil {
-		return err
-	}
-	list, err := t.closure(row, key)
+	list, err := t.closure(pks)
 	if err != nil {
 		return err
 	}

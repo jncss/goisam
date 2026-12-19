@@ -85,7 +85,7 @@ func (c *Cursor) encode(vals []any) ([]byte, error) {
 			return c.spec.EncodePrefix(nil, vals...)
 		}
 	}
-	return c.spec.Encode(nil, vals...)
+	return c.spec.EncodeSearch(nil, vals...)
 }
 
 func (c *Cursor) seek(vals []any, f func(prefix []byte) bool) bool {
