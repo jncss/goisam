@@ -383,7 +383,7 @@ func TestSerial(t *testing.T) {
 	tx = begin(t, p)
 	tb = open(t, tx, "clients")
 	insert(22, nil, "Laia", nil, nil) // el rollback també desfà el comptador
-	insert(math.MaxInt64, math.MaxInt64, "Mar", nil, nil)
+	insert(math.MaxInt64, int64(math.MaxInt64), "Mar", nil, nil)
 	wantErr(t, tb.Insert(nil, "Z", nil, nil), ErrSerialFull)
 	_, err = tb.InsertSerial(nil, "Z", nil, nil)
 	wantErr(t, err, ErrSerialFull)

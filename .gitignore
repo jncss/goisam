@@ -1,0 +1,5 @@
+*.db
+*.db.tmp
+*.test
+*.out
+/goisam

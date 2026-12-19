@@ -43,7 +43,7 @@ func makeFile(t *testing.T) string {
 			return err
 		}
 		return errors.Join(
-			tb.Insert(math.MaxInt64, "<é\"\n", 1.5, []byte{1, 2}),
+			tb.Insert(int64(math.MaxInt64), "<é\"\n", 1.5, []byte{1, 2}),
 			tb.Insert(1, "\xff", math.NaN(), []byte{}),
 			tb.Insert(2, nil, math.Inf(-1), []byte{}),
 		)

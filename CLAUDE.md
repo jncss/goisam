@@ -121,4 +121,5 @@ Cap pas pendent decidit.
 - Fuzzing: `go test ./keyenc -run xxx -fuzz FuzzBytes -fuzztime 30s`.
 - Cada capa nova s'ha de validar com les anteriors: tests unitaris + **test amb model aleatori** contra un model simple en memòria + **caigudes simulades** (restaurar la meta-page antiga després d'un commit). Per comprovar que els tests serveixen, trenca el codi a propòsit (mutació) i verifica que algun test falla.
 - Si un test pot quedar-se penjat amb una `WriteTx` oberta, assegura un `Rollback` automàtic amb `t.Cleanup`.
+- Llicència MIT. La CI ([.github/workflows/test.yml](.github/workflows/test.yml)) prova Go 1.23 i l'última versió a Linux, macOS i Windows. En local: `GOTOOLCHAIN=go1.23.0 go test ./...` i `GOARCH=386 go test ./...`.
 - Dependències: només la llibreria estàndard de Go.

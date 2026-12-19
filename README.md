@@ -30,7 +30,15 @@ for c, err := range clients.By("ciutat").Eq("Girona").All() {
 }
 ```
 
+```
+go get github.com/jncss/goisam
+```
+
 Cal Go 1.23 o posterior.
+
+**És un projecte nou.** Mentre no hi hagi una versió 1.0, l'API i el format del
+fitxer poden canviar. A Windows no es comprova que només un procés obri el
+fitxer: ho ha de garantir el programa.
 
 ## Tags
 
@@ -132,3 +140,7 @@ programa, `db.CopyTo("copia.db")` fa el mateix amb la base de dades en ús, i
 serveix de còpia de seguretat.
 
 Per treballar sense estructures hi ha `Tx.CreateTable`, `Table` i `Cursor`.
+
+## Llicència
+
+[MIT](LICENSE)
