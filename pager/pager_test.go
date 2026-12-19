@@ -450,9 +450,6 @@ func TestErrors(t *testing.T) {
 }
 
 func TestSecondOpenIsLocked(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("sense flock a Windows")
-	}
 	path := tmpPath(t)
 	p := mustCreate(t, path, nil)
 	if _, err := Open(path, nil); !errors.Is(err, ErrLocked) {

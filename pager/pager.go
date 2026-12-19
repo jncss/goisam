@@ -336,8 +336,8 @@ func newPager(f *os.File, o Options, m Meta, fileSize int64) *Pager {
 	}
 }
 
-// link és os.Link; els tests el canvien per provar sistemes que no en tenen.
-var link = os.Link
+// publishFile és publish; els tests el canvien per provar sistemes sense enllaços.
+var publishFile = publish
 
 // Create crea un fitxer nou. Falla (os.ErrExist) si ja existeix.
 //
@@ -361,9 +361,10 @@ func Create(path string, opts *Options) (*Pager, error) {
 	if err := initFile(tmp, o); err != nil {
 		return nil, err
 	}
-	// Un enllaç, a diferència d'un canvi de nom, no sobreescriu mai res.
-	err := link(tmp, path)
-	os.Remove(tmp)
+	err := publishFile(tmp, path)
+	if err != nil {
+		os.Remove(tmp)
+	}
 	if err != nil && !errors.Is(err, os.ErrExist) {
 		// Hi ha sistemes de fitxers sense enllaços, com FAT: s'hi crea
 		// directament, sense aquesta garantia.
@@ -404,7 +405,7 @@ func initFile(path string, o Options) error {
 // Open obre un fitxer existent. La mida de pàgina es llegeix del fitxer.
 func Open(path string, opts *Options) (*Pager, error) {
 	o := opts.resolve()
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	f, err := openFile(path)
 	if err != nil {
 		return nil, err
 	}

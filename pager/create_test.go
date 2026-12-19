@@ -69,8 +69,8 @@ func TestCreateLeavesExistingFile(t *testing.T) {
 }
 
 func TestCreateWithoutHardLinks(t *testing.T) {
-	defer func() { link = os.Link }()
-	link = func(a, b string) error { return &os.LinkError{Op: "link", Old: a, New: b, Err: errors.ErrUnsupported} }
+	defer func() { publishFile = publish }()
+	publishFile = func(a, b string) error { return &os.LinkError{Op: "link", Old: a, New: b, Err: errors.ErrUnsupported} }
 	path := tmpPath(t)
 	p := mustCreate(t, path, &Options{PageSize: 1024, FileMode: 0o640})
 	commitOne(t, p, 5)

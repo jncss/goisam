@@ -69,8 +69,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 ```
 
 **És un projecte nou.** Mentre no hi hagi una versió 1.0, l'API i el format del
-fitxer poden canviar. A Windows no es comprova que només un procés obri el
-fitxer: ho ha de garantir el programa.
+fitxer poden canviar.
 
 ## Llicència
 

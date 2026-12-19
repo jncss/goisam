@@ -62,11 +62,12 @@ Pendent: mode compartit a Windows i macOS.
 - Amb una `WriteTx` oberta, `BeginWrite()` i `Close()` esperen com a màxim `BusyTimeout` i llavors donen `ErrBusy` (al pager, 0 = sense límit). `Stats()` no espera mai: dona els comptadors publicats per l'últim escriptor, coherents amb `TxID`.
 - Si falla un `fsync` o l'escriptura de la meta-page, no se sap si el commit s'ha desat: el pager queda en `ErrFailed` i s'ha de tancar i reobrir. Els altres errors d'escriptura descarten la transacció i es pot continuar.
 - Abans de reutilitzar res, `commit` ha de saber que la meta actual és al disc (`durable`); si no, `secureMeta` la **reescriu** i fa `fsync`. Només amb l'`fsync` no n'hi ha prou: després d'un de fallit, Linux dona la pàgina per neta.
-- `Create` omple un fitxer temporal i el posa al seu lloc amb un enllaç, que no sobreescriu mai res; només sense enllaços (FAT) el crea directament. Pot deixar un `.tmp` si el procés mor.
+- `Create` omple un fitxer temporal i el posa al seu lloc (`publish`) sense sobreescriure mai res: amb un enllaç, o a Windows amb `MoveFileEx`, perquè allà no es pot esborrar cap nom d'un fitxer que algú té obert. Només sense enllaços (FAT, fora de Windows) el crea directament. Pot deixar un `.tmp` si el procés mor.
 - Tot accés a les dades passa per `p.d` (interfície `disk`), no per `p.f`: així el simulador de [pager/crash_test.go](pager/crash_test.go) el pot interceptar.
 - Els **primers 4 bytes** de cada pàgina (`PageHeader`) són del pager: hi posa el checksum al `Commit`. La capa superior no els ha de fer servir.
 - Una pàgina amb checksum incorrecte dona `pager.ErrCorrupt` en llegir-la.
-- A Windows no hi ha bloqueig de fitxer (`lock_other.go` és un stub).
+- A Windows, `Open` reintenta mig segon si hi ha una «sharing violation» (`openFile`): és el que rep qui obre el fitxer just mentre `publish` en canvia el nom.
+- Bloqueig del fitxer: `flock`, o `LockFileEx` a Windows ([pager/lock_windows.go](pager/lock_windows.go)) sobre un sol byte molt més enllà de les dades, perquè allà els bloquejos impedeixen llegir. A la resta de sistemes (`lock_other.go`) no n'hi ha.
 
 ## Mode compartit (`Options.Shared`)
 
@@ -148,6 +149,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - Cada capa nova s'ha de validar com les anteriors: tests unitaris + **test amb model aleatori** contra un model simple en memòria + **caigudes simulades** (restaurar la meta-page antiga després d'un commit). Per comprovar que els tests serveixen, trenca el codi a propòsit (mutació) i verifica que algun test falla.
 - Si un test pot quedar-se penjat amb una `WriteTx` oberta, assegura un `Rollback` automàtic amb `t.Cleanup`.
 - Llicència MIT. La CI ([.github/workflows/test.yml](.github/workflows/test.yml)) prova Go 1.23 i l'última versió a Linux, macOS i Windows. En local: `GOTOOLCHAIN=go1.23.0 go test ./...` i `GOARCH=386 go test ./...`.
+- Sense cap Windows a mà, els tests s'hi poden passar amb Wine: `GOOS=windows go test -c -o pager.exe ./pager`, i executar-lo dins d'un contenidor de Fedora amb `wine-core`. Si `wineboot` es penja, atura'l i escriu `disable` a `~/.wine/.update-timestamp`. Hi ha trobat dos errors que a Linux no es veuen. Però Wine no impedeix llegir un tros bloquejat, i Windows sí.
 - Qualsevol canvi al commit o a la llista de lliures s'ha de passar pel simulador de talls de corrent una bona estona: `GOISAM_STRESS=30s go test -run PowerLoss ./pager`.
 - Si canvia l'API o el comportament, actualitza la guia. [docs/docs_test.go](docs/docs_test.go) compila tots els fragments (amb `Client`, `Factura` i `Linia` predefinits), executa els programes complets, en compara la sortida amb el bloc `text` que els segueix i comprova els enllaços.
 - Dependències: només la llibreria estàndard de Go.

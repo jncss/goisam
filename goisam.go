@@ -31,9 +31,9 @@
 // # Diversos processos
 //
 // Normalment només un procés pot tenir el fitxer obert, i els altres reben
-// ErrLocked. (A Windows encara no es comprova.) Amb Options.Shared el poden
-// tenir obert tots els que també ho demanin, amb les mateixes regles que dins
-// d'un sol procés: un Update alhora, i tants View com calgui.
+// ErrLocked. Amb Options.Shared el poden tenir obert tots els que també ho
+// demanin, amb les mateixes regles que dins d'un sol procés: un Update alhora, i
+// tants View com calgui.
 package goisam
 
 import (

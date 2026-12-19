@@ -59,9 +59,6 @@ continuen des de l'últim commit.
   base de dades oberta.
 - Cada transacció costa uns microsegons més.
 
-A Windows no es comprova si un altre procés té el fitxer obert. Assegureu-vos que
-només n'hi hagi un.
-
 ## Còpies de seguretat
 
 ```go
