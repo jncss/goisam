@@ -173,6 +173,7 @@ ordre. Cal posicionar-lo abans de llegir:
 Tots retornen `false` si no hi ha cap registre. Pot ser el final o un error: en
 acabar el bucle, comproveu sempre `c.Err()`.
 
-`Row` llegeix el registre i `Key` només la clau de l'índex, que és més ràpid.
+`Row` llegeix el registre i `Key` només la clau de l'índex, que és més ràpid. En un
+camp de l'índex amb `KeyField.Text`, `Key` dona el text simplificat.
 `Matches(v)` diu si el registre actual té aquests valors als primers camps de
 l'índex.

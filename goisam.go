@@ -117,6 +117,12 @@ var (
 	ErrCorrupt = errors.New("goisam: fitxer corrupte")
 )
 
+// Fold simplifica un text com ho fan els índexs amb l'opció text: en minúscules i
+// sense accents. Serveix per a Where i OrderBy:
+//
+//	clients.OrderBy(goisam.Asc(func(c *Client) string { return goisam.Fold(c.Nom) }))
+func Fold(s string) string { return keyenc.Fold(s) }
+
 // DefaultBusyTimeout és el valor per defecte d'Options.BusyTimeout.
 const DefaultBusyTimeout = 30 * time.Second
 

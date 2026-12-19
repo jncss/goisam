@@ -90,7 +90,7 @@ func (t *Table) setMeta(m tableMeta) error {
 	key := func(parts []partMeta) (k keySpec) {
 		for _, p := range parts {
 			f := m.Fields[p.Field]
-			k.spec = append(k.spec, keyenc.Field{Name: f.Name, Kind: f.Kind, Desc: p.Desc, Nullable: f.Nullable})
+			k.spec = append(k.spec, keyenc.Field{Name: f.Name, Kind: f.Kind, Desc: p.Desc, Nullable: f.Nullable, Text: p.Text})
 			k.pos = append(k.pos, pos[p.Field])
 		}
 		return k

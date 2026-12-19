@@ -37,33 +37,31 @@ func perPrefix(clients *goisam.Store[Client], ciutat, prefix string) ([]Client, 
 
 ## Cercar sense accents ni majúscules
 
-Els textos es comparen byte a byte. La solució és desar també una versió
-simplificada, i posar-hi l'índex:
+Per cercar el text sencer, o per com comença, poseu-hi un
+[índex de text](02-estructures.md#índexs-de-text). Va bé per completar el que
+s'escriu en una casella de cerca:
 
 ```go
-var senseAccents = strings.NewReplacer(
-	"à", "a", "è", "e", "é", "e", "í", "i", "ï", "i",
-	"ò", "o", "ó", "o", "ú", "u", "ü", "u", "ç", "c", "·", "",
-)
-
-func simple(s string) string { return senseAccents.Replace(strings.ToLower(s)) }
-
 type Persona struct {
-	ID    int64  `goisam:"id,key,serial"`
-	Nom   string `goisam:"nom"`
-	Cerca string `goisam:"cerca,index"` // sempre simple(Nom)
+	ID  int64  `goisam:"id,key,serial"`
+	Nom string `goisam:"nom,index:text"`
 }
 
-func afegir(gent *goisam.Store[Persona], nom string) error {
-	return gent.Insert(&Persona{Nom: nom, Cerca: simple(nom)})
-}
-
-func trobar(gent *goisam.Store[Persona], text string) ([]Persona, error) {
-	return gent.By("cerca").Eq(simple(text)).Slice()
+func completar(gent *goisam.Store[Persona], escrit string) ([]Persona, error) {
+	return gent.By("nom").From(escrit).To(escrit + "\U0010FFFF").Limit(10).Slice()
 }
 ```
 
-Recorrent `By("cerca")` també tindreu les persones en ordre alfabètic de debò.
+Per trobar-lo al mig del text s'han de mirar tots els registres:
+
+```go
+func conte(clients *goisam.Store[Client], text string) ([]Client, error) {
+	text = goisam.Fold(text)
+	return clients.Where(func(c *Client) bool {
+		return strings.Contains(goisam.Fold(c.Nom), text)
+	}).Slice()
+}
+```
 
 ## Comptadors
 

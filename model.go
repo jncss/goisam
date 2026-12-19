@@ -93,7 +93,7 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 				if err != nil {
 					return fail("%v", err)
 				}
-				part := keyPart{KeyField{Name: name, Desc: o.desc}, o.pos}
+				part := keyPart{KeyField{Name: name, Desc: o.desc, Text: o.text}, o.pos}
 				switch o.name {
 				case "key":
 					inKey = true
@@ -109,6 +109,9 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 					ix := indexes[at]
 					if ix.Unique != (o.name == "unique") {
 						return fail("l'índex %q és alhora index i unique", ixName)
+					}
+					if o.text && (f.json || kindOf(elem(sf.Type)) != String) {
+						return fail("text només és per als camps string")
 					}
 					ix.parts = append(ix.parts, part)
 				case "serial":
@@ -162,8 +165,8 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 	}
 	for _, f := range m.def.Fields {
 		if f.Ref != "" && m.def.Key[0].Name != f.Name &&
-			!slices.ContainsFunc(m.def.Indexes, func(ix Index) bool { return ix.Fields[0].Name == f.Name }) {
-			return nil, fmt.Errorf("%w: %v: el camp %q té ref i li cal un índex: afegeix-hi index", ErrSchema, typ, f.Name)
+			!slices.ContainsFunc(m.def.Indexes, func(ix Index) bool { return ix.Fields[0].Name == f.Name && !ix.Fields[0].Text }) {
+			return nil, fmt.Errorf("%w: %v: el camp %q té ref i li cal un índex sense text: afegeix-hi index", ErrSchema, typ, f.Name)
 		}
 	}
 	return m, nil
@@ -185,9 +188,10 @@ type option struct {
 	pos       int
 	desc      bool
 	cascade   bool
+	text      bool
 }
 
-// parseOption llegeix nom[=arg][:posició][:desc] o ref=taula[:cascade].
+// parseOption llegeix nom[=arg][:posició][:desc][:text] o ref=taula[:cascade].
 func parseOption(s string) (option, error) {
 	parts := strings.Split(s, ":")
 	var o option
@@ -211,11 +215,21 @@ func parseOption(s string) (option, error) {
 			o.pos = n
 		} else if p == "desc" && !o.desc {
 			o.desc = true
+		} else if p == "text" && !o.text && isIndex {
+			o.text = true
 		} else {
 			return o, fmt.Errorf("opció mal escrita %q", s)
 		}
 	}
 	return o, nil
+}
+
+// elem retorna a què apunta t, si és un punter.
+func elem(t reflect.Type) reflect.Type {
+	if t.Kind() == reflect.Pointer {
+		return t.Elem()
+	}
+	return t
 }
 
 // kindOf retorna el tipus de camp que correspon a un tipus de Go, o 0.

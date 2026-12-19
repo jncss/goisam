@@ -172,6 +172,7 @@ type (
 	jsonKey struct {
 		Camp string `json:"camp"`
 		Desc bool   `json:"desc,omitempty"`
+		Text bool   `json:"text,omitempty"`
 	}
 	jsonIndex struct {
 		Nom   string    `json:"nom"`
@@ -183,7 +184,7 @@ type (
 func newHeader(d goisam.Def) jsonHeader {
 	keys := func(in []goisam.KeyField) (out []jsonKey) {
 		for _, k := range in {
-			out = append(out, jsonKey{k.Name, k.Desc})
+			out = append(out, jsonKey{k.Name, k.Desc, k.Text})
 		}
 		return out
 	}

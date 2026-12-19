@@ -71,7 +71,8 @@ func validate(rec any) error {
 //
 // A key, index i unique s'hi pot afegir la posició dins la clau (si no, l'ordre
 // és el de l'estructura) i :desc per a l'ordre descendent. Per exemple:
-// index=ciutat_nom:2 o key:desc.
+// index=ciutat_nom:2 o key:desc. Amb :text, l'índex d'un string no distingeix
+// majúscules ni accents (vegeu Fold): index:text, unique:text, index=nom:2:text.
 //
 // S'admeten els enters, els reals, string, bool, []byte, time.Time i els tipus
 // definits a partir d'aquests. Un punter a qualsevol d'ells admet nil (NULL).

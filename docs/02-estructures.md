@@ -33,6 +33,7 @@ taula, o sigui que les errades es veuen de seguida.
 | `index` | Té un índex que es diu com el camp. |
 | `index=nom` | Forma part de l'índex `nom`. |
 | `unique`, `unique=nom` | Com `index`, però sense valors repetits. |
+| `index:text`, `unique:text` | L'índex no distingeix majúscules ni accents. |
 | `json` | Es desa com a JSON, sigui del tipus que sigui. |
 | `ref=taula` | Ha de ser la clau d'un registre d'aquella taula. Vegeu [Relacionar taules](06-relacions.md#referències). |
 | `ref=taula:cascade` | A més, si s'esborra aquell registre també s'esborra aquest. |
@@ -90,6 +91,36 @@ Amb `:desc`, l'ordre és de més gran a més petit. Es pot combinar amb la posic
 
 Un índex `unique` impedeix repetits: inserir-ne un dona `ErrDuplicate`. Els `nil`
 no compten com a repetits, i hi pot haver molts clients sense NIF.
+
+### Índexs de text
+
+Un índex normal compara els textos byte a byte: «Zoe» va abans que «anna», i «Àngels»,
+després de totes dues. Amb `:text` no es distingeixen majúscules ni accents, ni en
+ordenar ni en cercar:
+
+```go
+type Persona struct {
+	ID     int64  `goisam:"id,key,serial"`
+	Nom    string `goisam:"nom,index:text"`
+	Correu string `goisam:"correu,unique:text"`
+}
+
+gent, err := goisam.OpenStore[Persona](db, "gent")
+if err != nil {
+	return err
+}
+trobats, err := gent.By("nom").Eq("angels").Slice() // també «Àngels» i «ÀNGELS»
+```
+
+- El registre conserva el text tal com l'heu escrit. Només canvia l'índex.
+- Amb `unique:text`, `Anna@exemple.cat` i `anna@exemple.cat` són repetits.
+- Es combina amb la resta: `index=ciutat_nom:2:text`, `index:desc:text`.
+- `ç` és com `c`, `ñ` com `n`, i el punt volat de `l·l` no compta. Funciona amb els
+  alfabets llatí, grec i ciríl·lic.
+- Només serveix per a camps `string`, i no a la clau primària.
+
+`goisam.Fold(text)` fa la mateixa simplificació, per si la voleu en un `Where` o un
+`OrderBy`.
 
 ## Tipus
 

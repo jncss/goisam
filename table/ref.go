@@ -19,10 +19,11 @@ type ref struct {
 }
 
 // leads diu si alguna clau comença per aquest camp. Els de Ref ho necessiten: si
-// no, per esborrar un registre de l'altra taula caldria mirar tota aquesta.
+// no, per esborrar un registre de l'altra taula caldria mirar tota aquesta. Text no
+// serveix, perquè hi ha valors diferents que s'hi barregen.
 func (m *tableMeta) leads(field int) bool {
 	return m.Key[0].Field == field ||
-		slices.ContainsFunc(m.Indexes, func(ix indexMeta) bool { return ix.Parts[0].Field == field })
+		slices.ContainsFunc(m.Indexes, func(ix indexMeta) bool { return ix.Parts[0].Field == field && !ix.Parts[0].Text })
 }
 
 // checkTarget comprova que la taula de Ref existeixi i tingui una clau com el camp.
@@ -181,8 +182,8 @@ func (t *Table) eachReferer(r ref, v any, f func(pk []byte) error) error {
 	tree, spec := t.primary, t.pk.spec
 	var cols keyenc.Spec // els camps que hi ha abans de la clau primària
 	if t.pk.pos[0] != r.pos {
-		// validate ha comprovat que n'hi ha un.
-		ix := t.indexes[slices.IndexFunc(t.indexes, func(ix *index) bool { return ix.cols.pos[0] == r.pos })]
+		// validate ha comprovat que n'hi ha un (leads).
+		ix := t.indexes[slices.IndexFunc(t.indexes, func(ix *index) bool { return ix.cols.pos[0] == r.pos && !ix.cols.spec[0].Text })]
 		tree, spec, cols = ix.tree, ix.cols.spec, ix.cols.spec
 	}
 	prefix, err := spec[:1].Encode(nil, v)

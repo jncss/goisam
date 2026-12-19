@@ -133,8 +133,13 @@ q := clients.OrderBy(func(a, b *Client) int { return a.Alta.Compare(b.Alta) })
 ```
 
 Els textos s'ordenen byte a byte: les majúscules van abans que les minúscules, i
-les lletres amb accent al final. Vegeu
-[Cercar sense accents ni majúscules](09-receptes.md#cercar-sense-accents-ni-majúscules).
+les lletres amb accent al final. Per ordenar-los com en un llistat, feu servir
+`goisam.Fold`, que els passa a minúscules i en treu els accents, o un
+[índex de text](02-estructures.md#índexs-de-text):
+
+```go
+q := clients.OrderBy(goisam.Asc(func(c *Client) string { return goisam.Fold(c.Nom) }))
+```
 
 `OrderBy` ha de llegir-ho i guardar-ho tot en memòria abans de donar el primer
 registre. Amb `Limit` en guarda molts menys.

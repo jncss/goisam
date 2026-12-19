@@ -105,7 +105,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 
 ## Contracte de `Store`
 
-- Tags: `goisam:"nom,opció[=índex][:posició][:desc]"`; una opció desconeguda és un error (per detectar errades).
+- Tags: `goisam:"nom,opció[=índex][:posició][:desc][:text]"`; una opció desconeguda és un error (per detectar errades).
 - L'estructura mana sobre els índexs (en crea, en refà i n'esborra), però **mai esborra camps**: els que no coneix es conserven en `Update`/`Upsert`, i en `Insert` queden a NULL o al valor zero. Els índexs sobre camps desconeguts tampoc es toquen.
 - Les referències se sincronitzen a part (`syncRefs`), quan ja hi ha totes les taules i els índexs. Com els índexs, l'estructura hi mana, tret dels camps que no coneix.
 - Els camps es relacionen per nom amb `Table.Columns()` a cada operació, perquè l'esquema pot canviar amb el `Store` obert.
@@ -132,6 +132,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - Strings/bytes: `0x00` s'escapa com `0x00 0xFF`; terminador `0x00 0x01`.
 - `Spec.Encode` amb menys valors que camps dona un prefix de clau (per a `Seek` i recorreguts per rang).
 - `Field.Nullable` posa un byte de marca davant del valor (`0x00` = NULL, `0x01` = valor); sense `Nullable`, la codificació no canvia.
+- `Field.Text` codifica un `String` simplificat amb `Fold` ([keyenc/fold.go](keyenc/fold.go)): minúscules, sense accents. **`Fold` no pot canviar mai** per a cap caràcter, perquè els índexs desats en depenen; `TestFoldIsStable` ho comprova, també entre versions de Go. Per això només passa a minúscules els blocs Unicode tancats. Text no pot ser a la clau primària ni servir per a un camp amb `Ref`.
 - `Spec.PrefixLen` diu on acaben els camps: serveix per separar la clau primària del final d'una entrada d'índex.
 - No hi ha tipus de data: `Store` desa `time.Time` com a `Int64` en microsegons.
 

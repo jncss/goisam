@@ -500,6 +500,16 @@ func TestInvalidDefs(t *testing.T) {
 		"clau nul·la":     func(d *Def) { d.Key = []KeyField{{Name: "nif"}} },
 		"clau repetida":   func(d *Def) { d.Key = []KeyField{{Name: "id"}, {Name: "id"}} },
 		"clau inexistent": func(d *Def) { d.Key = []KeyField{{Name: "res"}} },
+		"clau Text": func(d *Def) {
+			d.Fields[0].Kind = keyenc.String
+			d.Key[0].Text = true
+		},
+		"Text d'un número": func(d *Def) { d.Indexes[1].Fields = []KeyField{{Name: "id", Text: true}} },
+		"ref amb Text": func(d *Def) { // "ciutat" només té un índex Text
+			d.Fields[2].Ref = "clients"
+			d.Fields[0].Kind = keyenc.String
+			d.Indexes[0].Fields[0].Text = true
+		},
 		"índex repetit":   func(d *Def) { d.Indexes[1].Name = "ciutat" },
 		"índex sense nom": func(d *Def) { d.Indexes[1].Name = "" },
 		"índex inexist.":  func(d *Def) { d.Indexes[1].Fields[0].Name = "res" },
@@ -706,7 +716,11 @@ func compareValues(a, b any) int {
 func (m *model) compare(key []KeyField, a, b []any) int {
 	for _, k := range key {
 		p := m.pos(k.Name)
-		c := compareValues(a[p], b[p])
+		x, y := a[p], b[p]
+		if k.Text && x != nil && y != nil {
+			x, y = keyenc.Fold(x.(string)), keyenc.Fold(y.(string))
+		}
+		c := compareValues(x, y)
 		if k.Desc {
 			c = -c
 		}
@@ -759,7 +773,11 @@ func (m *model) verify(t testing.TB, tb *Table) {
 			k, err := c.Key()
 			must(t, err)
 			for j, f := range key[:len(k)] {
-				if compareValues(k[j], want[i][m.pos(f.Name)]) != 0 {
+				v := want[i][m.pos(f.Name)]
+				if s, ok := v.(string); ok && f.Text {
+					v = keyenc.Fold(s)
+				}
+				if compareValues(k[j], v) != 0 {
 					t.Fatalf("índex %q enrere, posició %d: %v", ix.Name, i, k)
 				}
 			}
@@ -775,7 +793,7 @@ func randValue(rng *rand.Rand, f Field) any {
 	if f.Nullable && rng.Intn(4) == 0 {
 		return nil
 	}
-	s := []string{"", "a", "a\x00", "ab", "b", "é", "zz\xff"}[rng.Intn(7)]
+	s := []string{"", "a", "a\x00", "ab", "b", "é", "zz\xff", "A", "È", "B"}[rng.Intn(10)]
 	switch f.Kind {
 	case keyenc.Int64:
 		return int64(rng.Intn(60) - 30)
@@ -910,7 +928,7 @@ func runModel(t *testing.T, seed int64) {
 				ix := Index{Name: fmt.Sprint("i", serial), Unique: rng.Intn(2) == 0}
 				for _, i := range rng.Perm(len(m.fields))[:1+rng.Intn(2)] {
 					if i != 2 { // "gros" no cap en una clau
-						ix.Fields = append(ix.Fields, KeyField{m.fields[i].Name, rng.Intn(2) == 0})
+						ix.Fields = append(ix.Fields, KeyField{m.fields[i].Name, rng.Intn(2) == 0, m.fields[i].Kind == keyenc.String && rng.Intn(2) == 0})
 					}
 				}
 				if len(ix.Fields) == 0 {

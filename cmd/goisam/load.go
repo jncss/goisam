@@ -259,7 +259,7 @@ func (l *loader) adopt(t *goisam.Table, d goisam.Def) error {
 func (h *jsonHeader) def() (goisam.Def, error) {
 	keys := func(in []jsonKey) (out []goisam.KeyField) {
 		for _, k := range in {
-			out = append(out, goisam.KeyField{Name: k.Camp, Desc: k.Desc})
+			out = append(out, goisam.KeyField{Name: k.Camp, Desc: k.Desc, Text: k.Text})
 		}
 		return out
 	}

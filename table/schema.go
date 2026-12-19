@@ -49,6 +49,12 @@ type Field struct {
 type KeyField struct {
 	Name string
 	Desc bool
+
+	// Text fa que l'índex no distingeixi majúscules ni accents d'un camp String:
+	// l'ordena i el cerca simplificat amb keyenc.Fold. Si és Unique, "Anna" i
+	// "ANNA" són repetits. El registre conserva el text original, però
+	// Cursor.Key dona el simplificat. No pot ser a la clau primària.
+	Text bool
 }
 
 // Index descriu un índex secundari. En un de Unique no hi pot haver dos
@@ -96,6 +102,7 @@ type fieldMeta struct {
 type partMeta struct {
 	Field int
 	Desc  bool `json:",omitempty"`
+	Text  bool `json:",omitempty"`
 }
 
 type indexMeta struct {
@@ -169,7 +176,7 @@ func (m *tableMeta) parts(key []KeyField) ([]partMeta, error) {
 		if i < 0 {
 			return nil, fmt.Errorf("no hi ha cap camp %q", k.Name)
 		}
-		out = append(out, partMeta{i, k.Desc})
+		out = append(out, partMeta{i, k.Desc, k.Text})
 	}
 	return out, nil
 }
@@ -247,6 +254,9 @@ func (m *tableMeta) validate() error {
 		if f := m.Fields[p.Field]; f.Nullable {
 			return fmt.Errorf("el camp %q és de la clau primària i no pot ser Nullable", f.Name)
 		}
+		if p.Text {
+			return fmt.Errorf("el camp %q és de la clau primària i no pot ser Text", m.Fields[p.Field].Name)
+		}
 	}
 	names = map[string]bool{}
 	for _, ix := range m.Indexes {
@@ -291,6 +301,9 @@ func (m *tableMeta) validateParts(what string, parts []partMeta) error {
 			return fmt.Errorf("%s repeteix el camp %q", what, m.Fields[p.Field].Name)
 		}
 		seen[p.Field] = true
+		if f := m.Fields[p.Field]; p.Text && f.Kind != keyenc.String {
+			return fmt.Errorf("%s: el camp %q és %v i no pot ser Text", what, f.Name, f.Kind)
+		}
 	}
 	return nil
 }
@@ -332,7 +345,7 @@ func (m *tableMeta) def() (Def, error) {
 	}
 	key := func(parts []partMeta) (out []KeyField) {
 		for _, p := range parts {
-			out = append(out, KeyField{m.Fields[p.Field].Name, p.Desc})
+			out = append(out, KeyField{m.Fields[p.Field].Name, p.Desc, p.Text})
 		}
 		return out
 	}

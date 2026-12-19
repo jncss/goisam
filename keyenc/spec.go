@@ -55,6 +55,10 @@ type Field struct {
 	// marca al davant, i NULL ordena abans que qualsevol altre valor (després,
 	// si Desc).
 	Nullable bool
+
+	// Text fa que un camp String es codifiqui simplificat amb Fold, i que no
+	// distingeixi majúscules ni accents. Decode retorna el text simplificat.
+	Text bool
 }
 
 // Marques dels camps Nullable (complementades si Desc).
@@ -252,6 +256,9 @@ func appendValue(dst []byte, f Field, v any) ([]byte, bool) {
 	case float64:
 		return AppendFloat64(dst, x, f.Desc), true
 	case string:
+		if f.Text {
+			x = Fold(x)
+		}
 		return AppendString(dst, x, f.Desc), true
 	case []byte:
 		return AppendBytes(dst, x, f.Desc), true
