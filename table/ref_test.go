@@ -60,13 +60,13 @@ func TestRefDefs(t *testing.T) {
 	wantErr(t, f.DropIndex("pagador"), ErrSchema)
 	must(t, f.Insert(1, 1, nil)) // i la taula continua bé
 	wantErr(t, tx.DropTable("clients"), ErrInUse)
-	wantErr(t, f.AddRef("client", "clients"), ErrSchema) // ja en té
-	wantErr(t, f.AddRef("id", "clients"), ErrSchema)     // sense índex
-	wantErr(t, f.AddRef("no", "clients"), ErrSchema)
+	wantErr(t, f.AddRef("client", "clients", false), ErrSchema) // ja en té
+	wantErr(t, f.AddRef("id", "clients", false), ErrSchema)     // sense índex
+	wantErr(t, f.AddRef("no", "clients", false), ErrSchema)
 	wantErr(t, f.DropRef("id"), ErrSchema)
 	must(t, f.DropRef("pagador"))
-	wantErr(t, f.AddRef("pagador", ""), ErrSchema)
-	wantErr(t, f.AddRef("pagador", "x"), ErrSchema)
+	wantErr(t, f.AddRef("pagador", "", false), ErrSchema)
+	wantErr(t, f.AddRef("pagador", "x", false), ErrSchema)
 	must(t, f.DropIndex("pagador"))
 	wantErr(t, tx.DropTable("clients"), ErrInUse)
 	must(t, f.DropRef("client"))
@@ -82,15 +82,15 @@ func TestAddRefChecksRows(t *testing.T) {
 	f, err := tx.CreateTable(d)
 	must(t, err)
 	must(t, f.Insert(1, 1, 99))
-	wantErr(t, f.AddRef("pagador", "clients"), ErrNoRef)
+	wantErr(t, f.AddRef("pagador", "clients", false), ErrNoRef)
 	must(t, f.Insert(2, 1, 98)) // no ha quedat posada
 	must(t, f.Update(1, 1, nil))
 	must(t, f.Update(2, 1, 1))
-	must(t, f.AddRef("pagador", "clients"))
+	must(t, f.AddRef("pagador", "clients", false))
 	wantErr(t, f.Insert(3, 1, 98), ErrNoRef)
 	must(t, tx.Commit())
 	r := beginRead(t, p)
-	wantErr(t, open(t, r, "factures").AddRef("x", "y"), ErrReadOnly)
+	wantErr(t, open(t, r, "factures").AddRef("x", "y", false), ErrReadOnly)
 	wantErr(t, open(t, r, "factures").DropRef("client"), ErrReadOnly)
 }
 
@@ -144,8 +144,8 @@ func TestRefModel(t *testing.T) {
 			Indexes: []Index{{Name: "n", Fields: []KeyField{{Name: "n"}}, Unique: true}},
 		})
 		must(t, err)
-		must(t, n.AddRef("pare", "nodes"))
-		must(t, n.AddRef("altre", "altres"))
+		must(t, n.AddRef("pare", "nodes", false))
+		must(t, n.AddRef("altre", "altres", false))
 
 		id := func() int64 { return int64(rng.Intn(12)) }
 		opt := func() any {
@@ -321,4 +321,180 @@ func TestRefsChangeInsideTx(t *testing.T) {
 	must(t, tx.DropTable("arbre")) // només s'hi refereix ella mateixa
 	must(t, tx.Commit())
 	checkFile(t, p)
+}
+
+// TestCascadeModel esborra en taules amb referències a l'atzar, amb Cascade i
+// sense, també en cercle. L'última té la referència a la clau primària.
+func TestCascadeModel(t *testing.T) {
+	names := []string{"a", "b", "c", "linies"}
+	type id struct {
+		table int
+		k     [2]int64 // la segona part, només a linies
+	}
+	type edge struct {
+		to      int
+		cascade bool
+	}
+	var restricted, cascaded int
+	for seed := int64(1); seed <= 60; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		p, _ := newPager(t, 512)
+		tx := begin(t, p)
+		edges := make([][2]edge, len(names)) // de cada camp r0 i r1
+		for i, name := range names {
+			d := Def{
+				Name: name,
+				Fields: []Field{{Name: "id", Kind: keyenc.Int64}, {Name: "r0", Kind: keyenc.Int64, Nullable: i != 3},
+					{Name: "r1", Kind: keyenc.Int64, Nullable: true}, {Name: "text", Kind: keyenc.String}},
+				Key: []KeyField{{Name: "id", Desc: rng.Intn(2) == 0}},
+				Indexes: []Index{{Name: "x", Fields: []KeyField{{Name: "text"}}},
+					{Name: "i1", Fields: []KeyField{{Name: "r1", Desc: rng.Intn(2) == 0}, {Name: "text"}}}},
+			}
+			if i == 3 {
+				d.Key = []KeyField{{Name: "r0", Desc: rng.Intn(2) == 0}, {Name: "id"}}
+			} else {
+				d.Indexes = append(d.Indexes, Index{Name: "i0", Fields: []KeyField{{Name: "r0"}}})
+			}
+			_, err := tx.CreateTable(d)
+			must(t, err)
+		}
+		for i := range names {
+			for j := range 2 {
+				edges[i][j] = edge{rng.Intn(3), rng.Intn(3) > 0}
+				must(t, open(t, tx, names[i]).AddRef(fmt.Sprint("r", j), names[edges[i][j].to], edges[i][j].cascade))
+			}
+		}
+		rows := map[id][2]any{}
+		pk := func(x id) []any {
+			if x.table == 3 {
+				return []any{x.k[0], x.k[1]}
+			}
+			return []any{x.k[0]}
+		}
+		for step := range 400 {
+			x := id{table: rng.Intn(4), k: [2]int64{int64(rng.Intn(15))}}
+			tb := open(t, tx, names[x.table])
+			if rng.Intn(5) > 0 {
+				var r [2]any
+				for j := range r {
+					if rng.Intn(3) > 0 || x.table == 3 && j == 0 {
+						r[j] = int64(rng.Intn(15))
+					}
+				}
+				row := []any{x.k[0], r[0], r[1], fmt.Sprint(rng.Intn(5))}
+				if x.table == 3 {
+					x.k = [2]int64{r[0].(int64), x.k[0]}
+				}
+				ok := true
+				for j, v := range r {
+					if v != nil {
+						to := id{table: edges[x.table][j].to, k: [2]int64{v.(int64)}}
+						_, there := rows[to]
+						ok = ok && (there || to == x)
+					}
+				}
+				if err := tb.Upsert(row...); !ok {
+					wantErr(t, err, ErrNoRef)
+				} else {
+					must(t, err)
+					rows[x] = r
+				}
+				continue
+			}
+			if x.table == 3 {
+				x.k[1] = int64(rng.Intn(15))
+			}
+			if _, ok := rows[x]; !ok {
+				wantErr(t, tb.Delete(pk(x)...), ErrNotFound)
+				continue
+			}
+			gone := map[id]bool{x: true}
+			refers := func(r [2]any, from, j int) bool {
+				v, ok := r[j].(int64)
+				return ok && gone[id{table: edges[from][j].to, k: [2]int64{v}}]
+			}
+			for grown := true; grown; {
+				grown = false
+				for y, r := range rows {
+					for j := range r {
+						if !gone[y] && edges[y.table][j].cascade && refers(r, y.table, j) {
+							gone[y], grown = true, true
+						}
+					}
+				}
+			}
+			inUse := false
+			for y, r := range rows {
+				for j := range r {
+					inUse = inUse || !gone[y] && refers(r, y.table, j)
+				}
+			}
+			if err := tb.Delete(pk(x)...); inUse {
+				wantErr(t, err, ErrInUse)
+				restricted++
+			} else {
+				must(t, err)
+				for y := range gone {
+					delete(rows, y)
+				}
+				cascaded += len(gone) - 1
+			}
+			if step%10 == 0 {
+				must(t, tx.Check(nil))
+			}
+		}
+		total := 0
+		for i, name := range names {
+			c, err := open(t, tx, name).Cursor("")
+			must(t, err)
+			for ok := c.First(); ok; ok = c.Next() {
+				row, err := c.Row()
+				must(t, err)
+				x := id{table: i, k: [2]int64{row[0].(int64)}}
+				if i == 3 {
+					x.k = [2]int64{row[1].(int64), row[0].(int64)}
+				}
+				if r, ok := rows[x]; !ok || r != [2]any{row[1], row[2]} {
+					t.Fatal(name, row, r)
+				}
+				total++
+			}
+		}
+		if total != len(rows) {
+			t.Fatal(total, len(rows))
+		}
+		must(t, tx.Commit())
+		checkFile(t, p)
+	}
+	if restricted < 100 || cascaded < 100 {
+		t.Fatalf("el test no prova prou: %d i %d", restricted, cascaded)
+	}
+}
+
+func TestCascadeDefs(t *testing.T) {
+	p, _ := newPager(t, 4096)
+	tx, c := clientsTable(t, p)
+	d := invoices()
+	d.Fields = d.Fields[:3]
+	d.Fields[0].Cascade = true
+	_, err := tx.CreateTable(d)
+	wantErr(t, err, ErrSchema) // Cascade sense Ref
+	d.Fields[0].Cascade, d.Fields[1].Cascade = false, true
+	f, err := tx.CreateTable(d)
+	must(t, err)
+	must(t, f.Insert(1, 1, nil))
+	must(t, f.Insert(2, 2, 1))
+	must(t, tx.Commit())
+	tx = begin(t, p) // la definició s'ha desat
+	c, f = open(t, tx, "clients"), open(t, tx, "factures")
+	wantErr(t, tx.DropTable("clients"), ErrInUse)
+	wantErr(t, c.Delete(1), ErrInUse) // és pagador de la 2
+	must(t, c.Delete(2))
+	must(t, c.Delete(1))
+	_, err = f.Get(1, 1)
+	wantErr(t, err, ErrNotFound)
+	must(t, f.DropRef("client"))
+	if d, _ := f.Def(); d.Fields[1].Cascade {
+		t.Fatal("DropRef ha de treure Cascade")
+	}
 }

@@ -22,7 +22,7 @@ default:
 | `ErrNotFound` | No hi ha cap registre amb aquesta clau, o `First` no ha trobat res |
 | `ErrDuplicate` | La clau primària o un valor `unique` ja hi són |
 | `ErrNoRef` | Un camp [`ref`](06-relacions.md#referències) diu un registre que no existeix |
-| `ErrInUse` | No es pot esborrar: altres registres hi fan referència |
+| `ErrInUse` | No es pot esborrar: altres registres hi fan referència sense [`cascade`](06-relacions.md#esborrar-en-cascada) |
 | `ErrBusy` | S'ha esperat massa per escriure |
 | `ErrLocked` | Un altre procés té el fitxer obert |
 

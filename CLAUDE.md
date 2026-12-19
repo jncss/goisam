@@ -28,7 +28,7 @@ Mòdul: `github.com/jncss/goisam`.
 | Format de registre | Camps fixos primer, després els variables amb taula d'offsets. **Versió d'esquema a la capçalera** de cada registre per a l'evolució d'esquema. El registre inclou també els camps de la clau primària. |
 | `NULL` | Admès als camps `Nullable`. Ordena abans que qualsevol valor (després, si `Desc`). No pot ser a la clau primària, i no compta com a duplicat en un índex únic. |
 | `Serial` | Camp `Int64` autoincremental, un per taula i definit en crear-la. `nil` demana el valor següent; un valor explícit més gran fa avançar el comptador; els esborrats no es reutilitzen; una inserció fallida o un rollback no gasta números. |
-| Referències | Camp amb `Ref` (tag `ref=taula`): el valor és la clau primària (d'un sol camp) d'un registre d'una altra taula o de la mateixa, o NULL. Sense cascada ni comprovació diferida. Cal una clau que comenci pel camp. |
+| Referències | Camp amb `Ref` (tag `ref=taula`): el valor és la clau primària (d'un sol camp) d'un registre d'una altra taula o de la mateixa, o NULL. Amb `Cascade` (`ref=taula:cascade`), esborrar aquell registre esborra també aquest; si no, `ErrInUse`. Sense comprovació diferida en inserir. Cal una clau que comenci pel camp. |
 | Evolució d'esquema | Afegir o treure un camp no reescriu cap registre. La definició conserva tots els camps que hi ha hagut, amb les versions on són vàlids. |
 | Nom | `goisam` (paquet i mòdul, minúscules, sense guió). |
 
@@ -97,7 +97,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - Un registre és un `[]any` **posicional**, en l'ordre de la definició; `DropField` fa córrer les posicions dels camps de darrere.
 - Entrada d'índex = camps indexats + clau primària, amb valor buit. Tota sencera ha de cabre en `btree.MaxKey`.
 - Els errors previsibles (duplicats, tipus, mides, esquema) es detecten **abans** de modificar res i la transacció continua sent vàlida. Si una modificació falla a mitges, la `Tx` retorna `ErrTxBroken` i `Commit` s'hi nega.
-- Referències ([table/ref.go](table/ref.go)): només les desa la taula que té el camp. Qui fa referència a qui surt de recórrer el catàleg, un cop per transacció i només si s'esborra alguna cosa (`Tx.refs`, uns 0,1 ms amb 20 taules amb referències); tot canvi d'esquema l'ha de buidar.
+- Referències ([table/ref.go](table/ref.go)): només les desa la taula que té el camp. Qui fa referència a qui surt de recórrer el catàleg, un cop per transacció i només si s'esborra alguna cosa (`Tx.refs`, uns 0,1 ms amb 20 taules amb referències); tot canvi d'esquema l'ha de buidar. `Delete` calcula primer tot el que ha de caure (`closure`, en memòria: claus i entrades d'índex) i després ho esborra; una referència sense `Cascade` només és un error si el registre que la té no cau també per un altre camí.
 - `Default` només s'aplica als registres anteriors a `AddField`; a `Insert` s'han de donar tots els valors.
 - `Update` no pot canviar la clau primària: cal `Delete` + `Insert`.
 - Una `Tx` és d'una sola goroutine; per llegir en paral·lel, una `BeginRead` a cadascuna.

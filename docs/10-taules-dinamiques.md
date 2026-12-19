@@ -153,7 +153,7 @@ tindran els registres que ja hi ha.
 
 Una referència es pot definir amb `Field.Ref` en crear la taula, si l'altra ja
 existeix. Si es refereixen l'una a l'altra, creeu-les totes dues i feu `AddRef`
-després.
+després. `Field.Cascade` és el `cascade` del tag.
 
 ## Cursors
 

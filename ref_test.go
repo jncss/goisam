@@ -232,3 +232,64 @@ func TestRefMigration(t *testing.T) {
 	store[nouNil](t, db, "t")
 	check("d>depts e>depts")
 }
+
+func TestCascade(t *testing.T) {
+	db := emptyDB(t)
+	type Factura struct {
+		ID     int64 `goisam:"id,key,serial"`
+		Client int64 `goisam:"client,index,ref=clients"`
+	}
+	type Linia struct {
+		Factura int64 `goisam:"factura,key:1,ref=factures:cascade"`
+		Num     int   `goisam:"num,key:2"`
+	}
+	type Carpeta struct {
+		ID   int64  `goisam:"id,key,serial"`
+		Pare *int64 `goisam:"pare,index,ref=carpetes:cascade"`
+	}
+	type dades struct {
+		Linies   *Store[Linia]   `goisam:"linies"`
+		Factures *Store[Factura] `goisam:"factures"`
+		Clients  *Store[client]  `goisam:"clients"`
+		Carpetes *Store[Carpeta] `goisam:"carpetes"`
+	}
+	d, err := OpenAll[dades](db)
+	must(t, err)
+	before := db.Stats().TxID
+	must2(OpenAll[dades](db))
+	if db.Stats().TxID != before {
+		t.Fatal("tornar a obrir no ha d'escriure")
+	}
+	c := client{Nom: "Anna"}
+	must(t, d.Clients.Insert(&c))
+	f, g := Factura{Client: c.ID}, Factura{Client: c.ID}
+	must(t, d.Factures.Insert(&f, &g))
+	must(t, d.Linies.Insert(&Linia{f.ID, 1}, &Linia{f.ID, 2}, &Linia{g.ID, 1}))
+	wantErr(t, d.Clients.Delete(c.ID), ErrInUse)
+	must(t, d.Factures.Delete(f.ID))
+	if n := must2(d.Linies.By("").Count()); n != 1 {
+		t.Fatal(n)
+	}
+
+	// Els que la consulta tria poden haver caigut ja amb els anteriors.
+	a := Carpeta{}
+	must(t, d.Carpetes.Insert(&a))
+	b := Carpeta{Pare: &a.ID}
+	must(t, d.Carpetes.Insert(&b, &Carpeta{Pare: &a.ID}))
+	must(t, d.Carpetes.Insert(&Carpeta{Pare: &b.ID}))
+	if n, err := d.Carpetes.By("").Delete(); n != 4 || err != nil {
+		t.Fatal(n, err)
+	}
+
+	// Canviar només el cascade del tag.
+	type Linia2 struct {
+		Factura int64 `goisam:"factura,key:1,ref=factures"`
+		Num     int   `goisam:"num,key:2"`
+	}
+	store[Linia2](t, db, "linies")
+	wantErr(t, d.Factures.Delete(g.ID), ErrInUse)
+	store[Linia](t, db, "linies")
+	must(t, d.Factures.Delete(g.ID))
+	must(t, d.Clients.Delete(c.ID))
+	must(t, db.Check())
+}

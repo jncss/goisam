@@ -39,6 +39,10 @@ type Field struct {
 	// dona ErrInUse. La clau primària d'aquella taula ha de tenir un sol camp, del
 	// mateix tipus, i la primària o un índex d'aquesta ha de començar pel camp.
 	Ref string
+
+	// Cascade fa que, en esborrar el registre a què fa referència Ref, s'esborri
+	// també el que té aquest camp, en lloc d'haver-hi ErrInUse.
+	Cascade bool
 }
 
 // KeyField és un camp d'una clau, primària o d'índex.
@@ -82,6 +86,7 @@ type fieldMeta struct {
 	Nullable bool   `json:",omitempty"`
 	Serial   bool   `json:",omitempty"`
 	Ref      string `json:",omitempty"`
+	Cascade  bool   `json:",omitempty"`
 	Default  []byte `json:",omitempty"` // registre d'un sol camp, versió 0
 	Added    uint16
 	Dropped  uint16 `json:",omitempty"`
@@ -116,7 +121,7 @@ func (f fieldMeta) defaultValue() (any, error) {
 }
 
 func newFieldMeta(f Field, version uint16) (fieldMeta, error) {
-	m := fieldMeta{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable, Serial: f.Serial, Ref: f.Ref, Added: version}
+	m := fieldMeta{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable, Serial: f.Serial, Ref: f.Ref, Cascade: f.Cascade, Added: version}
 	if f.Default == nil {
 		return m, nil
 	}
@@ -257,6 +262,9 @@ func (m *tableMeta) validate() error {
 		}
 	}
 	for i, f := range m.Fields {
+		if f.Cascade && f.Ref == "" {
+			return fmt.Errorf("el camp %q té Cascade sense Ref", f.Name)
+		}
 		if f.Ref == "" || f.Dropped != 0 {
 			continue
 		}
@@ -320,7 +328,7 @@ func (m *tableMeta) def() (Def, error) {
 		if err != nil {
 			return d, err
 		}
-		d.Fields = append(d.Fields, Field{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable, Default: v, Serial: f.Serial, Ref: f.Ref})
+		d.Fields = append(d.Fields, Field{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable, Default: v, Serial: f.Serial, Ref: f.Ref, Cascade: f.Cascade})
 	}
 	key := func(parts []partMeta) (out []KeyField) {
 		for _, p := range parts {

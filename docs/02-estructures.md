@@ -35,6 +35,7 @@ taula, o sigui que les errades es veuen de seguida.
 | `unique`, `unique=nom` | Com `index`, però sense valors repetits. |
 | `json` | Es desa com a JSON, sigui del tipus que sigui. |
 | `ref=taula` | Ha de ser la clau d'un registre d'aquella taula. Vegeu [Relacionar taules](06-relacions.md#referències). |
+| `ref=taula:cascade` | A més, si s'esborra aquell registre també s'esborra aquest. |
 
 ## Clau primària
 

@@ -126,7 +126,7 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 					if col.Ref != "" {
 						return fail("té més d'un ref")
 					}
-					col.Ref = o.arg
+					col.Ref, col.Cascade = o.arg, o.cascade
 				}
 			}
 			if f.json {
@@ -184,9 +184,10 @@ type option struct {
 	name, arg string
 	pos       int
 	desc      bool
+	cascade   bool
 }
 
-// parseOption llegeix nom[=arg][:posició][:desc] o ref=taula.
+// parseOption llegeix nom[=arg][:posició][:desc] o ref=taula[:cascade].
 func parseOption(s string) (option, error) {
 	parts := strings.Split(s, ":")
 	var o option
@@ -195,8 +196,9 @@ func parseOption(s string) (option, error) {
 	isIndex := o.name == "index" || o.name == "unique"
 	switch {
 	case o.name == "ref":
-		if o.arg == "" || len(parts) > 1 {
-			return o, fmt.Errorf("opció mal escrita %q: ha de ser ref=taula", s)
+		o.cascade = len(parts) == 2 && parts[1] == "cascade"
+		if o.arg == "" || len(parts) > 1 && !o.cascade {
+			return o, fmt.Errorf("opció mal escrita %q: ha de ser ref=taula o ref=taula:cascade", s)
 		}
 		return o, nil
 	case !isIndex && !slices.Contains([]string{"key", "serial", "json"}, o.name):
@@ -425,7 +427,7 @@ func (m *model) syncRefs(tx *Tx) error {
 	for _, f := range m.def.Fields {
 		at := slices.IndexFunc(have.Fields, func(h Field) bool { return h.Name == f.Name })
 		if f.Ref != "" && have.Fields[at].Ref == "" {
-			if err := t.AddRef(f.Name, f.Ref); err != nil {
+			if err := t.AddRef(f.Name, f.Ref, f.Cascade); err != nil {
 				return err
 			}
 		}
@@ -443,7 +445,7 @@ func (m *model) syncTable(tx *Tx) error {
 		def := m.def
 		def.Fields = slices.Clone(def.Fields)
 		for i := range def.Fields {
-			def.Fields[i].Ref = ""
+			def.Fields[i].Ref, def.Fields[i].Cascade = "", false
 		}
 		_, err := tx.CreateTable(def)
 		return err
@@ -463,8 +465,8 @@ func (m *model) syncTable(tx *Tx) error {
 		return fail("la clau primària és diferent")
 	}
 	for i, f := range m.def.Fields {
-		ref := f.Ref
-		f.Ref = "" // ho fa syncRefs
+		ref, cascade := f.Ref, f.Cascade
+		f.Ref, f.Cascade = "", false // ho fa syncRefs
 		at := slices.IndexFunc(have.Fields, func(h Field) bool { return h.Name == f.Name })
 		if at < 0 {
 			if f.Serial {
@@ -488,7 +490,7 @@ func (m *model) syncTable(tx *Tx) error {
 			return fail("el camp %q no coincideix en si admet NULL (punter)", f.Name)
 		case h.Serial != f.Serial:
 			return fail("el camp %q no coincideix en si és serial", f.Name)
-		case h.Ref != "" && h.Ref != ref:
+		case h.Ref != "" && (h.Ref != ref || h.Cascade != cascade):
 			if err := t.DropRef(f.Name); err != nil {
 				return err
 			}

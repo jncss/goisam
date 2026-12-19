@@ -7,7 +7,7 @@ costa microsegons, i un bucle és la manera normal de relacionar taules.
 | Relació | Com es fa |
 |---|---|
 | Un client té moltes factures | `Factura.ClientID` amb `index` i `ref=clients` |
-| Una factura té moltes línies | `Linia` amb clau `(FacturaID, Num)`: no cal índex |
+| Una factura té moltes línies | `Linia` amb clau `(FacturaID, Num)` i `ref=factures:cascade`: no cal índex |
 | Molts amb molts | Una taula a part amb els dos identificadors a la clau |
 
 ## Referències
@@ -49,13 +49,33 @@ if errors.Is(err, goisam.ErrInUse) {
 - **En una taula amb dades**, afegir `ref` les comprova totes. Si alguna no ho
   compleix, dona `ErrNoRef` i no canvia res.
 
-No esborra mai en cascada: si en esborrar una factura se n'han d'esborrar les línies,
-feu-ho a la mateixa transacció, com a l'exemple.
+### Esborrar en cascada
+
+Les línies no tenen sentit sense la factura. Amb `:cascade`, en esborrar la factura
+s'esborren soles:
+
+```go
+type LiniaFactura struct {
+	FacturaID int64  `goisam:"factura,key:1,ref=factures:cascade"`
+	Num       int    `goisam:"num,key:2"`
+	Concepte  string `goisam:"concepte"`
+}
+```
+
+- El tag va a la taula que **desapareix**, i diu de qui depèn.
+- La cascada continua: si altres registres depenen de les línies, també cauen.
+- És tot o res. Si algun dels que han de caure té una referència sense `cascade`,
+  dona `ErrInUse` i no s'esborra res.
+- No hi ha cap avís de quants n'esborra. Poseu-lo on el registre és una part de
+  l'altre, com les línies, i no on és una cosa per si mateixa, com les factures
+  d'un client.
+- Els registres que cauen es tenen en compte tots alhora abans d'esborrar-ne cap: si
+  en són milions, cal memòria per a les seves claus.
 
 ## Un exemple complet
 
-Clients, factures i línies. Crea una factura amb les seves línies, la consulta i no
-deixa esborrar un client que en tingui.
+Clients, factures i línies. Crea una factura amb les seves línies, la consulta i la
+refà. Les línies cauen amb la factura, però un client que en té no es pot esborrar.
 
 ```go
 package main
@@ -82,7 +102,7 @@ type Factura struct {
 }
 
 type Linia struct {
-	FacturaID int64  `goisam:"factura,key:1,ref=factures"`
+	FacturaID int64  `goisam:"factura,key:1,ref=factures:cascade"`
 	Num       int    `goisam:"num,key:2"`
 	Concepte  string `goisam:"concepte"`
 	Import    int64  `goisam:"import"`
@@ -118,31 +138,21 @@ func (b *Botiga) Facturar(clientID int64, linies ...Linia) (Factura, error) {
 	return f, err
 }
 
-// EsborrarFactura n'esborra també les línies, que van primer.
-func (b *Botiga) EsborrarFactura(id int64) error {
-	return b.Update(func(b *Botiga) error {
-		if _, err := b.Linies.By("").Eq(id).Delete(); err != nil {
-			return err
-		}
-		return b.Factures.Delete(id)
-	})
-}
-
-// Baixa esborra el client i tot el que té. Com que EsborrarFactura continua
-// aquesta transacció, es fa tot o res.
-func (b *Botiga) Baixa(id int64) error {
-	return b.Update(func(b *Botiga) error {
-		factures, err := b.Factures.By("client").Eq(id).Slice()
+// Refer substitueix una factura per una de nova. Com que Facturar continua aquesta
+// transacció, si falla es conserva l'antiga.
+func (b *Botiga) Refer(id int64, linies ...Linia) (nova Factura, err error) {
+	err = b.Update(func(b *Botiga) error {
+		antiga, err := b.Factures.Get(id)
 		if err != nil {
 			return err
 		}
-		for _, f := range factures {
-			if err := b.EsborrarFactura(f.ID); err != nil {
-				return err
-			}
+		if err := b.Factures.Delete(id); err != nil { // i les línies
+			return err
 		}
-		return b.Clients.Delete(id)
+		nova, err = b.Facturar(antiga.ClientID, linies...)
+		return err
 	})
+	return nova, err
 }
 
 // Llistat escriu cada factura amb el nom del client i les línies.
@@ -209,9 +219,13 @@ func run() error {
 	fmt.Println("client que no existeix:", errors.Is(err, goisam.ErrNoRef))
 	err = b.Clients.Delete(anna.ID)
 	fmt.Println("l'Anna té factures:", errors.Is(err, goisam.ErrInUse))
-	fmt.Println("esborrar la factura del Biel:", b.EsborrarFactura(f.ID))
+	fmt.Println("esborrar la factura del Biel:", b.Factures.Delete(f.ID))
 	fmt.Println("esborrar el Biel:", b.Clients.Delete(biel.ID))
-	fmt.Println("donar de baixa l'Anna:", b.Baixa(anna.ID))
+	nova, err := b.Refer(1, Linia{Concepte: "Cadira", Import: 4500})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("factura refeta: la %d, de %.2f €\n", nova.ID, float64(nova.Total)/100)
 	n, err := b.Linies.By("").Count()
 	fmt.Println("línies que queden:", n)
 	return err
@@ -230,8 +244,8 @@ client que no existeix: true
 l'Anna té factures: true
 esborrar la factura del Biel: <nil>
 esborrar el Biel: <nil>
-donar de baixa l'Anna: <nil>
-línies que queden: 0
+factura refeta: la 3, de 45.00 €
+línies que queden: 1
 ```
 
 El que val la pena copiar-ne:
@@ -239,8 +253,8 @@ El que val la pena copiar-ne:
 - **Una estructura amb totes les taules.** `OpenAll` les obre, i `b.Update` i `b.View`
   les donen dins d'una transacció. Vegeu
   [Transaccions](05-transaccions.md#sense-with-openall).
-- **Funcions fetes d'altres funcions.** `Baixa` crida `EsborrarFactura`, que
-  també es pot cridar sola.
+- **Funcions fetes d'altres funcions.** `Refer` crida `Facturar`, que també es
+  pot cridar sola.
 - **Les referències als tags.** Així no hi ha manera de deixar una factura sense
   client, ni una línia sense factura, encara que el programa s'equivoqui.
 - **La resta de regles, a les vostres funcions**, dins d'una transacció.
@@ -252,8 +266,8 @@ Un alumne va a molts cursos, i un curs té molts alumnes:
 
 ```go
 type Matricula struct {
-	AlumneID int64 `goisam:"alumne,key:1,ref=alumnes"`
-	CursID   int64 `goisam:"curs,key:2,index,ref=cursos"`
+	AlumneID int64 `goisam:"alumne,key:1,ref=alumnes:cascade"`
+	CursID   int64 `goisam:"curs,key:2,index,ref=cursos:cascade"`
 }
 
 matricules, err := goisam.OpenStore[Matricula](db, "matricules")
@@ -264,7 +278,8 @@ cursos, err := matricules.By("").Eq(7).Slice()      // els cursos de l'alumne 7
 alumnes, err := matricules.By("curs").Eq(3).Slice() // els alumnes del curs 3
 ```
 
-La clau impedeix matricular el mateix alumne dos cops al mateix curs.
+La clau impedeix matricular el mateix alumne dos cops al mateix curs. Si s'esborra
+l'alumne o el curs, la matrícula desapareix.
 
 ## Totals i agrupacions
 

@@ -81,7 +81,7 @@ func (t *Table) setMeta(m tableMeta) error {
 				t.serialPos = pos[i]
 			}
 			if f.Ref != "" {
-				t.refs = append(t.refs, ref{f.Name, pos[i], f.Ref})
+				t.refs = append(t.refs, ref{f.Name, pos[i], f.Ref, f.Cascade})
 			}
 			t.live = append(t.live, i)
 			t.columns = append(t.columns, f.Name)
@@ -445,6 +445,8 @@ func (t *Table) removeEntry(ix *index, entry []byte) error {
 }
 
 // Delete esborra el registre amb aquesta clau primària, o retorna ErrNotFound.
+// També esborra els que hi fan referència amb Field.Cascade, i els que en fan a
+// aquests. Si n'hi fa algun altre, retorna ErrInUse i no esborra res.
 func (t *Table) Delete(pk ...any) error {
 	if err := t.writable(); err != nil {
 		return err
@@ -464,21 +466,18 @@ func (t *Table) Delete(pk ...any) error {
 	if err != nil {
 		return err
 	}
-	entries := make([][]byte, len(t.indexes))
-	for i, ix := range t.indexes {
-		if entries[i], _, err = t.entry(ix, row, key); err != nil {
-			return err
-		}
-	}
-	if err := t.checkUnused(row, key); err != nil {
+	list, err := t.closure(row, key)
+	if err != nil {
 		return err
 	}
-	if _, err := t.primary.Delete(key); err != nil {
-		return t.tx.fail(err)
-	}
-	for i, ix := range t.indexes {
-		if err := t.removeEntry(ix, entries[i]); err != nil {
-			return err
+	for _, d := range list {
+		if _, err := d.t.primary.Delete(d.pk); err != nil {
+			return t.tx.fail(err)
+		}
+		for i, ix := range d.t.indexes {
+			if err := d.t.removeEntry(ix, d.entries[i]); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

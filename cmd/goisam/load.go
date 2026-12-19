@@ -125,7 +125,7 @@ func (l *loader) addRefs(tx *goisam.Tx) error {
 			return err
 		}
 		for _, f := range l.refs[name] {
-			if err := t.AddRef(f.Name, f.Ref); err != nil {
+			if err := t.AddRef(f.Name, f.Ref, f.Cascade); err != nil {
 				return err
 			}
 		}
@@ -219,7 +219,7 @@ func (l *loader) startTable(tx *goisam.Tx, line []byte) (*goisam.Table, error) {
 func withoutRefs(d goisam.Def) goisam.Def {
 	d.Fields = slices.Clone(d.Fields)
 	for i := range d.Fields {
-		d.Fields[i].Ref = ""
+		d.Fields[i].Ref, d.Fields[i].Cascade = "", false
 	}
 	return d
 }
@@ -265,7 +265,7 @@ func (h *jsonHeader) def() (goisam.Def, error) {
 	}
 	d := goisam.Def{Name: h.Taula, Key: keys(h.Definicio.Clau)}
 	for _, c := range h.Definicio.Camps {
-		f := goisam.Field{Name: c.Nom, Nullable: c.Nullable, Serial: c.Serial, Ref: c.Ref}
+		f := goisam.Field{Name: c.Nom, Nullable: c.Nullable, Serial: c.Serial, Ref: c.Ref, Cascade: c.Cascade}
 		i := slices.IndexFunc(kinds, func(k goisam.Kind) bool { return k.String() == c.Tipus })
 		if i < 0 {
 			return d, fmt.Errorf("camp %q: tipus desconegut %q", c.Nom, c.Tipus)

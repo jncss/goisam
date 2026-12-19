@@ -260,7 +260,7 @@ func TestLoadRowThatLooksLikeAHeader(t *testing.T) {
 func TestLoadRefs(t *testing.T) {
 	type Node struct {
 		ID   int64  `goisam:"id,key"`
-		Pare *int64 `goisam:"pare,index,ref=nodes"`
+		Pare *int64 `goisam:"pare,index,ref=nodes:cascade"`
 		Z    string `goisam:"z,index,ref=zones"` // va després per ordre alfabètic
 	}
 	type Zona struct {
@@ -284,7 +284,7 @@ func TestLoadRefs(t *testing.T) {
 	must(t, db.Close())
 
 	want := dumpOf(t, src)
-	if !strings.Contains(want, `"ref":"zones"`) {
+	if !strings.Contains(want, `"ref":"zones"`) || !strings.Contains(want, `"ref":"nodes","cascade":true`) {
 		t.Fatal(want)
 	}
 	defer func(n int) { loadBatch = n }(loadBatch)

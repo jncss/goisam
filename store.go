@@ -42,7 +42,8 @@ type Store[T any] struct {
 //	index=nom    forma part de l'índex nom, que pot tenir diversos camps
 //	unique       com index, però sense valors repetits; també unique=nom
 //	json         es desa com a JSON; serveix per a qualsevol tipus
-//	ref=taula    ha de ser la clau primària d'un registre d'aquella taula
+//	ref=taula    ha de ser la clau primària d'un registre d'aquella taula; amb
+//	             ref=taula:cascade, si s'esborra aquell també s'esborra aquest
 //
 // A key, index i unique s'hi pot afegir la posició dins la clau (si no, l'ordre
 // és el de l'estructura) i :desc per a l'ordre descendent. Per exemple:
@@ -304,7 +305,8 @@ func (s *Store[T]) Upsert(recs ...*T) error {
 }
 
 // Delete esborra el registre amb aquesta clau primària, o retorna ErrNotFound. Si
-// altres registres hi fan referència (ref), retorna ErrInUse.
+// altres registres hi fan referència, els esborra (ref=taula:cascade) o retorna
+// ErrInUse (ref=taula).
 func (s *Store[T]) Delete(key ...any) error {
 	key, err := s.m.args("", key)
 	if err != nil {
@@ -658,7 +660,8 @@ func (q Query[T]) Update(f func(*T)) (int, error) {
 
 // Delete esborra els registres de la consulta i retorna quants n'hi havia. Com a
 // Update, o els esborra tots o cap. Poden fer referència els uns als altres, però
-// si n'hi fa algun altre registre, retorna ErrInUse.
+// si n'hi fa algun altre registre, retorna ErrInUse. No compta els que s'esborren
+// en cascada.
 func (q Query[T]) Delete() (int, error) {
 	m := q.s.m
 	return q.modify(func(t *Table, recs []*T) error {
@@ -672,7 +675,7 @@ func (q Query[T]) Delete() (int, error) {
 				}
 				if errors.Is(err, ErrInUse) {
 					inUse, last = append(inUse, rec), err
-				} else if err != nil {
+				} else if err != nil && !errors.Is(err, ErrNotFound) { // l'ha esborrat la cascada
 					return err
 				}
 			}

@@ -163,6 +163,7 @@ n, err = clients.Where(func(c *Client) bool { return c.Baixa }).Delete()
 - **Es fa tot o res.** Si hi ha un error a mitges, no queda cap canvi.
 - La funció d'`Update` no pot canviar la clau primària: dona `ErrRow`.
 - `clients.By("").Delete()` buida la taula. No hi ha cap avís.
+- `Delete` no compta els registres que cauen [en cascada](06-relacions.md#esborrar-en-cascada).
 - Un camp `unique` no es pot repetir ni un moment. Per sumar 1 a tots, comenceu pel
   més gran: `By("posicio").Reverse().Update(...)`.
 

@@ -6,16 +6,16 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/jncss/goisam/btree"
 	"github.com/jncss/goisam/keyenc"
 )
 
 // ref és un camp amb Field.Ref: el seu valor ha de ser la clau primària d'un
 // registre de la taula to, o NULL.
 type ref struct {
-	name string
-	pos  int // dins d'un registre
-	to   string
+	name    string
+	pos     int // dins d'un registre
+	to      string
+	cascade bool
 }
 
 // leads diu si alguna clau comença per aquest camp. Els de Ref ho necessiten: si
@@ -78,53 +78,128 @@ func (t *Table) checkRef(r ref, row []any, pk []byte) error {
 	return fmt.Errorf("%w: el camp %q de %q val %#v, i no és a %q", ErrNoRef, r.name, t.meta.Name, v, r.to)
 }
 
-// checkUnused comprova que cap registre, tret d'ell mateix, faci referència al
-// registre row de clau pk.
-func (t *Table) checkUnused(row []any, pk []byte) error {
-	from, err := t.tx.referers(t.meta.Name)
+// doomed és un registre que s'ha d'esborrar.
+type doomed struct {
+	t       *Table
+	pk      []byte
+	row     []any    // nil quan ja s'ha mirat qui hi fa referència
+	entries [][]byte // les seves entrades a cada índex
+}
+
+// recordID identifica un registre dins d'una transacció.
+type recordID struct {
+	t  *Table
+	pk string
+}
+
+// closure retorna el registre row de clau pk i tots els que s'han d'esborrar amb
+// ell perquè hi fan referència amb Cascade. No modifica res. Si hi fa referència
+// algun registre que no s'ha d'esborrar, retorna ErrInUse.
+func (t *Table) closure(row []any, pk []byte) ([]doomed, error) {
+	var list []doomed
+	seen := map[recordID]bool{}
+	add := func(t *Table, row []any, pk []byte) error {
+		d := doomed{t, pk, row, make([][]byte, len(t.indexes))}
+		for i, ix := range t.indexes {
+			var err error
+			if d.entries[i], _, err = t.entry(ix, row, pk); err != nil {
+				return err
+			}
+		}
+		list = append(list, d)
+		seen[recordID{t, string(pk)}] = true
+		return nil
+	}
+	if err := add(t, row, pk); err != nil {
+		return nil, err
+	}
+
+	// Els que hi fan referència sense Cascade, però que encara es podrien haver
+	// d'esborrar per un altre camí.
+	type blocker struct {
+		id  recordID
+		err error
+	}
+	var blockers []blocker
+
+	for i := 0; i < len(list); i++ {
+		t, row := list[i].t, list[i].row
+		list[i].row = nil
+		from, err := t.tx.referers(t.meta.Name)
+		if err != nil {
+			return nil, err
+		}
+		for _, o := range from {
+			for _, r := range o.refs {
+				if r.to != t.meta.Name {
+					continue
+				}
+				err := o.eachReferer(r, row[t.pk.pos[0]], func(pk []byte) error {
+					id := recordID{o, string(pk)}
+					if seen[id] {
+						return nil
+					}
+					if !r.cascade {
+						err := fmt.Errorf("%w: el registre %#v de %q surt al camp %q de %q", ErrInUse, row[t.pk.pos[0]], t.meta.Name, r.name, o.meta.Name)
+						if !slices.ContainsFunc(o.refs, func(r ref) bool { return r.cascade }) {
+							return err // no s'esborrarà per cap altre camí
+						}
+						blockers = append(blockers, blocker{id, err})
+						return nil
+					}
+					pk = bytes.Clone(pk)
+					rec, ok, err := o.primary.Get(pk)
+					if err == nil && !ok {
+						err = fmt.Errorf("%w: un índex de %q té un registre que no existeix", ErrCorrupt, o.meta.Name)
+					}
+					if err != nil {
+						return err
+					}
+					row, err := o.decode(rec)
+					if err != nil {
+						return err
+					}
+					return add(o, row, pk)
+				})
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	for _, b := range blockers {
+		if !seen[b.id] {
+			return nil, b.err
+		}
+	}
+	return list, nil
+}
+
+// eachReferer crida f amb la clau primària de cada registre de t que té v al camp
+// de r.
+func (t *Table) eachReferer(r ref, v any, f func(pk []byte) error) error {
+	tree, spec := t.primary, t.pk.spec
+	var cols keyenc.Spec // els camps que hi ha abans de la clau primària
+	if t.pk.pos[0] != r.pos {
+		// validate ha comprovat que n'hi ha un.
+		ix := t.indexes[slices.IndexFunc(t.indexes, func(ix *index) bool { return ix.cols.pos[0] == r.pos })]
+		tree, spec, cols = ix.tree, ix.cols.spec, ix.cols.spec
+	}
+	prefix, err := spec[:1].Encode(nil, v)
 	if err != nil {
 		return err
 	}
-	for _, o := range from {
-		for _, r := range o.refs {
-			if r.to != t.meta.Name {
-				continue
-			}
-			tree, spec, self := o.leading(r, t, row, pk)
-			prefix, err := spec.Encode(nil, row[t.pk.pos[0]])
-			if err != nil {
-				return err
-			}
-			c := tree.Cursor()
-			for ok := c.Seek(prefix); ok && bytes.HasPrefix(c.Key(), prefix); ok = c.Next() {
-				if !bytes.Equal(c.Key(), self) {
-					return fmt.Errorf("%w: el registre %#v de %q surt al camp %q de %q", ErrInUse, row[t.pk.pos[0]], t.meta.Name, r.name, o.meta.Name)
-				}
-			}
-			if err := c.Err(); err != nil {
-				return err
-			}
+	c := tree.Cursor()
+	for ok := c.Seek(prefix); ok && bytes.HasPrefix(c.Key(), prefix); ok = c.Next() {
+		n, err := cols.PrefixLen(c.Key())
+		if err != nil {
+			return err
+		}
+		if err := f(c.Key()[n:]); err != nil {
+			return err
 		}
 	}
-	return nil
-}
-
-// leading retorna un arbre de t amb la clau que comença pel camp de r, i la
-// codificació d'aquest camp. Si target és t, self és l'entrada del registre row.
-func (t *Table) leading(r ref, target *Table, row []any, pk []byte) (tree *btree.Tree, spec keyenc.Spec, self []byte) {
-	if t.pk.pos[0] == r.pos {
-		if t == target {
-			self = pk
-		}
-		return t.primary, t.pk.spec[:1], self
-	}
-	// validate ha comprovat que n'hi ha un.
-	ix := t.indexes[slices.IndexFunc(t.indexes, func(ix *index) bool { return ix.cols.pos[0] == r.pos })]
-	if t == target {
-		// Un registre desat té totes les entrades: no pot fallar.
-		self, _, _ = t.entry(ix, row, pk)
-	}
-	return ix.tree, ix.cols.spec[:1], self
+	return c.Err()
 }
 
 // referers retorna les taules que tenen algun camp que fa referència a name.
@@ -169,9 +244,9 @@ func (tx *Tx) referers(name string) ([]*Table, error) {
 }
 
 // AddRef fa que un camp hagi de tenir la clau primària d'un registre de la taula
-// target, com Field.Ref. Si algun registre ja no ho compleix, retorna ErrNoRef i
+// target, com Field.Ref i Field.Cascade. Si algun registre ja no ho compleix, retorna ErrNoRef i
 // la taula queda igual.
-func (t *Table) AddRef(field, target string) error {
+func (t *Table) AddRef(field, target string, cascade bool) error {
 	if err := t.writable(); err != nil {
 		return err
 	}
@@ -186,14 +261,14 @@ func (t *Table) AddRef(field, target string) error {
 	if target == "" {
 		return fmt.Errorf("%w: el camp %q ha de dir a quina taula fa referència", ErrSchema, field)
 	}
-	m.Fields[i].Ref = target
+	m.Fields[i].Ref, m.Fields[i].Cascade = target, cascade
 	if err := m.validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrSchema, err)
 	}
 	if err := t.tx.checkTarget(&m, m.Fields[i]); err != nil {
 		return err
 	}
-	r := ref{field, slices.Index(t.live, i), target}
+	r := ref{field, slices.Index(t.live, i), target, cascade}
 	c := t.primary.Cursor()
 	for ok := c.First(); ok; ok = c.Next() {
 		rec, err := c.Value()
@@ -224,6 +299,6 @@ func (t *Table) DropRef(field string) error {
 	if i < 0 || m.Fields[i].Ref == "" {
 		return fmt.Errorf("%w: no hi ha cap camp %q amb referència", ErrSchema, field)
 	}
-	m.Fields[i].Ref = ""
+	m.Fields[i].Ref, m.Fields[i].Cascade = "", false
 	return t.alter(m)
 }
