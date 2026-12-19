@@ -55,7 +55,7 @@ Cap pas pendent decidit.
 - Els buffers de `WriteTx.Alloc` es poden modificar fins al `Commit`; després són immutables.
 - Només una pàgina amb `WriteTx.IsDirty(id)` es pot modificar in-place; la resta s'ha de copiar.
 - Una pàgina alliberada per la transacció T només es reutilitza quan cap lector amb txid < T és viu.
-- Una `WriteTx` oberta **bloqueja `Close()` i `Stats()`**: no els cridis des de la mateixa goroutine.
+- Amb una `WriteTx` oberta, `BeginWrite()` i `Close()` esperen com a màxim `BusyTimeout` i llavors donen `ErrBusy` (al pager, 0 = sense límit). `Stats()` no espera mai: dona els comptadors publicats per l'últim escriptor, coherents amb `TxID`.
 - Si `fsync` falla, el pager queda en `ErrFailed` i s'ha de tancar i reobrir.
 - Els **primers 4 bytes** de cada pàgina (`PageHeader`) són del pager: hi posa el checksum al `Commit`. La capa superior no els ha de fer servir.
 - Una pàgina amb checksum incorrecte dona `pager.ErrCorrupt` en llegir-la.
@@ -98,7 +98,7 @@ Cap pas pendent decidit.
 
 - El paquet arrel només hi posa `DB` i `Tx`; `Table`, `Cursor`, `Def`... són àlies dels tipus de `table`. Un error nou que l'usuari hagi de comprovar s'ha de reexportar a `goisam.go`.
 - `goisam.ErrCorrupt` cobreix els errors de corrupció de totes les capes, però només en els errors que tornen `Open`, `Update`, `View` i `Check` (`wrap`). Dins d'una transacció, un `Table.Get` torna encara l'error de la seva capa.
-- Cridar `Update`, `Check`, `Stats` o `Close` des de dins d'un `Update` es bloqueja per sempre.
+- Cridar `Update` o `Close` (o un `Store` sense `With`) des de dins d'un `Update` dona `ErrBusy` quan passa `Options.BusyTimeout` (per defecte 30 s; negatiu = sense límit). `Stats`, `View` i `Check` sí que s'hi poden cridar, i veuen l'últim estat confirmat.
 - El `dump` és per inspeccionar o exportar; no hi ha cap ordre per tornar-lo a carregar.
 
 ## Convenció de `keyenc`

@@ -40,8 +40,8 @@
 //
 // # Model de concurrència
 //
-// Un sol escriptor alhora (BeginWrite bloqueja fins que l'anterior acaba) i
-// molts lectors amb snapshot (BeginRead). Una pàgina alliberada per la
+// Un sol escriptor alhora (BeginWrite espera que l'anterior acabi, com a màxim
+// Options.BusyTimeout) i molts lectors amb snapshot (BeginRead). Una pàgina alliberada per la
 // transacció T només es reutilitza quan cap lector amb txid < T és viu.
 //
 // # Propietat dels buffers
@@ -62,6 +62,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // PageID identifica una pàgina. Les pàgines 0 i 1 són meta-pages i mai es
@@ -90,6 +91,7 @@ var (
 	ErrInvalidPage = errors.New("pager: identificador de pàgina invàlid")
 	ErrDoubleFree  = errors.New("pager: pàgina alliberada dues vegades")
 	ErrTxDone      = errors.New("pager: transacció ja acabada")
+	ErrBusy        = errors.New("pager: temps d'espera esgotat: hi ha una altra transacció d'escriptura oberta")
 	ErrFailed      = errors.New("pager: error d'E/S irrecuperable; cal tancar i reobrir")
 
 	magic    = [8]byte{'G', 'O', 'I', 'S', 'A', 'M', 0, 1}
@@ -102,6 +104,10 @@ type Options struct {
 	CachePages int         // pàgines a la cache (0 = per defecte, <0 = sense cache)
 	NoSync     bool        // no fer fsync (només per a tests/benchmarks: perds la durabilitat)
 	FileMode   os.FileMode // només Create (def. 0600)
+
+	// BusyTimeout és el temps màxim que BeginWrite i Close esperen l'escriptor
+	// actual abans de retornar ErrBusy (<=0 = sense límit).
+	BusyTimeout time.Duration
 }
 
 func (o *Options) resolve() Options {
@@ -243,15 +249,17 @@ type Pager struct {
 	f        *os.File
 	pageSize int
 	noSync   bool
+	busy     time.Duration
 	cache    *cache
 
-	mu      sync.Mutex // protegeix meta, readers, closed, failed
+	mu      sync.Mutex // protegeix meta, counts, readers, closed, failed
 	meta    Meta
+	counts  counts
 	readers map[uint64]int // txid -> nombre de lectors
 	closed  bool
 	failed  error
 
-	writeMu  sync.Mutex // un sol escriptor; protegeix els camps següents
+	writer   chan struct{} // capacitat 1: ple si hi ha escriptor; protegeix els camps següents
 	free     []PageID
 	pending  map[uint64][]PageID // alliberades per la tx T, esperant lectors < T
 	flPages  []PageID            // cadena de la llista de lliures de la meta actual
@@ -263,6 +271,8 @@ func newPager(f *os.File, o Options, m Meta, fileSize int64) *Pager {
 		f:        f,
 		pageSize: int(m.PageSize),
 		noSync:   o.NoSync,
+		busy:     o.BusyTimeout,
+		writer:   make(chan struct{}, 1),
 		cache:    newCache(o.CachePages),
 		meta:     m,
 		readers:  make(map[uint64]int),
@@ -336,8 +346,32 @@ func Open(path string, opts *Options) (*Pager, error) {
 	if err := p.loadFreelist(); err != nil {
 		return fail(err)
 	}
+	p.counts = p.count()
 	return p, nil
 }
+
+// lockWriter espera ser l'únic escriptor, com a màxim BusyTimeout.
+func (p *Pager) lockWriter() error {
+	if p.busy <= 0 {
+		p.writer <- struct{}{}
+		return nil
+	}
+	select {
+	case p.writer <- struct{}{}:
+		return nil
+	default:
+	}
+	t := time.NewTimer(p.busy)
+	defer t.Stop()
+	select {
+	case p.writer <- struct{}{}:
+		return nil
+	case <-t.C:
+		return ErrBusy
+	}
+}
+
+func (p *Pager) unlockWriter() { <-p.writer }
 
 func syncDir(path string) {
 	if d, err := os.Open(filepath.Dir(path)); err == nil {
@@ -392,12 +426,14 @@ func (p *Pager) loadFreelist() error {
 // PageSize retorna la mida de pàgina en bytes.
 func (p *Pager) PageSize() int { return p.pageSize }
 
-// Close tanca el fitxer. Espera que acabi l'escriptor actual (no el cridis
-// des de la mateixa goroutine que té una WriteTx oberta). Els lectors han
+// Close tanca el fitxer. Espera que acabi l'escriptor actual; si triga més de
+// BusyTimeout, retorna ErrBusy i el fitxer continua obert. Els lectors han
 // d'haver acabat.
 func (p *Pager) Close() error {
-	p.writeMu.Lock()
-	defer p.writeMu.Unlock()
+	if err := p.lockWriter(); err != nil {
+		return err
+	}
+	defer p.unlockWriter()
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -420,24 +456,31 @@ type Stats struct {
 	CachePages    int
 }
 
-// Stats bloqueja mentre hi hagi una transacció d'escriptura oberta.
-func (p *Pager) Stats() Stats {
-	p.writeMu.Lock()
-	defer p.writeMu.Unlock()
-	p.mu.Lock()
-	m := p.meta
-	p.mu.Unlock()
-	pend := 0
+// counts són els comptadors de pàgines que publica cada escriptor en acabar.
+type counts struct{ free, pending, freelist int }
+
+// count els calcula. Només ho pot fer qui té el torn d'escriptura.
+func (p *Pager) count() counts {
+	c := counts{free: len(p.free), freelist: len(p.flPages)}
 	for _, ids := range p.pending {
-		pend += len(ids)
+		c.pending += len(ids)
 	}
+	return c
+}
+
+// Stats no espera ningú: els comptadors són els que hi havia en acabar
+// l'última transacció d'escriptura, i corresponen sempre a TxID.
+func (p *Pager) Stats() Stats {
+	p.mu.Lock()
+	m, c := p.meta, p.counts
+	p.mu.Unlock()
 	return Stats{
 		PageSize:      p.pageSize,
 		TxID:          m.TxID,
 		NumPages:      uint64(m.NumPages),
-		FreePages:     len(p.free),
-		PendingPages:  pend,
-		FreelistPages: len(p.flPages),
+		FreePages:     c.free,
+		PendingPages:  c.pending,
+		FreelistPages: c.freelist,
 		CachePages:    p.cache.len(),
 	}
 }
@@ -542,9 +585,12 @@ type WriteTx struct {
 	done     bool
 }
 
-// BeginWrite espera que no hi hagi cap altra transacció d'escriptura.
+// BeginWrite espera que no hi hagi cap altra transacció d'escriptura. Si passa
+// BusyTimeout, retorna ErrBusy.
 func (p *Pager) BeginWrite() (*WriteTx, error) {
-	p.writeMu.Lock()
+	if err := p.lockWriter(); err != nil {
+		return nil, err
+	}
 	p.mu.Lock()
 	if p.closed || p.failed != nil {
 		err := ErrClosed
@@ -552,7 +598,7 @@ func (p *Pager) BeginWrite() (*WriteTx, error) {
 			err = fmt.Errorf("%w: %v", ErrFailed, p.failed)
 		}
 		p.mu.Unlock()
-		p.writeMu.Unlock()
+		p.unlockWriter()
 		return nil, err
 	}
 	m := p.meta
@@ -682,7 +728,12 @@ func (t *WriteTx) restore() { t.p.free = append(t.p.free, t.fromFree...) }
 func (t *WriteTx) finish() {
 	t.done = true
 	t.dirty, t.freed, t.freedSet, t.reusable, t.fromFree = nil, nil, nil, nil, nil
-	t.p.writeMu.Unlock()
+	p := t.p
+	c := p.count()
+	p.mu.Lock()
+	p.counts = c
+	p.mu.Unlock()
+	p.unlockWriter()
 }
 
 // Commit fa durables els canvis: escriu les pàgines noves i la llista de
@@ -811,8 +862,9 @@ func (t *WriteTx) commit() error {
 	for id, b := range t.dirty {
 		p.cache.put(id, b)
 	}
+	c := p.count()
 	p.mu.Lock()
-	p.meta = m
+	p.meta, p.counts = m, c // alhora: Stats no els ha de veure mai barrejats
 	p.mu.Unlock()
 	return nil
 }

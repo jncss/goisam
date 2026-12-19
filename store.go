@@ -17,8 +17,9 @@ import (
 //		...
 //	})
 //
-// Dins d'un Update, modificar un Store sense With es bloqueja per sempre, perquè
-// espera que acabi la transacció on és.
+// Dins d'un Update, modificar un Store sense With falla amb ErrBusy quan passa
+// Options.BusyTimeout, perquè espera que acabi la transacció on és. I llegir-lo
+// no veu els canvis que la transacció encara no ha confirmat.
 type Store[T any] struct {
 	db *DB
 	tx *Tx // nil = una transacció per operació

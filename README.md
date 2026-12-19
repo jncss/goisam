@@ -79,8 +79,10 @@ err := db.Update(func(tx *goisam.Tx) error {
 })
 ```
 
-**Dins d'un `Update`, feu servir sempre `With(tx)`.** Escriure-hi sense fer-ho es
-bloqueja per sempre.
+**Dins d'un `Update`, feu servir sempre `With(tx)`.** Escriure-hi sense fer-ho
+espera la mateixa transacció on és i acaba donant `ErrBusy` (per defecte, al cap
+de 30 segons; es canvia amb `Options.BusyTimeout`). Llegir-hi sense fer-ho no veu
+els canvis encara no confirmats.
 
 Hi ha un sol escriptor alhora i tants lectors com calgui (`db.View`), que no es
 bloquegen entre ells. Només un procés pot tenir el fitxer obert.

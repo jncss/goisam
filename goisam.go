@@ -25,8 +25,9 @@
 // curtes.
 //
 // Una Tx, les seves taules i els seus cursors només són vàlids dins la funció
-// que els rep i des d'una sola goroutine. Cridar Update, Check, Stats o Close
-// des de dins d'un Update bloqueja per sempre.
+// que els rep i des d'una sola goroutine. Cridar Update o Close des de dins d'un
+// Update no pot funcionar, perquè s'esperarien a ells mateixos: retornen ErrBusy
+// quan passa Options.BusyTimeout.
 //
 // # Procés únic
 //
@@ -38,6 +39,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/jncss/goisam/btree"
 	"github.com/jncss/goisam/keyenc"
@@ -90,10 +92,18 @@ var (
 	ErrTxDone        = pager.ErrTxDone
 	ErrFailed        = pager.ErrFailed
 
+	// ErrBusy indica que una altra transacció d'escriptura ha trigat més de
+	// Options.BusyTimeout. Si surt sempre, segurament es crida Update, o un
+	// Store sense With, des de dins d'un altre Update.
+	ErrBusy = pager.ErrBusy
+
 	// ErrCorrupt indica que el fitxer està malmès, sigui quina sigui la capa
 	// que ho ha detectat.
 	ErrCorrupt = errors.New("goisam: fitxer corrupte")
 )
+
+// DefaultBusyTimeout és el valor per defecte d'Options.BusyTimeout.
+const DefaultBusyTimeout = 30 * time.Second
 
 // Options configura Open. nil equival als valors per defecte.
 type Options struct {
@@ -109,6 +119,23 @@ type Options struct {
 	// NoSync no espera que les dades arribin al disc. És molt més ràpid, però
 	// si cau la màquina es poden perdre dades o malmetre el fitxer.
 	NoSync bool
+
+	// BusyTimeout és el temps màxim que Update i Close esperen que acabi
+	// l'Update en curs abans de retornar ErrBusy (0 = DefaultBusyTimeout,
+	// negatiu = sense límit). Convé apujar-lo si hi ha Updates molt llargs.
+	BusyTimeout time.Duration
+}
+
+// pager tradueix les opcions a les del pager.
+func (o *Options) pager() *pager.Options {
+	busy := o.BusyTimeout
+	if busy == 0 {
+		busy = DefaultBusyTimeout
+	}
+	return &pager.Options{
+		PageSize: o.PageSize, CachePages: o.CachePages, NoSync: o.NoSync,
+		FileMode: o.FileMode, BusyTimeout: busy,
+	}
 }
 
 // DB és un fitxer obert. El poden fer servir diverses goroutines alhora.
@@ -120,7 +147,7 @@ func Open(path string, opts *Options) (*DB, error) {
 	if opts != nil {
 		o = *opts
 	}
-	po := &pager.Options{PageSize: o.PageSize, CachePages: o.CachePages, NoSync: o.NoSync, FileMode: o.FileMode}
+	po := o.pager()
 	p, err := pager.Open(path, po)
 	if errors.Is(err, os.ErrNotExist) && !o.MustExist {
 		if p, err = pager.Create(path, po); errors.Is(err, os.ErrExist) {
@@ -133,11 +160,11 @@ func Open(path string, opts *Options) (*DB, error) {
 	return &DB{p}, nil
 }
 
-// Close tanca el fitxer. Espera que acabi l'Update en curs; els View han
-// d'haver acabat abans.
+// Close tanca el fitxer. Espera que acabi l'Update en curs; si triga massa
+// retorna ErrBusy i el fitxer continua obert. Els View han d'haver acabat abans.
 func (db *DB) Close() error { return db.p.Close() }
 
-// Stats retorna comptadors interns. Espera que acabi l'Update en curs.
+// Stats retorna comptadors interns, tal com eren en acabar l'últim Update.
 func (db *DB) Stats() Stats { return db.p.Stats() }
 
 // Tx és una transacció.
