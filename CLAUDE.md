@@ -44,7 +44,7 @@ Mòdul: `github.com/jncss/goisam`.
 - [x] Mode compartit entre processos, només a Linux ([pager/shared.go](pager/shared.go)), provat matant processos a l'atzar.
 - [x] Camps `Serial` (autoincrementals), amb el comptador al catàleg.
 - [x] API pública al paquet arrel ([goisam.go](goisam.go)): `Open`, `Update`, `View`, `Check`, `Stats`. Exemple a [example_test.go](example_test.go).
-- [x] Eina [cmd/goisam](cmd/goisam/main.go): `check fitxer`, `dump fitxer [taula]` (JSON per línies), `load fitxer [entrada]`, `compact fitxer nou` i `backup fitxer carpeta [n]`.
+- [x] Eina [cmd/goisam](cmd/goisam/main.go): `show [opcions] fitxer [taula [condició...]]`, `check fitxer`, `dump fitxer [taula]` (JSON per línies), `load fitxer [entrada]`, `compact fitxer nou` i `backup fitxer carpeta [n]`.
 - [x] Estructures amb tags: `OpenStore[T]`, `Store` i `Query` ([store.go](store.go), [model.go](model.go)), i totes les taules juntes amb `OpenAll[T]` i `Tables[T]` ([tables.go](tables.go)). La guia d'ús és a [docs/](docs/README.md), i el README només n'és la portada.
 - [x] Programa d'exemple: [examples/botiga](examples/botiga/README.md), una web amb proves. Si canvia l'API, ha de continuar sent la manera recomanada de fer les coses.
 
@@ -129,6 +129,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - Cridar `Update` o `Close` des de dins d'un `Update`, o fer-hi servir un `Store` sense `With` (també per llegir), dona `ErrNeedWith` de seguida; si és per escriure, l'error també és `ErrBusy`. Es detecta pel número de goroutine (`goroutineID`, 1,5 µs: només es calcula a cada `Update` i quan n'hi ha un d'obert); des d'una altra goroutine, escriure dona `ErrBusy` quan passa `Options.BusyTimeout` (per defecte 30 s; negatiu = sense límit). `Stats`, `View` i `Check` sí que s'hi poden cridar, i veuen l'últim estat confirmat.
 - `DB.CopyTo` ([copy.go](copy.go), `table.Copy`) copia els arbres clau a clau a un fitxer nou, en transaccions de `copyBatch` bytes per no tenir-ho tot en memòria. Escriu a `path.tmp` i el canvia de nom al final; mai sobreescriu res. No reescriu els registres: les dades dels camps trets amb `DropField` hi continuen.
 - `DB.Backup` ([backup.go](backup.go)) és `CopyTo` amb la data al nom, `Check` de la còpia abans de donar-li el nom definitiu, i neteja. No ha d'esborrar mai cap còpia si la nova no ha sortit bé, ni res que no tingui exactament el seu format de nom, ni la que acaba de fer.
+- `show` ([cmd/goisam/show.go](cmd/goisam/show.go)) és per a persones: el format pot canviar, al contrari que el de `dump`. Tot text del fitxer (valors i noms) ha de passar per `clean`, perquè podria dur ordres per al terminal.
 - `load` ([cmd/goisam/load.go](cmd/goisam/load.go)) treu les referències mentre carrega i les torna a posar (i les comprova) al final, perquè les taules i els registres poden venir en qualsevol ordre. És la inversa de `dump`: un canvi de format s'ha de fer als dos costats. En un fitxer nou treballa per trossos amb un nom temporal; en un que ja existeix, en una sola transacció. El `dump` inclou el comptador (`ultim_serial`) i no conserva la mida de pàgina ni els camps esborrats.
 
 ## Convenció de `keyenc`

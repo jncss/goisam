@@ -62,7 +62,7 @@ go get github.com/jncss/goisam
 ```
 
 Cal Go 1.23 o posterior. També hi ha una [eina](docs/07-fitxer.md#leina-goisam) per
-comprovar, exportar, importar, compactar i copiar fitxers:
+veure les dades, comprovar, exportar, importar, compactar i copiar fitxers:
 
 ```
 go install github.com/jncss/goisam/cmd/goisam@latest

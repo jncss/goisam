@@ -1,5 +1,6 @@
-// L'ordre goisam comprova, bolca, carrega i compacta fitxers goisam.
+// L'ordre goisam ensenya, comprova, bolca, carrega, compacta i copia fitxers goisam.
 //
+//	goisam show fitxer [taula]    ensenya les taules, o els registres d'una
 //	goisam check fitxer           comprova que el fitxer sigui correcte
 //	goisam dump fitxer [taula]    bolca les taules en JSON, un objecte per línia
 //	goisam load fitxer [entrada]  carrega el que ha escrit dump
@@ -12,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"math"
@@ -24,12 +26,24 @@ import (
 )
 
 const usage = `Ús:
+  goisam show [opcions] fitxer [taula [condició...]]
+                                ensenya les taules, o els registres d'una
   goisam check fitxer           comprova que el fitxer sigui correcte
   goisam dump fitxer [taula]    bolca les taules en JSON, un objecte per línia
   goisam load fitxer [entrada]  carrega el que ha escrit dump
   goisam compact fitxer nou     copia el fitxer a un de nou sense espai lliure
   goisam backup fitxer carpeta [n]
                                 en fa una còpia de seguretat a la carpeta
+
+show sense taula diu quins camps, índexs i registres té cada una. Amb taula, n'ensenya
+els registres en columnes. Les condicions, que s'han de complir totes, són:
+  camp=valor   és exactament aquest valor (NULL si no en té)
+  camp~text    conté aquest text, sense mirar majúscules ni accents
+Amb la clau primària sencera, ensenya el registre complet, sense escurçar res. Opcions:
+  -n 20        quants registres, com a màxim (0 = tots)
+  -i índex     en l'ordre d'aquest índex
+  -r           començant pel final
+  -t camp,...  camps int64 que són dates (time.Time), en UTC
 
 dump escriu, per a cada taula, una línia {"taula": ..., "definicio": ...} i
 després una línia per registre. Els camps bytes van en base64. Els textos que no
@@ -53,7 +67,22 @@ func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var f func(db *goisam.DB) error
 	out := bufio.NewWriter(stdout)
+	path := ""
+	if len(args) > 1 {
+		path = args[1]
+	}
 	switch {
+	case len(args) > 0 && args[0] == "show":
+		o, err := parseShow(args[1:])
+		if err != nil {
+			if !errors.Is(err, flag.ErrHelp) {
+				fmt.Fprintf(stderr, "goisam: show: %v\n\n", err)
+			}
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		path = o.path
+		f = func(db *goisam.DB) error { return show(db, out, o) }
 	case len(args) == 2 && args[0] == "check":
 		f = func(db *goisam.DB) error { return check(db, out) }
 	case (len(args) == 2 || len(args) == 3) && args[0] == "dump":
@@ -80,7 +109,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
-	db, err := open(args[1], true)
+	db, err := open(path, true)
 	if err == nil {
 		err = f(db)
 		if e := out.Flush(); err == nil {
@@ -90,8 +119,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "goisam:", err)
-		if args[0] == "backup" && errors.Is(err, goisam.ErrLocked) {
-			fmt.Fprintln(stderr, "Per fer còpies amb el programa en marxa, ha d'obrir el fitxer amb Options.Shared, o cridar ell mateix DB.Backup.")
+		if errors.Is(err, goisam.ErrLocked) {
+			fmt.Fprintln(stderr, "Per fer-ho amb el programa en marxa, ha d'obrir el fitxer amb Options.Shared. Per a les còpies, també pot cridar ell mateix DB.Backup.")
 		}
 		return 1
 	}

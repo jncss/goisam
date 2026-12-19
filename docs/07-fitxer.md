@@ -119,12 +119,48 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 
 | Ordre | Què fa |
 |---|---|
+| `goisam show dades.db` | Ensenya les taules: camps, índexs i quants registres |
+| `goisam show dades.db clients` | Ensenya els registres d'una taula, en columnes |
 | `goisam check dades.db` | Comprova tot el fitxer |
 | `goisam dump dades.db` | Escriu totes les taules en JSON, un registre per línia |
 | `goisam dump dades.db clients` | Només una taula |
 | `goisam load nou.db dades.json` | Carrega el que ha escrit `dump` |
 | `goisam compact dades.db nou.db` | En fa una còpia sense espai lliure |
 | `goisam backup dades.db copies 30` | En fa una [còpia de seguretat](#còpies-de-seguretat) i conserva les 30 més noves |
+
+### Veure les dades
+
+```
+$ goisam show dades.db clients ciutat=Vic
+id  nom          correu             ciutat
+──  ───────────  ─────────────────  ──────
+ 1  Anna Puig    anna@exemple.cat   Vic
+ 3  Marta Serra  marta@exemple.cat  Vic
+
+2 registres
+```
+
+| Per veure | |
+|---|---|
+| Les cinc últimes factures, amb la data llegible | `goisam show dades.db factures -r -n 5 -t data` |
+| Les d'un dia | `goisam show dades.db factures -t data data~2026-12-31` |
+| Un registre sencer, sense escurçar res | `goisam show dades.db clients id=2` |
+| Els que contenen un text, sense mirar accents ni majúscules | `goisam show dades.db clients nom~puig` |
+| Els que no tenen correu | `goisam show dades.db clients correu=NULL` |
+| Tots, ordenats per un índex | `goisam show dades.db clients -i nom -n 0` |
+
+- Si no es diu res més, n'ensenya 20.
+- `camp=valor` fa servir un índex si n'hi ha cap que comenci pel camp. `camp~text` ha
+  de mirar tots els registres.
+- Si un valor té espais, poseu-ho entre cometes: `"nom=Anna Puig"`.
+- Les dates es desen com a nombres, i l'eina no sap quins camps ho són: per això cal
+  `-t`. Surten en UTC.
+- Només llegeix. Com les altres ordres, si un programa té el fitxer obert només
+  funciona si l'obre amb `Shared`.
+
+Per processar les dades amb un altre programa, feu servir `dump`.
+
+### Exportar i importar
 
 `load` crea el fitxer i les taules que faltin. Si una taula ja hi és, ha de tenir la
 mateixa definició, i s'hi afegeixen els registres. Si hi ha cap error, diu a quina
