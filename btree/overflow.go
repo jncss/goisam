@@ -2,22 +2,22 @@ package btree
 
 import "github.com/jncss/goisam/pager"
 
-// Un valor que no cap a la fulla es desa en una cadena de pàgines:
+// A value that does not fit in the leaf is stored in a chain of pages:
 //
-//	0  crc32c    u32   del pager
+//	0  crc32c    u32   owned by the pager
 //	4  kind      u8    3 = overflow
-//	5  reservat  [3]byte
-//	8  next      u64   pàgina següent (0 = última)
-//	16 dades
+//	5  reserved  [3]byte
+//	8  next      u64   next page (0 = last)
+//	16 data
 //
-// Totes van plenes menys l'última. Les cadenes no es modifiquen mai: canviar
-// un valor n'escriu una de nova i allibera l'antiga. Per això copiar o moure
-// la cel·la d'una fulla no obliga a tocar-les.
+// All of them are full except the last one. Chains are never modified: changing
+// a value writes a new one and frees the old one. That is why copying or moving
+// the cell of a leaf does not require touching them.
 const (
 	kindOverflow = 3
 
 	overflowHeader = 16
-	// overflowRefSize: longitud total u32, primera pàgina u64.
+	// overflowRefSize: total length u32, first page u64.
 	overflowRefSize = 12
 )
 
@@ -34,12 +34,12 @@ func appendOverflowRef(dst []byte, r overflowRef) []byte {
 func parseOverflowRef(b []byte) overflowRef {
 	total := le.Uint32(b)
 	if total == 0 || total > MaxValue {
-		corrupt("valor d'overflow de %d bytes", total)
+		corrupt("overflow value of %d bytes", total)
 	}
 	return overflowRef{int(total), pager.PageID(le.Uint64(b[4:]))}
 }
 
-// writeOverflow desa val en una cadena nova.
+// writeOverflow stores val in a new chain.
 func (t *Tree) writeOverflow(val []byte) (overflowRef, error) {
 	ref := overflowRef{total: len(val)}
 	id, buf, err := t.w.Alloc()
@@ -62,8 +62,8 @@ func (t *Tree) writeOverflow(val []byte) (overflowRef, error) {
 	}
 }
 
-// walkOverflow crida f amb cada pàgina de la cadena i el tros de valor que
-// conté. f pot alliberar la pàgina.
+// walkOverflow calls f with each page of the chain and the piece of the value
+// that it holds. f can free the page.
 func (t *Tree) walkOverflow(ref overflowRef, f func(id pager.PageID, data []byte) error) error {
 	id := ref.first
 	for left := ref.total; left > 0; {
@@ -72,13 +72,13 @@ func (t *Tree) walkOverflow(ref overflowRef, f func(id pager.PageID, data []byte
 			return err
 		}
 		if b[4] != kindOverflow {
-			corrupt("pàgina %d: s'esperava una pàgina d'overflow", id)
+			corrupt("page %d: an overflow page was expected", id)
 		}
 		data := b[overflowHeader:min(len(b), overflowHeader+left)]
 		left -= len(data)
 		next := pager.PageID(le.Uint64(b[8:]))
 		if (next == 0) != (left == 0) {
-			corrupt("pàgina %d: la cadena d'overflow no té la longitud esperada", id)
+			corrupt("page %d: the overflow chain does not have the expected length", id)
 		}
 		if err := f(id, data); err != nil {
 			return err
@@ -92,7 +92,7 @@ func (t *Tree) readOverflow(ref overflowRef) ([]byte, error) {
 	var out []byte
 	err := t.walkOverflow(ref, func(_ pager.PageID, data []byte) error {
 		if len(data) == ref.total {
-			out = data // una sola pàgina: no cal copiar
+			out = data // a single page: no need to copy
 			return nil
 		}
 		if out == nil {
@@ -111,7 +111,7 @@ func (t *Tree) freeOverflow(ref overflowRef) error {
 	return t.walkOverflow(ref, func(id pager.PageID, _ []byte) error { return t.w.Free(id) })
 }
 
-// value retorna el valor de la cel·la i d'una fulla, sigui on sigui.
+// value returns the value of cell i of a leaf, wherever it is.
 func (t *Tree) value(leaf node, i int) ([]byte, error) {
 	v, overflow := leaf.payload(i)
 	if !overflow {

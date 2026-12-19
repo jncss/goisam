@@ -13,67 +13,69 @@ import (
 	"time"
 )
 
-// Prova de volum: omple un fitxer gran i mesura què costa cada operació. Només
-// s'executa si es demana, amb el nombre de clients (cada un té 10 factures de 4
-// línies, o sigui 51 registres):
+// Volume test: it fills a large file and measures what each operation costs. It
+// only runs on request, with the number of clients (each one has 10 invoices of
+// 4 lines, that is, 51 records):
 //
-//	GOISAM_VOLUM=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .
+//	GOISAM_VOLUME=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .
 //
-// GOISAM_CACHE canvia Options.CachePages. Necessita uns 8 KB de disc per client, i
-// 3 KB de memòria. /tmp sol ser memòria: per això el TMPDIR.
+// GOISAM_CACHE changes Options.CachePages. It needs about 8 KB of disk per
+// client, and 3 KB of memory. /tmp is usually memory: that is why TMPDIR is
+// there.
 
 type vClient struct {
 	ID    int64  `goisam:"id,key,serial"`
-	Nom   string `goisam:"nom,index:text"`
+	Name  string `goisam:"name,index:text"`
 	Email string `goisam:"email,unique"`
 	Notes string `goisam:"notes"`
 }
 
-type vFactura struct {
+type vInvoice struct {
 	Num    int64     `goisam:"num,key,serial"`
 	Client int64     `goisam:"client,index,ref=clients:cascade"`
-	Data   time.Time `goisam:"data,index"`
+	Date   time.Time `goisam:"date,index"`
 	Total  float64   `goisam:"total"`
 }
 
-type vLinia struct {
-	Factura  int64   `goisam:"factura,key:1,ref=factures:cascade"`
-	N        int64   `goisam:"n,key:2"`
-	Producte string  `goisam:"producte"`
-	Preu     float64 `goisam:"preu"`
+type vLine struct {
+	Invoice int64   `goisam:"invoice,key:1,ref=invoices:cascade"`
+	N       int64   `goisam:"n,key:2"`
+	Product string  `goisam:"product"`
+	Price   float64 `goisam:"price"`
 }
 
-// vLiniaIx és vLinia amb un índex més.
-type vLiniaIx struct {
-	Factura  int64   `goisam:"factura,key:1,ref=factures:cascade"`
-	N        int64   `goisam:"n,key:2"`
-	Producte string  `goisam:"producte,index"`
-	Preu     float64 `goisam:"preu"`
+// vLineIx is vLine with one more index.
+type vLineIx struct {
+	Invoice int64   `goisam:"invoice,key:1,ref=invoices:cascade"`
+	N       int64   `goisam:"n,key:2"`
+	Product string  `goisam:"product,index"`
+	Price   float64 `goisam:"price"`
 }
 
-// vLiniaIx2 n'hi afegeix un de valors tots diferents i a l'atzar, el pitjor cas.
-type vLiniaIx2 struct {
-	Factura  int64   `goisam:"factura,key:1,ref=factures:cascade"`
-	N        int64   `goisam:"n,key:2"`
-	Producte string  `goisam:"producte,index"`
-	Preu     float64 `goisam:"preu,index"`
+// vLineIx2 adds one with values that are all different and random, the worst
+// case.
+type vLineIx2 struct {
+	Invoice int64   `goisam:"invoice,key:1,ref=invoices:cascade"`
+	N       int64   `goisam:"n,key:2"`
+	Product string  `goisam:"product,index"`
+	Price   float64 `goisam:"price,index"`
 }
 
 type vDB struct {
 	Tables[vDB]
 	Clients  *Store[vClient]  `goisam:"clients"`
-	Factures *Store[vFactura] `goisam:"factures"`
-	Linies   *Store[vLinia]   `goisam:"linies"`
+	Invoices *Store[vInvoice] `goisam:"invoices"`
+	Lines    *Store[vLine]    `goisam:"lines"`
 }
 
 func TestVolume(t *testing.T) {
-	n, _ := strconv.Atoi(os.Getenv("GOISAM_VOLUM"))
+	n, _ := strconv.Atoi(os.Getenv("GOISAM_VOLUME"))
 	if n <= 0 {
-		t.Skip("només amb GOISAM_VOLUM")
+		t.Skip("only with GOISAM_VOLUME")
 	}
 	cache, _ := strconv.Atoi(os.Getenv("GOISAM_CACHE"))
 	opts := &Options{CachePages: cache}
-	path := filepath.Join(t.TempDir(), "volum.db")
+	path := filepath.Join(t.TempDir(), "volume.db")
 	db, err := Open(path, opts)
 	must(t, err)
 	defer func() { db.Close() }()
@@ -85,7 +87,7 @@ func TestVolume(t *testing.T) {
 		must(t, err)
 		return fmt.Sprintf("%.0f MB", float64(fi.Size())/1e6)
 	}
-	// step mesura f, que fa ops operacions, i la memòria màxima que ocupa.
+	// step measures f, which does ops operations, and the maximum memory it takes.
 	step := func(name string, ops int, f func() error) {
 		t.Helper()
 		runtime.GC()
@@ -113,48 +115,48 @@ func TestVolume(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		st := db.Stats()
-		t.Logf("%-34s %10v  %10v/op  memòria %5d MB  fitxer %s, lliures %d", name, d.Round(time.Millisecond),
+		t.Logf("%-34s %10v  %10v/op  memory %5d MB  file %s, free %d", name, d.Round(time.Millisecond),
 			(d / time.Duration(max(ops, 1))).Round(100*time.Nanosecond), peak.Load()>>20, size(), st.FreePages)
 	}
 
 	rng := rand.New(rand.NewPCG(1, 2))
-	noms := []string{"Anna", "Bernat", "Carla", "Dídac", "Èlia", "Ferran", "Gemma", "Hug", "Irene", "Joan"}
+	names := []string{"Anna", "Bernat", "Carla", "Dídac", "Èlia", "Ferran", "Gemma", "Hug", "Irene", "Joan"}
 	day0 := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-	// add afegeix clients amb les factures i les línies, en una transacció.
+	// add adds clients with their invoices and lines, in one transaction.
 	add := func(count int) error {
 		return s.Update(func(s *vDB) error {
 			cs := make([]*vClient, count)
 			for i := range cs {
 				cs[i] = &vClient{
-					Nom:   fmt.Sprintf("%s %s %d", noms[rng.IntN(10)], noms[rng.IntN(10)], rng.IntN(1e6)),
+					Name:  fmt.Sprintf("%s %s %d", names[rng.IntN(10)], names[rng.IntN(10)], rng.IntN(1e6)),
 					Email: fmt.Sprintf("%016x@example.com", rng.Uint64()),
-					Notes: "Client de prova, amb un text que ocupa una mica de lloc",
+					Notes: "Test client, with a text that takes up some space",
 				}
 			}
 			if err := s.Clients.Insert(cs...); err != nil {
 				return err
 			}
-			var fs []*vFactura
+			var fs []*vInvoice
 			for _, c := range cs {
 				for range 10 {
-					fs = append(fs, &vFactura{Client: c.ID, Data: day0.Add(time.Duration(rng.IntN(5*365*24)) * time.Hour), Total: rng.Float64() * 1000})
+					fs = append(fs, &vInvoice{Client: c.ID, Date: day0.Add(time.Duration(rng.IntN(5*365*24)) * time.Hour), Total: rng.Float64() * 1000})
 				}
 			}
-			if err := s.Factures.Insert(fs...); err != nil {
+			if err := s.Invoices.Insert(fs...); err != nil {
 				return err
 			}
-			var ls []*vLinia
+			var ls []*vLine
 			for _, f := range fs {
 				for l := range int64(4) {
-					ls = append(ls, &vLinia{f.Num, l + 1, fmt.Sprintf("producte %d", rng.IntN(5000)), rng.Float64() * 100})
+					ls = append(ls, &vLine{f.Num, l + 1, fmt.Sprintf("product %d", rng.IntN(5000)), rng.Float64() * 100})
 				}
 			}
-			return s.Linies.Insert(ls...)
+			return s.Lines.Insert(ls...)
 		})
 	}
-	const batch = 200 // clients per transacció
+	const batch = 200 // clients per transaction
 	for i := range 10 {
-		step(fmt.Sprintf("omplir, part %d de 10 (registres)", i+1), n/10*51, func() error {
+		step(fmt.Sprintf("child, part %d of 10 (records)", i+1), n/10*51, func() error {
 			for left := n / 10; left > 0; left -= batch {
 				if err := add(min(batch, left)); err != nil {
 					return err
@@ -167,13 +169,13 @@ func TestVolume(t *testing.T) {
 	id := func() int64 { return rng.Int64N(total) + 1 }
 
 	must(t, db.Close())
-	step("obrir", 1, func() (err error) {
+	step("open", 1, func() (err error) {
 		if db, err = Open(path, opts); err == nil {
 			s, err = OpenAll[vDB](db)
 		}
 		return err
 	})
-	step("Get a l'atzar", 20000, func() error {
+	step("random Get", 20000, func() error {
 		for range 20000 {
 			if _, err := s.Clients.Get(id()); err != nil {
 				return err
@@ -181,33 +183,33 @@ func TestVolume(t *testing.T) {
 		}
 		return nil
 	})
-	step("factures d'un client", 5000, func() error {
+	step("invoices of a client", 5000, func() error {
 		for range 5000 {
-			if fs, err := s.Factures.By("client").Eq(id()).Slice(); err != nil || len(fs) != 10 {
-				return fmt.Errorf("%d factures: %w", len(fs), err)
+			if fs, err := s.Invoices.By("client").Eq(id()).Slice(); err != nil || len(fs) != 10 {
+				return fmt.Errorf("%d invoices: %w", len(fs), err)
 			}
 		}
 		return nil
 	})
-	step("primers 20 per prefix de nom", 2000, func() error {
+	step("first 20 by name prefix", 2000, func() error {
 		for range 2000 {
-			if _, err := s.Clients.By("nom").Prefix(noms[rng.IntN(10)][:3]).Limit(20).Slice(); err != nil {
+			if _, err := s.Clients.By("name").Prefix(names[rng.IntN(10)][:3]).Limit(20).Slice(); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-	step("recórrer totes les línies", n/10*400, func() error {
+	step("walk all the lines", n/10*400, func() error {
 		var err error
 		got := 0
-		for _, err = range s.Linies.All() {
+		for _, err = range s.Lines.All() {
 			if err != nil {
 				return err
 			}
 			got++
 		}
 		if got != n/10*400 {
-			return fmt.Errorf("%d línies", got)
+			return fmt.Errorf("%d lines", got)
 		}
 		return nil
 	})
@@ -218,7 +220,7 @@ func TestVolume(t *testing.T) {
 				if errors.Is(err, ErrNotFound) {
 					continue
 				}
-				c.Notes = "canviat"
+				c.Notes = "changed"
 				if err == nil {
 					err = s.Clients.Update(&c)
 				}
@@ -229,8 +231,8 @@ func TestVolume(t *testing.T) {
 			return nil
 		})
 	}
-	small("canviar un client (commit)")
-	step("esborrar un client, en cascada", 100, func() error {
+	small("change a client (commit)")
+	step("delete a client, in cascade", 100, func() error {
 		for range 100 {
 			if err := s.Clients.Delete(id()); err != nil && !errors.Is(err, ErrNotFound) {
 				return err
@@ -238,12 +240,12 @@ func TestVolume(t *testing.T) {
 		}
 		return nil
 	})
-	step("esborrar el 10% de cop (clients)", n/10, func() error {
+	step("delete 10% at once (clients)", n/10, func() error {
 		_, err := s.Clients.By("").To(total / 10).Delete()
 		return err
 	})
-	small("canviar un client, amb lliures")
-	step("esborrar un 40% per trossos", n/10*4, func() error {
+	small("change a client, with free pages")
+	step("delete 40% in chunks", n/10*4, func() error {
 		for lo := total / 10; lo < total/2; lo += batch {
 			if _, err := s.Clients.By("").From(lo + 1).To(min(lo+batch, total/2)).Delete(); err != nil {
 				return err
@@ -251,8 +253,8 @@ func TestVolume(t *testing.T) {
 		}
 		return nil
 	})
-	small("canviar un client, amb més lliures")
-	step("tornar a omplir un 10% (registres)", n/10*51, func() error {
+	small("change a client, with more free pages")
+	step("child 10% again (records)", n/10*51, func() error {
 		for left := n / 10; left > 0; left -= batch {
 			if err := add(min(batch, left)); err != nil {
 				return err
@@ -260,23 +262,23 @@ func TestVolume(t *testing.T) {
 		}
 		return nil
 	})
-	step("índex nou a les línies", 1, func() error {
-		_, err := OpenStore[vLiniaIx](db, "linies")
+	step("new index on the lines", 1, func() error {
+		_, err := OpenStore[vLineIx](db, "lines")
 		return err
 	})
-	step("índex nou, valors a l'atzar", 1, func() error {
-		_, err := OpenStore[vLiniaIx2](db, "linies")
+	step("new index, random values", 1, func() error {
+		_, err := OpenStore[vLineIx2](db, "lines")
 		return err
 	})
 	step("Check", 1, db.Check)
 	step("CopyTo", 1, func() error {
-		cp := path + ".copia"
+		cp := path + ".copy"
 		if err := db.CopyTo(cp); err != nil {
 			return err
 		}
 		fi, err := os.Stat(cp)
 		if err == nil {
-			t.Logf("la còpia ocupa %.0f MB", float64(fi.Size())/1e6)
+			t.Logf("the copy takes %.0f MB", float64(fi.Size())/1e6)
 		}
 		return err
 	})

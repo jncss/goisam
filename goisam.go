@@ -1,39 +1,40 @@
-// Package goisam és un motor d'emmagatzematge embegut: taules amb esquema,
-// clau primària i índexs secundaris dins d'un sol fitxer, amb transaccions.
+// Package goisam is an embedded storage engine: tables with a schema, a primary
+// key and secondary indexes in a single file, with transactions.
 //
 //	type Client struct {
-//		ID     int64  `goisam:"id,key,serial"`
-//		Nom    string `goisam:"nom"`
-//		Ciutat string `goisam:"ciutat,index"`
+//		ID   int64  `goisam:"id,key,serial"`
+//		Name string `goisam:"name"`
+//		City string `goisam:"city,index"`
 //	}
 //
-//	db, err := goisam.Open("dades.db", nil)
+//	db, err := goisam.Open("data.db", nil)
 //	...
 //	clients, err := goisam.OpenStore[Client](db, "clients")
 //	...
-//	err = clients.Insert(&Client{Nom: "Anna", Ciutat: "Girona"})
+//	err = clients.Insert(&Client{Name: "Anna", City: "Girona"})
 //
-// OpenStore explica els tags. Per treballar amb taules definides en temps
-// d'execució hi ha Tx.CreateTable, Table i Cursor.
+// OpenStore explains the tags. To work with tables defined at run time there
+// are Tx.CreateTable, Table and Cursor.
 //
-// # Transaccions
+// # Transactions
 //
-// Només hi ha una transacció d'escriptura alhora (Update espera que acabi
-// l'anterior) i tantes de lectura com calgui (View). Les de lectura veuen
-// l'estat de quan van començar i no bloquegen ni són bloquejades. Mentre una
-// és oberta, però, l'espai que s'allibera no es reutilitza: convé que siguin
-// curtes.
+// There is only one write transaction at a time (Update waits for the previous
+// one to finish) and as many read ones as needed (View). Read transactions see
+// the state at the time they started, and neither block nor are blocked. While
+// one is open, however, the space that is freed is not reused: it is better to
+// keep them short.
 //
-// Una Tx, les seves taules i els seus cursors només són vàlids dins la funció
-// que els rep i des d'una sola goroutine. Cridar Update o Close des de dins d'un
-// Update no pot funcionar, perquè s'esperarien a ells mateixos: retornen ErrBusy.
+// A Tx, its tables and its cursors are only valid within the function that
+// receives them and from a single goroutine. Calling Update or Close from
+// within an Update cannot work, because they would wait for themselves: they
+// return ErrBusy.
 //
-// # Diversos processos
+// # Several processes
 //
-// Normalment només un procés pot tenir el fitxer obert, i els altres reben
-// ErrLocked. Amb Options.Shared el poden tenir obert tots els que també ho
-// demanin, amb les mateixes regles que dins d'un sol procés: un Update alhora, i
-// tants View com calgui.
+// Normally only one process can have the file open, and the others get
+// ErrLocked. With Options.Shared, all those that also ask for it can have it
+// open, with the same rules as within a single process: one Update at a time,
+// and as many Views as needed.
 package goisam
 
 import (
@@ -52,7 +53,7 @@ import (
 	"github.com/jncss/goisam/table"
 )
 
-// Tipus de les taules. Vegeu-ne la documentació al paquet table.
+// Types of the tables. See their documentation in package table.
 type (
 	Def           = table.Def
 	Field         = table.Field
@@ -66,7 +67,7 @@ type (
 	Stats         = pager.Stats
 )
 
-// Tipus de camp.
+// Field types.
 const (
 	Int64   = keyenc.Int64
 	Uint64  = keyenc.Uint64
@@ -76,8 +77,8 @@ const (
 	Bool    = keyenc.Bool
 )
 
-// Errors que es poden comprovar amb errors.Is. ErrDuplicate, ErrNoRef i ErrInUse
-// porten un *ConflictError, que diu la taula i els camps.
+// Errors that can be checked with errors.Is. ErrDuplicate, ErrNoRef and
+// ErrInUse carry a *ConflictError, which tells the table and the fields.
 var (
 	ErrNotFound      = table.ErrNotFound
 	ErrDuplicate     = table.ErrDuplicate
@@ -102,68 +103,69 @@ var (
 	ErrTxDone        = pager.ErrTxDone
 	ErrFailed        = pager.ErrFailed
 
-	// ErrBusy indica que una altra transacció d'escriptura ha trigat més de
-	// Options.BusyTimeout, o que s'escriu fora de la transacció des de dins d'un
-	// Update (llavors també és ErrNeedWith, i no cal esperar).
+	// ErrBusy means that another write transaction has taken longer than
+	// Options.BusyTimeout, or that something is written outside the transaction
+	// from within an Update (then it is also ErrNeedWith, and waiting is
+	// pointless).
 	ErrBusy = pager.ErrBusy
 
-	// ErrNeedWith indica que, dins d'un Update, s'ha fet servir un Store que no
-	// és de la transacció, o amb la d'un altre DB. Cal passar-l'hi amb With.
-	ErrNeedWith = errors.New("goisam: dins d'un Update cal fer servir la seva transacció (vegeu With)")
+	// ErrNeedWith means that, within an Update, a Store was used that does not
+	// belong to the transaction, or with that of another DB. It must be bound to it
+	// using With.
+	ErrNeedWith = errors.New("goisam: within an Update its transaction must be used (see With)")
 
-	// ErrInvalid indica que el mètode Validate del registre ha retornat un error,
-	// que també es pot comprovar amb errors.Is o errors.As. Vegeu Validator.
-	ErrInvalid = errors.New("goisam: registre no vàlid")
+	// ErrInvalid means that the Validate method of the record returned an error,
+	// which can also be checked with errors.Is or errors.As. See Validator.
+	ErrInvalid = errors.New("goisam: invalid record")
 
-	// ErrCorrupt indica que el fitxer està malmès, sigui quina sigui la capa
-	// que ho ha detectat.
-	ErrCorrupt = errors.New("goisam: fitxer corrupte")
+	// ErrCorrupt means that the file is damaged, whichever layer detected it.
+	ErrCorrupt = errors.New("goisam: corrupt file")
 )
 
-// Fold simplifica un text com ho fan els índexs amb l'opció text: en minúscules i
-// sense accents. Serveix per a Where i OrderBy:
+// Fold simplifies a string as indexes with the text option do: in lower case
+// and without accents. It is useful for Where and OrderBy:
 //
-//	clients.OrderBy(goisam.Asc(func(c *Client) string { return goisam.Fold(c.Nom) }))
+//	clients.OrderBy(goisam.Asc(func(c *Client) string { return goisam.Fold(c.Name) }))
 func Fold(s string) string { return keyenc.Fold(s) }
 
-// DefaultBusyTimeout és el valor per defecte d'Options.BusyTimeout.
+// DefaultBusyTimeout is the default value of Options.BusyTimeout.
 const DefaultBusyTimeout = 30 * time.Second
 
-// Options configura Open. nil equival als valors per defecte.
+// Options configures Open. nil is the same as the default values.
 type Options struct {
-	// PageSize només s'aplica en crear el fitxer: potència de 2 entre 512 i
-	// 65536 (per defecte, 4096). Limita la mida de les claus: una clau, o una
-	// entrada d'índex amb la clau primària inclosa, no pot passar d'un quart
-	// de pàgina ni de 1024 bytes.
+	// PageSize only applies when creating the file: a power of 2 between 512 and
+	// 65536 (4096 by default). It limits the size of keys: a key, or an index entry
+	// including the primary key, cannot be longer than a quarter of a page or 1024
+	// bytes.
 	PageSize   int
-	CachePages int // pàgines en memòria (0 = 2048, negatiu = cap)
+	CachePages int // pages in memory (0 = 2048, negative = none)
 
-	// TxPages són les pàgines modificades que un Update té en memòria: quan en té
-	// més, les va escrivint al fitxer, i no es veuen fins que es confirma (0 = les
-	// que fan 64 MB, negatiu = sense límit).
+	// TxPages is how many modified pages an Update keeps in memory: when it has
+	// more, it writes them to the file as it goes, and they are not seen until it
+	// is committed (0 = as many as make 64 MB, negative = no limit).
 	TxPages int
 
-	FileMode  os.FileMode // permisos en crear el fitxer (per defecte, 0600)
-	MustExist bool        // no crear el fitxer si no existeix
+	FileMode  os.FileMode // permissions when creating the file (0600 by default)
+	MustExist bool        // do not create the file if it does not exist
 
-	// NoSync no espera que les dades arribin al disc. És molt més ràpid, però
-	// si cau la màquina es poden perdre dades o malmetre el fitxer.
+	// NoSync does not wait for the data to reach the disk. It is much faster, but
+	// if the machine goes down data can be lost or the file damaged.
 	NoSync bool
 
-	// BusyTimeout és el temps màxim que Update i Close esperen que acabi
-	// l'Update en curs abans de retornar ErrBusy (0 = DefaultBusyTimeout,
-	// negatiu = sense límit). Convé apujar-lo si hi ha Updates molt llargs.
+	// BusyTimeout is the longest that Update and Close wait for the current Update
+	// to finish before returning ErrBusy (0 = DefaultBusyTimeout, negative = no
+	// limit). It should be raised if there are very long Updates.
 	BusyTimeout time.Duration
 
-	// Shared permet que altres processos de la mateixa màquina tinguin el
-	// fitxer obert alhora, si també el demanen. Crea un fitxer auxiliar amb el
-	// nom acabat en "-readers", que no s'ha d'esborrar mentre algú el tingui
-	// obert. No serveix en discos de xarxa. Ara només és a Linux; a la resta,
-	// Open retorna ErrNoShared.
+	// Shared lets other processes on the same machine have the file open at the
+	// same time, if they ask for it too. It creates an auxiliary file with a name
+	// ending in "-readers", which must not be deleted while anybody has the
+	// database open. It does not work on network drives. For now it is only
+	// available on Linux; elsewhere, Open returns ErrNoShared.
 	Shared bool
 }
 
-// pager tradueix les opcions a les del pager.
+// pager translates the options to those of the pager.
 func (o *Options) pager() *pager.Options {
 	busy := o.BusyTimeout
 	if busy == 0 {
@@ -175,17 +177,18 @@ func (o *Options) pager() *pager.Options {
 	}
 }
 
-// DB és un fitxer obert. El poden fer servir diverses goroutines alhora.
+// DB is an open file. Several goroutines can use it at once.
 type DB struct {
 	p    *pager.Pager
-	path string // com es va donar a Open
+	path string // as it was given to Open
 
-	// updater és la goroutine que és dins d'un Update, o 0. Només serveix per
-	// avisar de seguida d'un error que, si no, s'hauria d'esperar o no es veuria.
+	// updater is the goroutine that is within an Update, or 0. It is only used to
+	// report right away an error that would otherwise have to be waited for or
+	// would go unnoticed.
 	updater atomic.Uint64
 }
 
-// Open obre el fitxer, o el crea si no existeix.
+// Open opens the file, or creates it if it does not exist.
 func Open(path string, opts *Options) (*DB, error) {
 	var o Options
 	if opts != nil {
@@ -195,7 +198,7 @@ func Open(path string, opts *Options) (*DB, error) {
 	p, err := pager.Open(path, po)
 	if errors.Is(err, os.ErrNotExist) && !o.MustExist {
 		if p, err = pager.Create(path, po); errors.Is(err, os.ErrExist) {
-			p, err = pager.Open(path, po) // l'acaba de crear algú altre
+			p, err = pager.Open(path, po) // somebody else has just created it
 		}
 	}
 	if err != nil {
@@ -204,43 +207,45 @@ func Open(path string, opts *Options) (*DB, error) {
 	return &DB{p: p, path: path}, nil
 }
 
-// Close tanca el fitxer. Espera que acabi l'Update en curs; si triga massa
-// retorna ErrBusy i el fitxer continua obert. Els View han d'haver acabat abans.
+// Close closes the file. It waits for the current Update to finish; if that
+// takes too long it returns ErrBusy and the file stays open. The Views must
+// have finished before.
 func (db *DB) Close() error {
 	if db.insideUpdate() {
-		return fmt.Errorf("%w: Close dins d'un Update", ErrBusy)
+		return fmt.Errorf("%w: Close within an Update", ErrBusy)
 	}
 	return db.p.Close()
 }
 
-// Stats retorna comptadors interns, tal com eren en acabar l'últim Update.
+// Stats returns internal counters, as they were at the end of the last Update.
 func (db *DB) Stats() Stats { return db.p.Stats() }
 
-// Tx és una transacció.
+// Tx is a transaction.
 type Tx struct {
 	tx *table.Tx
 	db *DB
 }
 
-// Table obre una taula, o retorna ErrNoTable.
+// Table opens a table, or returns ErrNoTable.
 func (tx *Tx) Table(name string) (*Table, error) { return tx.tx.Table(name) }
 
-// Tables retorna els noms de les taules, ordenats.
+// Tables returns the names of the tables, sorted.
 func (tx *Tx) Tables() ([]string, error) { return tx.tx.Tables() }
 
-// CreateTable crea una taula buida.
+// CreateTable creates an empty table.
 func (tx *Tx) CreateTable(d Def) (*Table, error) { return tx.tx.CreateTable(d) }
 
-// DropTable esborra una taula amb totes les dades.
+// DropTable drops a table with all its data.
 func (tx *Tx) DropTable(name string) error { return tx.tx.DropTable(name) }
 
-// Update executa f dins d'una transacció d'escriptura. Si f retorna nil, els
-// canvis es confirmen i, quan Update retorna, ja són al disc. Si retorna un
-// error, o hi ha un panic, es descarten tots.
+// Update runs f within a write transaction. If f returns nil, the changes are
+// committed and, when Update returns, they are already on disk. If it returns
+// an error, or panics, they are all discarded.
 //
-// Si el que falla és el disc just en confirmar, no se sap si els canvis s'hi han
-// desat. A partir de llavors Update retorna ErrFailed, i cal tancar i tornar a
-// obrir el fitxer: es trobaran tots els canvis o cap.
+// If what fails is the disk right at the commit, it is not known whether the
+// changes were saved to it. From then on Update returns ErrFailed, and the file
+// has to be closed and opened again: either all the changes or none will be
+// there.
 func (db *DB) Update(f func(tx *Tx) error) error {
 	me := goroutineID()
 	if me != 0 && db.updater.Load() == me {
@@ -250,9 +255,9 @@ func (db *DB) Update(f func(tx *Tx) error) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() // després del Commit no fa res
-	// Es treu abans de deixar anar el torn. El CompareAndSwap és perquè, després
-	// del Commit, ja hi pot haver el d'una altra goroutine.
+	defer tx.Rollback() // after the Commit it does nothing
+	// It is removed before letting go of the turn. The CompareAndSwap is there
+	// because, after the Commit, that of another goroutine can already be in place.
 	db.updater.Store(me)
 	defer db.updater.CompareAndSwap(me, 0)
 	if err := f(&Tx{tx, db}); err != nil {
@@ -262,14 +267,16 @@ func (db *DB) Update(f func(tx *Tx) error) error {
 	return wrap(tx.Commit())
 }
 
-// nestedError és l'ErrNeedWith de qui, dins d'un Update, vol el torn d'escriptura.
+// nestedError is the ErrNeedWith for whoever, within an Update, wants the write
+// turn.
 type nestedError struct{}
 
 func (nestedError) Error() string        { return ErrNeedWith.Error() }
 func (nestedError) Is(target error) bool { return target == ErrBusy || target == ErrNeedWith }
 
-// viewStore és View per a un Store sense transacció. Dins d'un Update és un error:
-// no en veuria els canvis. Si es vol l'estat confirmat, es pot demanar amb View.
+// viewStore is View for a Store without a transaction. Within an Update it is
+// an error: it would not see its changes. If the committed state is wanted, it
+// can be asked for with View.
 func (db *DB) viewStore(f func(tx *Tx) error) error {
 	if db.insideUpdate() {
 		return ErrNeedWith
@@ -277,14 +284,15 @@ func (db *DB) viewStore(f func(tx *Tx) error) error {
 	return db.View(f)
 }
 
-// insideUpdate diu si aquesta goroutine és dins d'un Update.
+// insideUpdate tells whether this goroutine is within an Update.
 func (db *DB) insideUpdate() bool {
 	id := db.updater.Load()
 	return id != 0 && id == goroutineID()
 }
 
-// goroutineID retorna el número de la goroutine, o 0 si no el troba. Go no en
-// dona cap manera oficial: surt de la capçalera "goroutine N [running]:".
+// goroutineID returns the number of the goroutine, or 0 if it cannot find it.
+// Go gives no official way to get it: it comes from the header "goroutine N
+// [running]:".
 func goroutineID() uint64 {
 	var b [32]byte
 	s, ok := bytes.CutPrefix(b[:runtime.Stack(b[:], false)], []byte("goroutine "))
@@ -301,7 +309,7 @@ func goroutineID() uint64 {
 	return id
 }
 
-// View executa f dins d'una transacció de lectura.
+// View runs f within a read transaction.
 func (db *DB) View(f func(tx *Tx) error) error {
 	tx, err := table.BeginRead(db.p)
 	if err != nil {
@@ -311,13 +319,14 @@ func (db *DB) View(f func(tx *Tx) error) error {
 	return wrap(f(&Tx{tx, db}))
 }
 
-// Check comprova tot el fitxer: checksums, estructura, que els índexs quadrin
-// amb les dades i que no hi hagi pàgines perdudes ni compartides. Llegeix totes
-// les dades, però no bloqueja les escriptures. Les pàgines que ja són a la
-// cache no es tornen a llegir del disc.
+// Check checks the whole file: checksums, structure, that the indexes match the
+// data and that no page is lost or shared. It reads all the data, but does not
+// block writes. Pages that are already in the cache are not read from disk
+// again.
 func (db *DB) Check() error {
-	// Els comptadors només serveixen si són del mateix instant que el snapshot.
-	// Si hi ha massa escriptures per aconseguir-ho, no es miren.
+	// The counters are only useful if they are from the same moment as the
+	// snapshot. If there are too many writes to achieve that, they are not looked
+	// at.
 	var tx *table.Tx
 	var st Stats
 	same := false
@@ -352,16 +361,16 @@ func (db *DB) Check() error {
 		return wrap(err)
 	}
 	if shared != 0 {
-		return fmt.Errorf("%w: la pàgina %d és de dos arbres", ErrCorrupt, shared)
+		return fmt.Errorf("%w: page %d belongs to two trees", ErrCorrupt, shared)
 	}
 	used := pager.MetaPages + len(seen) + st.FreePages + st.PendingPages + st.FreelistPages
 	if same && uint64(used) != st.NumPages {
-		return fmt.Errorf("%w: hi ha %d pàgines i se'n compten %d", ErrCorrupt, st.NumPages, used)
+		return fmt.Errorf("%w: there are %d pages and %d were counted", ErrCorrupt, st.NumPages, used)
 	}
 	return nil
 }
 
-// wrap afegeix ErrCorrupt als errors de corrupció de les capes inferiors.
+// wrap adds ErrCorrupt to the corruption errors of the lower layers.
 func wrap(err error) error {
 	if err == nil || errors.Is(err, ErrCorrupt) {
 		return err

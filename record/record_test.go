@@ -59,9 +59,9 @@ func TestRoundTrip(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(got, vals) {
 			t.Fatalf("%v\n%v\n%v", got, vals, err)
 		}
-		clear(buf) // els valors no han de compartir memòria amb el registre
+		clear(buf) // the values must not share memory with the record
 		if !reflect.DeepEqual(got, vals) {
-			t.Fatal("els valors són àlies del registre")
+			t.Fatal("the values are aliases of the record")
 		}
 	}
 }
@@ -104,14 +104,14 @@ func TestCorruptNeverPanics(t *testing.T) {
 		}
 	}
 	l := NewLayout(1, []Type{{Kind: keyenc.String}, {Kind: keyenc.Int64}})
-	rec, _ := l.Append(nil, []any{"hola", 1})
+	rec, _ := l.Append(nil, []any{"hello", 1})
 	if _, err := NewLayout(2, l.types).Decode(rec); !errors.Is(err, ErrCorrupt) {
 		t.Fatal(err)
 	}
 	if _, err := l.Decode(rec[:len(rec)-1]); !errors.Is(err, ErrCorrupt) {
 		t.Fatal(err)
 	}
-	rec[versionSize] = 1 // NULL en un camp que no n'admet
+	rec[versionSize] = 1 // NULL in a field that does not accept it
 	if _, err := l.Decode(rec); !errors.Is(err, ErrCorrupt) {
 		t.Fatal(err)
 	}

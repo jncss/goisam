@@ -16,9 +16,9 @@ const (
 	errorSharingViolation syscall.Errno = 32
 )
 
-// openFile obre un fitxer que ja existeix. Mentre un altre programa en canvia el
-// nom (com publish) o el revisa (com un antivirus), Windows no el deixa obrir: com
-// que sol ser un moment, es reintenta durant mig segon.
+// openFile opens a file that already exists. While another program is renaming
+// it (like publish) or scanning it (like an antivirus), Windows does not let it
+// be opened: as that usually takes a moment, it is retried for half a second.
 func openFile(path string) (*os.File, error) {
 	for deadline := time.Now().Add(500 * time.Millisecond); ; time.Sleep(time.Millisecond) {
 		f, err := os.OpenFile(path, os.O_RDWR, 0)
@@ -28,10 +28,10 @@ func openFile(path string) (*os.File, error) {
 	}
 }
 
-// publish dona a tmp el nom path, i falla si path ja existeix. A Windows no es pot
-// fer amb un enllaç com a la resta: si algú obrís path de seguida, ja no es podria
-// esborrar tmp, perquè és el mateix fitxer. En canvi, aquí es pot canviar un nom
-// sense sobreescriure res.
+// publish gives tmp the name path, and fails if path already exists. On Windows
+// it cannot be done with a link as elsewhere: if somebody opened path right
+// away, tmp could no longer be deleted, because it is the same file. On the
+// other hand, here a file can be renamed without overwriting anything.
 func publish(tmp, path string) error {
 	fail := func(err error) error { return &os.LinkError{Op: "rename", Old: tmp, New: path, Err: err} }
 	from, err := syscall.UTF16PtrFromString(tmp)

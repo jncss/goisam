@@ -7,16 +7,16 @@ import (
 	"testing"
 )
 
-// Aquests benchmarks fan fsync. Els fitxers van al directori temporal, que
-// sovint és memòria: per mesurar un disc de debò cal apuntar-hi TMPDIR.
+// These benchmarks call fsync. The files go to the temporary directory, which
+// is often memory: to measure a real disk, point TMPDIR to it.
 //
-//	TMPDIR=$HOME go test -run xxx -bench Disc .
+//	TMPDIR=$HOME go test -run xxx -bench Disk .
 
 type benchClient struct {
-	ID     int64  `goisam:"id,key,serial"`
-	Nom    string `goisam:"nom"`
-	Ciutat string `goisam:"ciutat,index"`
-	Edat   int    `goisam:"edat"`
+	ID   int64  `goisam:"id,key,serial"`
+	Name string `goisam:"name"`
+	City string `goisam:"city,index"`
+	Age  int    `goisam:"age"`
 }
 
 func benchStore(b *testing.B, n int) *Store[benchClient] {
@@ -31,12 +31,12 @@ func benchStore(b *testing.B, n int) *Store[benchClient] {
 func benchClients(n int) []*benchClient {
 	recs := make([]*benchClient, n)
 	for i := range recs {
-		recs[i] = &benchClient{Nom: fmt.Sprintf("Client %d", i), Ciutat: fmt.Sprintf("Ciutat %d", i%500), Edat: i % 90}
+		recs[i] = &benchClient{Name: fmt.Sprintf("Client %d", i), City: fmt.Sprintf("City %d", i%500), Age: i % 90}
 	}
 	return recs
 }
 
-func BenchmarkDiscInsert(b *testing.B) {
+func BenchmarkDiskInsert(b *testing.B) {
 	for _, n := range []int{1, 100, 10000} {
 		b.Run(fmt.Sprintf("%d_per_commit", n), func(b *testing.B) {
 			s := benchStore(b, 0)
@@ -44,12 +44,12 @@ func BenchmarkDiscInsert(b *testing.B) {
 			for range b.N {
 				must(b, s.Insert(benchClients(n)...))
 			}
-			b.ReportMetric(float64(b.N*n)/b.Elapsed().Seconds(), "reg/s")
+			b.ReportMetric(float64(b.N*n)/b.Elapsed().Seconds(), "rec/s")
 		})
 	}
 }
 
-func BenchmarkDiscGet(b *testing.B) {
+func BenchmarkDiskGet(b *testing.B) {
 	s := benchStore(b, 200000)
 	b.ResetTimer()
 	for range b.N {
@@ -58,7 +58,7 @@ func BenchmarkDiscGet(b *testing.B) {
 	}
 }
 
-func BenchmarkDiscScan(b *testing.B) {
+func BenchmarkDiskScan(b *testing.B) {
 	s := benchStore(b, 200000)
 	b.ResetTimer()
 	for range b.N {
@@ -66,5 +66,5 @@ func BenchmarkDiscScan(b *testing.B) {
 			must(b, err)
 		}
 	}
-	b.ReportMetric(float64(b.N)*200000/b.Elapsed().Seconds(), "reg/s")
+	b.ReportMetric(float64(b.N)*200000/b.Elapsed().Seconds(), "rec/s")
 }

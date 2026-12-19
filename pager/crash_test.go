@@ -14,31 +14,32 @@ import (
 	"time"
 )
 
-// Simulador de talls de corrent. El fitxer de debò fa de memòria cau del sistema
-// operatiu: el que s'hi escriu es veu de seguida, també des d'altres Pager. A
-// part, platter recorda què hi ha segur al disc i què s'ha escrit després de
-// l'últim Sync. Quan se'n va la llum, d'això últim en queda una part qualsevol:
-// tot, res, només algunes escriptures o només alguns trossos de cada una.
+// Power cut simulator. The real file plays the part of the operating system
+// cache: what is written to it is seen right away, also from other Pagers.
+// Separately, platter remembers what is certain to be on disk and what has been
+// written since the last Sync. When the power goes out, any part of the latter
+// may remain: everything, nothing, only some of the writes, or only some pieces
+// of each one.
 
 var (
-	errKilled = errors.New("simulació: el procés ha mort")
-	errIO     = errors.New("simulació: error d'E/S")
+	errKilled = errors.New("simulation: the process is dead")
+	errIO     = errors.New("simulation: I/O error")
 )
 
 type pendingWrite struct {
 	off  int64
 	data []byte
-	// lost: l'fsync que l'havia d'assegurar va fallar. El sistema operatiu la
-	// dona per neta, i cap altre fsync no la tornarà a escriure.
+	// lost: the fsync that had to secure it failed. The operating system considers
+	// it clean, and no other fsync will write it again.
 	lost bool
 }
 
 type platter struct {
 	rng     *rand.Rand
 	durable []byte
-	size    int64 // mida visible del fitxer
+	size    int64 // visible size of the file
 	pending []pendingWrite
-	onOp    func() // es crida després de cada operació
+	onOp    func() // called after each operation
 }
 
 func (pl *platter) sync(ok bool) {
@@ -58,7 +59,7 @@ func (pl *platter) sync(ok bool) {
 			continue
 		}
 		copy(pl.durable[w.off:], w.data)
-		// Una escriptura posterior al mateix lloc tapa la que s'havia perdut.
+		// A later write to the same place covers the one that was lost.
 		lost = deleteAt(lost, w.off)
 	}
 	pl.pending = lost
@@ -74,16 +75,16 @@ func deleteAt(ws []pendingWrite, off int64) []pendingWrite {
 	return out
 }
 
-// powerCut retorna una de les imatges del disc possibles si ara se'n va la llum.
+// powerCut returns one of the possible disk images if the power went out now.
 func (pl *platter) powerCut() []byte {
 	img := bytes.Clone(pl.durable)
 	mode := pl.rng.Intn(5)
 	grain := []int{16, 512}[pl.rng.Intn(2)]
 	for _, w := range pl.pending {
 		switch mode {
-		case 0: // no n'ha arribat res
+		case 0: // none of it arrived
 			continue
-		case 1: // algunes escriptures, en qualsevol ordre
+		case 1: // some of the writes, in any order
 			if pl.rng.Intn(2) == 0 {
 				continue
 			}
@@ -102,16 +103,16 @@ func (pl *platter) powerCut() []byte {
 	return img
 }
 
-// simDisk és el disc vist per un Pager.
+// simDisk is the disk as seen by a Pager.
 type simDisk struct {
 	disk
 	pl *platter
 
-	killIn int // operacions que falten per morir (<0 = mai)
-	failIn int // ídem per fallar un sol cop
+	killIn int // operations left before dying (<0 = never)
+	failIn int // likewise, before failing just once
 }
 
-// step retorna l'error que ha de donar l'operació actual.
+// step returns the error that the current operation must give.
 func (d *simDisk) step() error {
 	if d.killIn == 0 {
 		return errKilled
@@ -128,7 +129,7 @@ func (d *simDisk) WriteAt(b []byte, off int64) (int, error) {
 	if err == errKilled {
 		return 0, err
 	}
-	if err != nil { // s'ha pogut escriure una part, o fins i tot tot
+	if err != nil { // part of it may have been written, or even all of it
 		b = b[:[]int{0, len(b) / 2, len(b)}[d.pl.rng.Intn(3)]]
 	}
 	if _, e := d.disk.WriteAt(b, off); e != nil {
@@ -145,8 +146,8 @@ func (d *simDisk) Truncate(size int64) error {
 		return err
 	}
 	if size < d.pl.size {
-		// El que hi havia al final pot tornar a sortir després d'un tall, però ja no
-		// s'ha de poder llegir res d'allà.
+		// What was at the end may show up again after a cut, but nothing must be read
+		// from there any more.
 		d.pl.pending = slices.DeleteFunc(d.pl.pending, func(w pendingWrite) bool { return w.off >= size })
 	}
 	d.pl.size = size
@@ -165,7 +166,7 @@ func (d *simDisk) Sync() error {
 
 type pages map[PageID]byte
 
-// crashSim és una base de dades amb un o dos Pager i la història dels commits.
+// crashSim is a database with one or two Pagers and the history of its commits.
 type crashSim struct {
 	t       *testing.T
 	rng     *rand.Rand
@@ -176,8 +177,8 @@ type crashSim struct {
 	pl      *platter
 	ps      []*Pager
 	ds      []*simDisk
-	history map[uint64]pages // estats que es poden trobar després d'un tall
-	acked   uint64           // últim commit que ha retornat nil: no es pot perdre
+	history map[uint64]pages // states that can be found after a cut
+	acked   uint64           // last commit that returned nil: it cannot be lost
 	cuts    int
 }
 
@@ -186,7 +187,7 @@ func (s *crashSim) newPath() string {
 	return filepath.Join(s.dir, fmt.Sprint(s.files, ".db"))
 }
 
-// openPager obre (o reobre) el Pager i.
+// openPager opens (or reopens) Pager i.
 func (s *crashSim) openPager(i int) {
 	s.t.Helper()
 	o := s.opts
@@ -196,13 +197,13 @@ func (s *crashSim) openPager(i int) {
 	}
 	p, err := Open(s.path, &o)
 	if err != nil {
-		s.t.Fatalf("reobrint després de morir: %v", err)
+		s.t.Fatalf("reopening after dying: %v", err)
 	}
 	s.ps[i] = p
 	s.look(p)
 }
 
-// look comprova el que veu un Pager acabat d'obrir i retorna el seu txid.
+// look checks what a newly opened Pager sees and returns its txid.
 func (s *crashSim) look(p *Pager) uint64 {
 	s.t.Helper()
 	r, err := p.BeginRead()
@@ -212,25 +213,25 @@ func (s *crashSim) look(p *Pager) uint64 {
 	defer r.Close()
 	want, ok := s.history[r.TxID()]
 	if !ok || r.TxID() < s.acked {
-		s.t.Fatalf("s'ha obert la transacció %d; l'última confirmada és la %d", r.TxID(), s.acked)
+		s.t.Fatalf("transaction %d was opened; the last committed one is %d", r.TxID(), s.acked)
 	}
 	for id, v := range want {
 		b, err := r.Read(id)
 		if err != nil {
-			s.t.Fatalf("transacció %d (confirmada %d): %v", r.TxID(), s.acked, err)
+			s.t.Fatalf("transaction %d (committed %d): %v", r.TxID(), s.acked, err)
 		}
 		if !bytes.Equal(b[PageHeader:], filled(len(b)-PageHeader, v)) {
-			s.t.Fatalf("transacció %d: la pàgina %d no té el seu contingut", r.TxID(), id)
+			s.t.Fatalf("transaction %d: page %d does not have its content", r.TxID(), id)
 		}
 	}
 	st := p.Stats()
 	if n := MetaPages + len(want) + st.FreePages + st.PendingPages + st.FreelistPages; uint64(n) != st.NumPages {
-		s.t.Fatalf("transacció %d: pàgines perdudes: %d de %+v", r.TxID(), n, st)
+		s.t.Fatalf("transaction %d: lost pages: %d of %+v", r.TxID(), n, st)
 	}
 	return r.TxID()
 }
 
-// checkCut obre una còpia del disc tal com quedaria si ara se n'anés la llum.
+// checkCut opens a copy of the disk as it would be if the power went out now.
 func (s *crashSim) checkCut() (path string, txid uint64) {
 	s.t.Helper()
 	s.cuts++
@@ -240,14 +241,14 @@ func (s *crashSim) checkCut() (path string, txid uint64) {
 	}
 	p, err := Open(path, &Options{NoSync: true})
 	if err != nil {
-		s.t.Fatalf("tall de corrent (confirmada %d): %v", s.acked, err)
+		s.t.Fatalf("power cut (committed %d): %v", s.acked, err)
 	}
 	txid = s.look(p)
 	p.Close()
 	return path, txid
 }
 
-// kill deixa els bloquejos i els descriptors com quan mor un procés.
+// kill leaves the locks and the descriptors as when a process dies.
 func (s *crashSim) kill(i int) {
 	p := s.ps[i]
 	if p.shared != nil {
@@ -256,7 +257,7 @@ func (s *crashSim) kill(i int) {
 	p.f.Close()
 }
 
-// powerLoss talla la corrent de debò i continua amb el que ha quedat al disc.
+// powerLoss really cuts the power and goes on with what is left on disk.
 func (s *crashSim) powerLoss() {
 	for i := range s.ps {
 		s.kill(i)
@@ -289,7 +290,7 @@ func (s *crashSim) commit(i int) {
 	tx := mustBegin(s.t, p)
 	cur, ok := s.history[tx.TxID()-1]
 	if !ok {
-		s.t.Fatalf("l'escriptor parteix de la transacció %d", tx.TxID()-1)
+		s.t.Fatalf("the writer starts from transaction %d", tx.TxID()-1)
 	}
 	next := maps.Clone(cur)
 	for id := range cur {
@@ -314,7 +315,7 @@ func (s *crashSim) commit(i int) {
 		d.failIn = s.rng.Intn(ops)
 	}
 	var err error
-	if s.rng.Intn(2) == 0 { // una part, abans del commit
+	if s.rng.Intn(2) == 0 { // a part, before the commit
 		if err = tx.Spill(); err == nil {
 			for id := range next {
 				if _, old := cur[id]; !old && s.rng.Intn(4) == 0 {
@@ -339,7 +340,7 @@ func (s *crashSim) commit(i int) {
 		return
 	}
 	if e := tx.Commit(); err != nil && e != err {
-		s.t.Fatalf("després de fallar Spill (%v), Commit dona %v", err, e)
+		s.t.Fatalf("after Spill failed (%v), Commit gives %v", err, e)
 	} else {
 		err = e
 	}
@@ -347,7 +348,7 @@ func (s *crashSim) commit(i int) {
 	d.killIn, d.failIn = -1, -1
 	switch {
 	case err == nil && p.meta.TxID != txid && maps.Equal(cur, next):
-		delete(s.history, txid) // s'ha alliberat tot el que s'havia creat: res a confirmar
+		delete(s.history, txid) // everything created has been freed: nothing to commit
 	case err == nil:
 		s.acked = txid
 		for k := range s.history {
@@ -359,7 +360,7 @@ func (s *crashSim) commit(i int) {
 		s.kill(i)
 		s.openPager(i)
 	case p.failed != nil:
-		// No se sap si ha arribat a confirmar-se: cal reobrir.
+		// It is not known whether it was committed: it has to be reopened.
 		if _, err := p.BeginWrite(); !errors.Is(err, ErrFailed) {
 			s.t.Fatal(err)
 		}
@@ -368,7 +369,7 @@ func (s *crashSim) commit(i int) {
 		}
 		s.openPager(i)
 	default:
-		// S'ha descartat del tot, i el Pager ha de poder continuar.
+		// It was discarded completely, and the Pager must be able to go on.
 		delete(s.history, txid)
 	}
 }
@@ -388,7 +389,7 @@ func TestPowerLoss(t *testing.T) {
 			for seed := int64(0); seed < seeds && (limit == 0 || time.Since(start) < limit) && !t.Failed(); seed++ {
 				t.Run(fmt.Sprint(seed), func(t *testing.T) { cuts += runPowerLoss(t, seed, shared) })
 			}
-			t.Logf("%d talls de corrent", cuts)
+			t.Logf("%d power cuts", cuts)
 		})
 	}
 }

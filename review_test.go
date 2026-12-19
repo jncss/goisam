@@ -6,12 +6,12 @@ import (
 )
 
 type refNode struct {
-	ID   int64  `goisam:"id,key"`
-	Pare *int64 `goisam:"pare,index,ref=nodes"`
+	ID     int64  `goisam:"id,key"`
+	Parent *int64 `goisam:"parent,index,ref=nodes"`
 }
 
-// Els registres que s'esborren alhora es poden referir en cercle, i si algun no es
-// pot esborrar, no se n'esborra cap encara que s'ignori l'error.
+// Records deleted at the same time can refer to each other in a circle, and if
+// one of them cannot be deleted, none is, even if the error is ignored.
 func TestDeleteAtOnce(t *testing.T) {
 	db := emptyDB(t)
 	s := store[refNode](t, db, "nodes")
@@ -42,7 +42,7 @@ func TestDeleteAllOfTable(t *testing.T) {
 		tb := must2(tx.Table("nodes"))
 		wantErr(t, tb.DeleteAll([]any{1}, []any{9}), ErrNotFound)
 		if n := must2(s.With(tx).By("").Count()); n != 2 {
-			t.Error("no n'havia d'esborrar cap")
+			t.Error("it should not have deleted any")
 		}
 		must(t, tb.DeleteAll())
 		return tb.DeleteAll([]any{1}, []any{2}, []any{1})
@@ -65,50 +65,50 @@ func TestWithOtherDB(t *testing.T) {
 	}))
 }
 
-// Cercar un valor massa llarg per ser una clau no és cap error.
+// Searching for a value too long to be a key is not an error.
 func TestLongSearch(t *testing.T) {
-	type gent struct {
-		Codi string `goisam:"codi,key"`
-		Nom  string `goisam:"nom,index:text"`
+	type people struct {
+		Code string `goisam:"code,key"`
+		Name string `goisam:"name,index:text"`
 	}
-	s := store[gent](t, emptyDB(t), "gent")
-	must(t, s.Insert(&gent{"a", "Anna"}, &gent{"b", "Biel"}))
+	s := store[people](t, emptyDB(t), "people")
+	must(t, s.Insert(&people{"a", "Anna"}, &people{"b", "Biel"}))
 	long := strings.Repeat("a", 5000)
-	if n, err := s.By("nom").Prefix(long).Count(); n != 0 || err != nil {
+	if n, err := s.By("name").Prefix(long).Count(); n != 0 || err != nil {
 		t.Error(n, err)
 	}
-	if n, err := s.By("nom").To(long).Count(); n != 0 || err != nil { // va abans d'"anna"
+	if n, err := s.By("name").To(long).Count(); n != 0 || err != nil { // it goes before "anna"
 		t.Error(n, err)
 	}
-	if n, err := s.By("nom").From(long).Count(); n != 2 || err != nil {
+	if n, err := s.By("name").From(long).Count(); n != 2 || err != nil {
 		t.Error(n, err)
 	}
-	if n, err := s.By("nom").Eq(long).Count(); n != 0 || err != nil {
+	if n, err := s.By("name").Eq(long).Count(); n != 0 || err != nil {
 		t.Error(n, err)
 	}
 	_, err := s.Get(long)
 	wantErr(t, err, ErrNotFound)
 	wantErr(t, s.Delete(long), ErrNotFound)
-	wantErr(t, s.Insert(&gent{Codi: long}), ErrKeyTooLarge)
+	wantErr(t, s.Insert(&people{Code: long}), ErrKeyTooLarge)
 }
 
-type AmbTaules struct {
+type WithTables struct {
 	Nodes *Store[refNode] `goisam:"nodes"`
 }
 
 func TestOpenAllEmbeddedPointer(t *testing.T) {
 	type bad struct {
-		*AmbTaules
-		Altres *Store[refNode] `goisam:"altres"`
+		*WithTables
+		Others *Store[refNode] `goisam:"others"`
 	}
 	_, err := OpenAll[bad](emptyDB(t))
 	wantErr(t, err, ErrSchema)
-	if !strings.Contains(err.Error(), "sense punter") {
+	if !strings.Contains(err.Error(), "without a pointer") {
 		t.Error(err)
 	}
 	type good struct {
 		*strings.Builder
-		AmbTaules
+		WithTables
 	}
 	g := must2(OpenAll[good](emptyDB(t)))
 	must(t, g.Nodes.Insert(&refNode{ID: 1}))

@@ -19,13 +19,13 @@ import (
 )
 
 const (
-	// maxCell és l'amplada màxima d'una columna.
+	// maxCell is the maximum width of a column.
 	maxCell = 40
 	null    = "NULL"
 )
 
-// showSample són els registres que es miren per decidir l'amplada de les columnes.
-// Els altres s'escriuen a mesura que es llegeixen.
+// showSample is how many records are looked at to decide the width of the
+// columns. The others are written as they are read.
 var showSample = 1000
 
 type showOptions struct {
@@ -37,7 +37,7 @@ type showOptions struct {
 	times       []string
 }
 
-// parseShow llegeix els arguments de show. Les opcions poden anar a qualsevol lloc.
+// parseShow reads the arguments of show. The options can go anywhere.
 func parseShow(args []string) (o showOptions, err error) {
 	fs := flag.NewFlagSet("show", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -61,11 +61,11 @@ func parseShow(args []string) (o showOptions, err error) {
 	}
 	switch {
 	case len(rest) == 0:
-		return o, errors.New("falta el fitxer")
+		return o, errors.New("the file is missing")
 	case len(rest) == 1 && fs.NFlag() > 0:
-		return o, errors.New("les opcions són per veure una taula, i no se'n diu cap")
+		return o, errors.New("the options are for viewing a table, and none is given")
 	case o.limit < 0:
-		return o, errors.New("-n no pot ser negatiu")
+		return o, errors.New("-n cannot be negative")
 	}
 	o.path = rest[0]
 	if len(rest) > 1 {
@@ -88,7 +88,7 @@ func show(db *goisam.DB, out io.Writer, o showOptions) error {
 			return err
 		}
 		if len(names) == 0 {
-			fmt.Fprintln(out, "no hi ha cap taula")
+			fmt.Fprintln(out, "there are no tables")
 		}
 		for i, name := range names {
 			if i > 0 {
@@ -99,14 +99,15 @@ func show(db *goisam.DB, out io.Writer, o showOptions) error {
 				err = showTable(t, out)
 			}
 			if err != nil {
-				return fmt.Errorf("taula %q: %w", name, err)
+				return fmt.Errorf("table %q: %w", name, err)
 			}
 		}
 		return nil
 	})
 }
 
-// showTable escriu els camps i els índexs d'una taula, i quants registres té.
+// showTable writes the fields and the indexes of a table, and how many records
+// it has.
 func showTable(t *goisam.Table, out io.Writer) error {
 	d, err := t.Def()
 	if err != nil {
@@ -123,13 +124,13 @@ func showTable(t *goisam.Table, out io.Writer) error {
 	if err := c.Err(); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "%s: %s\n", clean(d.Name), plural(n, "registre", "registres"))
+	fmt.Fprintf(out, "%s: %s\n", clean(d.Name), plural(n, "record", "records"))
 
 	var rows [][]string
 	for _, f := range d.Fields {
 		var notes []string
 		if i := slices.IndexFunc(d.Key, func(k goisam.KeyField) bool { return k.Name == f.Name }); i >= 0 {
-			note := "clau"
+			note := "key"
 			if len(d.Key) > 1 {
 				note += " " + strconv.Itoa(i+1)
 			}
@@ -139,15 +140,15 @@ func showTable(t *goisam.Table, out io.Writer) error {
 			notes = append(notes, note)
 		}
 		if f.Serial {
-			notes = append(notes, fmt.Sprintf("serial (últim: %d)", t.LastSerial()))
+			notes = append(notes, fmt.Sprintf("serial (last: %d)", t.LastSerial()))
 		}
 		if f.Nullable {
-			notes = append(notes, "admet NULL")
+			notes = append(notes, "allows NULL")
 		}
 		if f.Ref != "" {
 			note := "ref " + clean(f.Ref)
 			if f.Cascade {
-				note += " en cascada"
+				note += " cascade"
 			}
 			notes = append(notes, note)
 		}
@@ -165,9 +166,9 @@ func showTable(t *goisam.Table, out io.Writer) error {
 			}
 			parts = append(parts, p)
 		}
-		kind := "índex"
+		kind := "index"
 		if ix.Unique {
-			kind = "índex únic"
+			kind = "unique index"
 		}
 		rows = append(rows, []string{clean(ix.Name), kind, strings.Join(parts, ", ")})
 	}
@@ -178,12 +179,12 @@ func showTable(t *goisam.Table, out io.Writer) error {
 	return nil
 }
 
-// cond és una condició de la línia d'ordres: camp=valor o camp~text.
+// cond is a condition from the command line: field=value or field~text.
 type cond struct {
 	pos   int
 	equal bool
-	val   any    // de camp=valor
-	text  string // de camp~text, simplificat
+	val   any    // of field=value
+	text  string // of field~text, simplified
 }
 
 type shower struct {
@@ -200,10 +201,10 @@ func showRows(t *goisam.Table, out io.Writer, o showOptions) error {
 	for _, name := range o.times {
 		i := s.field(name)
 		if i < 0 {
-			return fmt.Errorf("-t: la taula no té cap camp %q", name)
+			return fmt.Errorf("-t: the table has no field %q", name)
 		}
 		if d.Fields[i].Kind != goisam.Int64 {
-			return fmt.Errorf("-t: el camp %q és %v, i les dates es desen com a int64", name, d.Fields[i].Kind)
+			return fmt.Errorf("-t: field %q is %v, and dates are stored as int64", name, d.Fields[i].Kind)
 		}
 		s.isTime[i] = true
 	}
@@ -230,7 +231,7 @@ func showRows(t *goisam.Table, out io.Writer, o showOptions) error {
 		start, next = c.SeekLE, c.Prev
 	}
 
-	// Amb la clau primària sencera només n'hi pot haver un: s'ensenya complet.
+	// With the whole primary key there can only be one: it is shown in full.
 	single := len(leading(d.Key, equal)) == len(d.Key)
 
 	p := printer{out: out}
@@ -278,18 +279,19 @@ func showRows(t *goisam.Table, out io.Writer, o showOptions) error {
 	}
 	switch {
 	case found == 0:
-		fmt.Fprintln(out, "cap registre")
+		fmt.Fprintln(out, "no records")
 	case more:
-		fmt.Fprintf(out, "\n%s; n'hi ha més (-n 0 per veure'ls tots)\n", plural(found, "registre", "registres"))
+		fmt.Fprintf(out, "\n%s; there are more (-n 0 to see them all)\n", plural(found, "record", "records"))
 	case !single:
-		fmt.Fprintf(out, "\n%s\n", plural(found, "registre", "registres"))
+		fmt.Fprintf(out, "\n%s\n", plural(found, "record", "records"))
 	}
 	return nil
 }
 
-// chooseKey tria la clau amb més camps del començament coneguts, i en retorna els
-// valors: "" és la primària. Si index no és buit, ha de ser aquest. Serveix per
-// llegir pocs registres; les condicions es tornen a comprovar totes a cadascun.
+// chooseKey chooses the key with the most known fields at its beginning, and
+// returns their values: "" is the primary one. If index is not empty, it must
+// be that one. It is used to read few records; all the conditions are checked
+// again on each of them.
 func chooseKey(d goisam.Def, index string, equal map[string]any) (string, []any) {
 	var prefix []any
 	if index == "" {
@@ -307,7 +309,7 @@ func chooseKey(d goisam.Def, index string, equal map[string]any) (string, []any)
 	return best, prefix
 }
 
-// leading retorna els valors coneguts dels primers camps d'una clau.
+// leading returns the known values of the first fields of a key.
 func leading(key []goisam.KeyField, equal map[string]any) (vals []any) {
 	for _, k := range key {
 		v, ok := equal[k.Name]
@@ -324,7 +326,7 @@ func (s shower) field(name string) int {
 }
 
 func (s shower) parseCond(arg string) (cond, error) {
-	// El nom d'un camp pot tenir qualsevol caràcter: es prova cada separador.
+	// The name of a field can have any character: each separator is tried.
 	for i, r := range arg {
 		if r != '=' && r != '~' {
 			continue
@@ -343,20 +345,20 @@ func (s shower) parseCond(arg string) (cond, error) {
 		return cond{pos: pos, equal: true, val: v}, nil
 	}
 	if i := strings.IndexAny(arg, "=~"); i >= 0 {
-		return cond{}, fmt.Errorf("la taula no té cap camp %q", arg[:i])
+		return cond{}, fmt.Errorf("the table has no field %q", arg[:i])
 	}
-	return cond{}, fmt.Errorf("%q no és cap condició: ha de ser camp=valor o camp~text", arg)
+	return cond{}, fmt.Errorf("%q is not a condition: it must be field=value or field~text", arg)
 }
 
-// timeLayouts són les maneres d'escriure una data, sempre en UTC.
+// timeLayouts are the ways to write a date, always in UTC.
 var timeLayouts = []string{"2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02 15:04", "2006-01-02"}
 
-// parse llegeix un valor tal com l'escriu format.
+// parse reads a value as format writes it.
 func (s shower) parse(pos int, val string) (v any, err error) {
 	f := s.fields[pos]
 	if val == null && (f.Nullable || f.Kind != goisam.String) {
 		if !f.Nullable {
-			return nil, errors.New("aquest camp no admet NULL")
+			return nil, errors.New("this field does not allow NULL")
 		}
 		return nil, nil
 	}
@@ -368,7 +370,7 @@ func (s shower) parse(pos int, val string) (v any, err error) {
 					return t.UnixMicro(), nil
 				}
 			}
-			return nil, errors.New("la data ha de ser com 2026-12-31 o 2026-12-31 23:59:59")
+			return nil, errors.New("the date must be like 2026-12-31 or 2026-12-31 23:59:59")
 		}
 		v, err = strconv.ParseInt(val, 10, 64)
 	case goisam.Uint64:
@@ -383,7 +385,7 @@ func (s shower) parse(pos int, val string) (v any, err error) {
 		return val, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("no és un valor %v", f.Kind)
+		return nil, fmt.Errorf("it is not a valid %v", f.Kind)
 	}
 	return v, nil
 }
@@ -434,7 +436,7 @@ func (s shower) format(pos int, v any) string {
 	case []byte:
 		return "0x" + hex.EncodeToString(x)
 	case string:
-		if x == "" || x == null { // perquè no es confongui amb un NULL o amb res
+		if x == "" || x == null { // so that it is not mistaken for a NULL or for nothing
 			return strconv.Quote(x)
 		}
 		return clean(x)
@@ -442,8 +444,8 @@ func (s shower) format(pos int, v any) string {
 	return fmt.Sprint(v)
 }
 
-// clean escriu com \n o \x1b els caràcters que desfarien les columnes o que el
-// terminal podria prendre per ordres.
+// clean writes as \n or \x1b the characters that would break the columns or
+// that the terminal could take as commands.
 func clean(s string) string {
 	if utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) {
 		return s
@@ -463,7 +465,7 @@ func clean(s string) string {
 	return b.String()
 }
 
-// width compta els caràcters que ocupen lloc.
+// width counts the characters that take up space.
 func width(s string) int {
 	n := 0
 	for _, r := range s {
@@ -526,13 +528,13 @@ func writeRow(out io.Writer, indent string, cells []string, w []int, right []boo
 	return err
 }
 
-// printer escriu una taula en columnes.
+// printer writes a table in columns.
 type printer struct {
 	out    io.Writer
 	header []string
 	right  []bool
 	rows   [][]string
-	w      []int // nil fins que se sap
+	w      []int // nil until it is known
 }
 
 func (p *printer) add(row []string) error {

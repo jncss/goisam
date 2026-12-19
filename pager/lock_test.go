@@ -11,21 +11,22 @@ import (
 	"time"
 )
 
-// TestLockedByAnotherProcess obre el fitxer des d'un altre procés i després el mata.
+// TestLockedByAnotherProcess opens the file from another process and then kills
+// it.
 func TestLockedByAnotherProcess(t *testing.T) {
 	const env = "GOISAM_LOCK_FILE"
 	if path := os.Getenv(env); path != "" {
 		if _, err := Open(path, nil); err != nil {
 			t.Fatal(err)
 		}
-		os.Stdout.WriteString("obert\n")
-		time.Sleep(time.Minute) // el maten abans
+		os.Stdout.WriteString("opened\n")
+		time.Sleep(time.Minute) // it is killed before that
 		return
 	}
 	switch runtime.GOOS {
 	case "linux", "darwin", "windows", "freebsd", "netbsd", "openbsd", "dragonfly":
 	default:
-		t.Skip("sense bloqueig de fitxer a", runtime.GOOS)
+		t.Skip("no file locking on", runtime.GOOS)
 	}
 
 	path := filepath.Join(t.TempDir(), "p.db")
@@ -47,20 +48,20 @@ func TestLockedByAnotherProcess(t *testing.T) {
 	}
 	defer cmd.Wait()
 	defer cmd.Process.Kill()
-	if line, err := bufio.NewReader(out).ReadString('\n'); line != "obert\n" {
-		t.Fatalf("l'altre procés diu %q (%v)", line, err)
+	if line, err := bufio.NewReader(out).ReadString('\n'); line != "opened\n" {
+		t.Fatalf("the other process says %q (%v)", line, err)
 	}
 	if _, err := Open(path, nil); !errors.Is(err, ErrLocked) {
-		t.Fatalf("esperava ErrLocked, rebut %v", err)
+		t.Fatalf("expected ErrLocked, got %v", err)
 	}
-	// El bloqueig no ha d'impedir copiar el fitxer.
+	// The lock must not prevent copying the file.
 	if b, err := os.ReadFile(path); err != nil || len(b) == 0 {
-		t.Fatalf("no es pot llegir: %d bytes, %v", len(b), err)
+		t.Fatalf("it cannot be read: %d bytes, %v", len(b), err)
 	}
 
 	cmd.Process.Kill()
 	cmd.Wait()
-	// El sistema pot trigar una mica a alliberar-lo.
+	// The system may take a while to release it.
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		p, err := Open(path, nil)
 		if err == nil {

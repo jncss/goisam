@@ -9,33 +9,33 @@ import (
 	"github.com/jncss/goisam/keyenc"
 )
 
-// ref és un camp amb Field.Ref: el seu valor ha de ser la clau primària d'un
-// registre de la taula to, o NULL.
+// ref is a field with Field.Ref: its value must be the primary key of a record
+// of table to, or NULL.
 type ref struct {
 	name    string
-	pos     int // dins d'un registre
+	pos     int // within a record
 	to      string
 	cascade bool
 }
 
-// leads diu si alguna clau comença per aquest camp. Els de Ref ho necessiten: si
-// no, per esborrar un registre de l'altra taula caldria mirar tota aquesta. Text no
-// serveix, perquè hi ha valors diferents que s'hi barregen.
+// leads tells whether some key begins with this field. Ref fields need it:
+// otherwise, deleting a record of the other table would mean looking through
+// this whole one. Text does not do, because it mixes different values.
 func (m *tableMeta) leads(field int) bool {
 	return m.Key[0].Field == field ||
 		slices.ContainsFunc(m.Indexes, func(ix indexMeta) bool { return ix.Parts[0].Field == field && !ix.Parts[0].Text })
 }
 
-// checkTarget comprova que la taula de Ref existeixi i tingui una clau com el camp.
+// checkTarget checks that the table of Ref exists and has a key like the field.
 func (tx *Tx) checkTarget(m *tableMeta, f fieldMeta) error {
 	fail := func(format string, args ...any) error {
-		return fmt.Errorf("%w: el camp %q de %q fa referència a la taula %q, que %s", ErrSchema, f.Name, m.Name, f.Ref, fmt.Sprintf(format, args...))
+		return fmt.Errorf("%w: field %q of %q refers to table %q, which %s", ErrSchema, f.Name, m.Name, f.Ref, fmt.Sprintf(format, args...))
 	}
 	target := m
 	if f.Ref != m.Name {
 		t, err := tx.Table(f.Ref)
 		if errors.Is(err, ErrNoTable) {
-			return fail("no existeix: cal crear-la abans")
+			return fail("does not exist: it must be created first")
 		}
 		if err != nil {
 			return err
@@ -43,16 +43,16 @@ func (tx *Tx) checkTarget(m *tableMeta, f fieldMeta) error {
 		target = &t.meta
 	}
 	if len(target.Key) != 1 {
-		return fail("té una clau primària de més d'un camp")
+		return fail("has a primary key of more than one field")
 	}
 	if k := target.Fields[target.Key[0].Field]; k.Kind != f.Kind {
-		return fail("té la clau primària de tipus %v, i el camp és %v", k.Kind, f.Kind)
+		return fail("has a primary key of type %v, and the field is %v", k.Kind, f.Kind)
 	}
 	return nil
 }
 
-// checkRef comprova que el registre que diu row[r.pos] existeixi. pk és la clau de
-// row: un registre pot fer referència a si mateix.
+// checkRef checks that the record that row[r.pos] refers to exists. pk is the
+// key of row: a record can refer to itself.
 func (t *Table) checkRef(r ref, row []any, pk []byte) error {
 	v := row[r.pos]
 	if v == nil {
@@ -75,20 +75,21 @@ func (t *Table) checkRef(r ref, row []any, pk []byte) error {
 	return t.conflict(ErrNoRef, r, v)
 }
 
-// exists diu si hi ha un registre amb aquesta clau primària, sense llegir-lo.
+// exists tells whether there is a record with this primary key, without reading
+// it.
 func (t *Table) exists(pk []byte) (bool, error) {
 	c := t.primary.Cursor()
 	ok := c.Seek(pk) && bytes.Equal(c.Key(), pk)
 	return ok, c.Err()
 }
 
-// recordID identifica un registre dins d'una transacció.
+// recordID identifies a record within a transaction.
 type recordID struct {
 	t  *Table
 	pk string
 }
 
-// load llegeix un registre que hi ha de ser.
+// load reads a record that must be there.
 func (id recordID) load() ([]any, error) {
 	rec, ok, err := id.t.primary.Get([]byte(id.pk))
 	if err == nil && !ok {
@@ -101,14 +102,15 @@ func (id recordID) load() ([]any, error) {
 }
 
 func (id recordID) missing() error {
-	return fmt.Errorf("%w: un índex de %q té un registre que no existeix", ErrCorrupt, id.t.meta.Name)
+	return fmt.Errorf("%w: an index of %q has a record that does not exist", ErrCorrupt, id.t.meta.Name)
 }
 
-// closure retorna els registres de t amb aquestes claus primàries i tots els que
-// s'han d'esborrar amb ells perquè hi fan referència amb Cascade. No modifica res.
-// Si hi fa referència algun registre que no s'ha d'esborrar, retorna ErrInUse.
+// closure returns the records of t with these primary keys and all those that
+// must be deleted with them because they refer to them with Cascade. It
+// modifies nothing. If some record that must not be deleted refers to them, it
+// returns ErrInUse.
 //
-// Poden ser milions: només en guarda la clau.
+// There can be millions: only their keys are kept.
 func (t *Table) closure(pks [][]any) ([]recordID, error) {
 	var list []recordID
 	seen := map[recordID]bool{}
@@ -119,7 +121,7 @@ func (t *Table) closure(pks [][]any) ([]recordID, error) {
 		}
 		id := recordID{t, string(pk)}
 		if seen[id] {
-			continue // repetit
+			continue // repeated
 		}
 		ok, err := t.exists(pk)
 		if err == nil && !ok {
@@ -132,8 +134,8 @@ func (t *Table) closure(pks [][]any) ([]recordID, error) {
 		list = append(list, id)
 	}
 
-	// Els que hi fan referència sense Cascade, però que encara es podrien haver
-	// d'esborrar per un altre camí.
+	// Those that refer to them without Cascade, but might still have to be deleted
+	// by some other path.
 	type blocker struct {
 		id  recordID
 		err error
@@ -167,7 +169,7 @@ func (t *Table) closure(pks [][]any) ([]recordID, error) {
 					if !r.cascade {
 						err := o.conflict(ErrInUse, r, key)
 						if !slices.ContainsFunc(o.refs, func(r ref) bool { return r.cascade }) {
-							return err // no s'esborrarà per cap altre camí
+							return err // it will not be deleted by any other path
 						}
 						blockers = append(blockers, blocker{id, err})
 						return nil
@@ -190,13 +192,13 @@ func (t *Table) closure(pks [][]any) ([]recordID, error) {
 	return list, nil
 }
 
-// eachReferer crida f amb la clau primària de cada registre de t que té v al camp
-// de r.
+// eachReferer calls f with the primary key of each record of t that has v in
+// the field of r.
 func (t *Table) eachReferer(r ref, v any, f func(pk []byte) error) error {
 	tree, spec := t.primary, t.pk.spec
-	var cols keyenc.Spec // els camps que hi ha abans de la clau primària
+	var cols keyenc.Spec // the fields before the primary key
 	if t.pk.pos[0] != r.pos {
-		// validate ha comprovat que n'hi ha un (leads).
+		// validate has checked that there is one (leads).
 		ix := t.indexes[slices.IndexFunc(t.indexes, func(ix *index) bool { return ix.cols.pos[0] == r.pos && !ix.cols.spec[0].Text })]
 		tree, spec, cols = ix.tree, ix.cols.spec, ix.cols.spec
 	}
@@ -217,7 +219,7 @@ func (t *Table) eachReferer(r ref, v any, f func(pk []byte) error) error {
 	return c.Err()
 }
 
-// referers retorna les taules que tenen algun camp que fa referència a name.
+// referers returns the tables that have some field that refers to name.
 func (tx *Tx) referers(name string) ([]*Table, error) {
 	if tx.refs == nil {
 		refs := map[string][]string{}
@@ -227,8 +229,8 @@ func (tx *Tx) referers(name string) ([]*Table, error) {
 			if err != nil {
 				return nil, err
 			}
-			// Per no haver d'obrir totes les taules. Dins d'un nom, les cometes
-			// serien \" i no hi coincidirien.
+			// So as not to open all the tables. Within a name, the quotes would be \" and
+			// would not match.
 			if !bytes.Contains(b, []byte(`"Ref":`)) {
 				continue
 			}
@@ -258,9 +260,9 @@ func (tx *Tx) referers(name string) ([]*Table, error) {
 	return out, nil
 }
 
-// AddRef fa que un camp hagi de tenir la clau primària d'un registre de la taula
-// target, com Field.Ref i Field.Cascade. Si algun registre no ho compleix, retorna
-// ErrNoRef i la taula queda igual.
+// AddRef makes a field have to hold the primary key of a record of table
+// target, like Field.Ref and Field.Cascade. If some record does not comply, it
+// returns ErrNoRef and the table stays the same.
 func (t *Table) AddRef(field, target string, cascade bool) error {
 	if err := t.writable(); err != nil {
 		return err
@@ -268,13 +270,13 @@ func (t *Table) AddRef(field, target string, cascade bool) error {
 	m := t.meta.clone()
 	i := m.field(field)
 	if i < 0 {
-		return fmt.Errorf("%w: no hi ha cap camp %q", ErrSchema, field)
+		return fmt.Errorf("%w: there is no field %q", ErrSchema, field)
 	}
 	if old := m.Fields[i].Ref; old != "" {
-		return fmt.Errorf("%w: el camp %q ja fa referència a %q", ErrSchema, field, old)
+		return fmt.Errorf("%w: field %q already refers to %q", ErrSchema, field, old)
 	}
 	if target == "" {
-		return fmt.Errorf("%w: el camp %q ha de dir a quina taula fa referència", ErrSchema, field)
+		return fmt.Errorf("%w: field %q must say which table it refers to", ErrSchema, field)
 	}
 	m.Fields[i].Ref, m.Fields[i].Cascade = target, cascade
 	if err := m.validate(); err != nil {
@@ -304,7 +306,7 @@ func (t *Table) AddRef(field, target string, cascade bool) error {
 	return t.alter(m)
 }
 
-// DropRef treu la referència d'un camp. Els valors no canvien.
+// DropRef removes the reference of a field. The values do not change.
 func (t *Table) DropRef(field string) error {
 	if err := t.writable(); err != nil {
 		return err
@@ -312,7 +314,7 @@ func (t *Table) DropRef(field string) error {
 	m := t.meta.clone()
 	i := m.field(field)
 	if i < 0 || m.Fields[i].Ref == "" {
-		return fmt.Errorf("%w: no hi ha cap camp %q amb referència", ErrSchema, field)
+		return fmt.Errorf("%w: there is no field %q with a reference", ErrSchema, field)
 	}
 	m.Fields[i].Ref, m.Fields[i].Cascade = "", false
 	return t.alter(m)

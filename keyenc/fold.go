@@ -6,14 +6,14 @@ import (
 	"unicode/utf8"
 )
 
-// Fold simplifica un text perquè es pugui comparar sense distingir majúscules ni
-// accents: "Àngels" i "ANGELS" donen "angels", i "Col·legi", "collegi". Treu els
-// signes diacrítics dels alfabets llatí, grec i ciríl·lic, i desfà els lligams
-// ("Æ" és "ae", i "ß", "ss"). Els altres caràcters, i els bytes que no són UTF-8,
-// queden igual.
+// Fold simplifies a text so that it can be compared ignoring case and accents:
+// "Àngels" and "ANGELS" give "angels", and "Col·legi" gives "collegi". It
+// removes the diacritics of the Latin, Greek and Cyrillic alphabets and splits
+// ligatures ("Æ" is "ae", and "ß" is "ss"). All other characters, and bytes
+// that are not UTF-8, are left unchanged.
 //
-// És el que es desa als camps Text, i per això el resultat no pot canviar mai: un
-// índex fet amb una altra versió quedaria malmès.
+// This is what Text fields store, so the result can never change: an index
+// built with another version would be corrupted.
 func Fold(s string) string {
 	i := 0
 	for i < len(s) && s[i] < utf8.RuneSelf && (s[i] < 'A' || s[i] > 'Z') {
@@ -37,10 +37,10 @@ func Fold(s string) string {
 		switch {
 		case r == utf8.RuneError && n == 1:
 			out = append(out, c)
-		case r >= 0x300 && r <= 0x36F: // signes diacrítics solts
+		case r >= 0x300 && r <= 0x36F: // combining diacritical marks
 		default:
-			// Només els blocs que Unicode ja té complets. En els altres, una
-			// versió nova de Go podria saber més minúscules.
+			// Only the blocks that are already complete in Unicode. In the others, a newer
+			// version of Go might know more lowercase letters.
 			if r < 0x530 || r >= 0x1E00 && r < 0x2000 {
 				r = unicode.ToLower(r)
 			}
@@ -65,8 +65,8 @@ var folds = sync.OnceValue(func() map[rune]string {
 	return m
 })
 
-// foldTable diu en què es converteix cada minúscula. TestFoldIsStable comprova que
-// no canviï.
+// foldTable says what each lowercase letter becomes. TestFoldIsStable checks
+// that it does not change.
 var foldTable = []struct{ to, from string }{
 	{"", "·"},
 	{"'", "ʼ‘’"},

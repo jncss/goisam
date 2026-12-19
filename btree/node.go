@@ -18,16 +18,16 @@ const (
 	leafCellHeader     = 4  // klen u16, vlen u16
 	interiorCellHeader = 10 // child u64, klen u16
 
-	// overflowBit, al camp vlen, marca que la cel·la no conté el valor sinó un
-	// overflowRef.
+	// overflowBit, in the vlen field, marks that the cell does not hold the value
+	// but an overflowRef.
 	overflowBit = 0x8000
 )
 
 var le = binary.LittleEndian
 
-// corruption és el valor de panic intern quan una pàgina té una estructura
-// impossible. Les funcions públiques el recuperen i el tornen com a
-// ErrCorrupt; qualsevol altre panic és un error de programació i es propaga.
+// corruption is the value of the internal panic when a page has an impossible
+// structure. The public functions recover it and return it as ErrCorrupt; any
+// other panic is a programming error and propagates.
 type corruption struct{ msg string }
 
 func corrupt(format string, args ...any) {
@@ -44,7 +44,7 @@ func catch(err *error) {
 	}
 }
 
-// node és una slotted page. Vegeu-ne el format a la documentació del paquet.
+// node is a slotted page. See its format in the package documentation.
 type node []byte
 
 func (n node) init(kind byte) {
@@ -62,15 +62,16 @@ func (n node) setCellStart(v int) { le.PutUint32(n[8:], uint32(v)) }
 func (n node) live() int          { return int(le.Uint32(n[12:])) }
 func (n node) setLive(v int)      { le.PutUint32(n[12:], uint32(v)) }
 
-// capacity són els bytes disponibles per a slots i cel·les.
+// capacity is the number of bytes available for slots and cells.
 func (n node) capacity() int { return len(n) - headerSize }
 
-// size són els bytes de la capacitat realment ocupats (sense fragmentació).
+// size is the number of bytes of the capacity really in use (without
+// fragmentation).
 func (n node) size() int { return slotSize*n.count() + n.live() }
 
 func (n node) slotsEnd() int { return headerSize + slotSize*n.count() }
 
-// minCount és el mínim de cel·les d'un node ben format.
+// minCount is the minimum number of cells of a well-formed node.
 func (n node) minCount() int {
 	if n.isLeaf() {
 		return 1
@@ -78,27 +79,27 @@ func (n node) minCount() int {
 	return 2
 }
 
-// validate comprova la capçalera en O(1). Les cel·les es comproven a mesura
-// que s'hi accedeix.
+// validate checks the header in O(1). The cells are checked as they are
+// accessed.
 func (n node) validate(id pager.PageID) {
 	if n.kind() != kindLeaf && n.kind() != kindInterior {
-		corrupt("pàgina %d: tipus %d desconegut", id, n.kind())
+		corrupt("page %d: unknown kind %d", id, n.kind())
 	}
 	if n.count() < n.minCount() {
-		corrupt("pàgina %d: només té %d cel·les", id, n.count())
+		corrupt("page %d: it only has %d cells", id, n.count())
 	}
 	cs := n.cellStart()
 	if cs < n.slotsEnd() || cs > len(n) || n.live() > len(n)-cs {
-		corrupt("pàgina %d: capçalera incoherent", id)
+		corrupt("page %d: inconsistent header", id)
 	}
 	if !n.isLeaf() && len(n.key(0)) != 0 {
-		corrupt("pàgina %d: la primera clau d'un node interior ha de ser buida", id)
+		corrupt("page %d: the first key of an interior node must be empty", id)
 	}
 }
 
 func (n node) cellOffset(i int) int { return int(le.Uint16(n[headerSize+slotSize*i:])) }
 
-// cell retorna els bytes crus de la cel·la i.
+// cell returns the raw bytes of cell i.
 func (n node) cell(i int) []byte {
 	off := n.cellOffset(i)
 	hdr := interiorCellHeader
@@ -106,14 +107,14 @@ func (n node) cell(i int) []byte {
 		hdr = leafCellHeader
 	}
 	if off < n.slotsEnd() || off+hdr > len(n) {
-		corrupt("cel·la %d fora de la pàgina", i)
+		corrupt("cell %d is outside the page", i)
 	}
 	size := hdr
 	if n.isLeaf() {
 		vlen := int(le.Uint16(n[off+2:]))
 		if vlen&overflowBit != 0 {
 			if vlen &^= overflowBit; vlen != overflowRefSize {
-				corrupt("cel·la %d: referència d'overflow de %d bytes", i, vlen)
+				corrupt("cell %d: overflow reference of %d bytes", i, vlen)
 			}
 		}
 		size += int(le.Uint16(n[off:])) + vlen
@@ -121,7 +122,7 @@ func (n node) cell(i int) []byte {
 		size += int(le.Uint16(n[off+8:]))
 	}
 	if off+size > len(n) {
-		corrupt("cel·la %d fora de la pàgina", i)
+		corrupt("cell %d is outside the page", i)
 	}
 	return n[off : off+size : off+size]
 }
@@ -133,8 +134,8 @@ func (n node) key(i int) []byte {
 	return n.cell(i)[interiorCellHeader:]
 }
 
-// payload retorna el valor de la cel·la o, si overflow és cert, la referència
-// a la cadena on és.
+// payload returns the value of the cell or, if overflow is true, the reference
+// to the chain where it is.
 func (n node) payload(i int) (b []byte, overflow bool) {
 	c := n.cell(i)
 	return c[leafCellHeader+int(le.Uint16(c)):], le.Uint16(c[2:])&overflowBit != 0
@@ -165,7 +166,8 @@ func interiorCell(key []byte, child pager.PageID) []byte {
 	return append(c, key...)
 }
 
-// lowerBound retorna el primer índex amb clau >= key, i si és igual.
+// lowerBound returns the first index with a key >= key, and whether it is
+// equal.
 func (n node) lowerBound(key []byte) (int, bool) {
 	lo, hi := 0, n.count()
 	for lo < hi {
@@ -182,8 +184,9 @@ func (n node) lowerBound(key []byte) (int, bool) {
 	return lo, false
 }
 
-// childIndex retorna el fill d'un node interior que cobreix key: l'últim amb
-// separador <= key. El primer separador és buit, és a dir, -infinit.
+// childIndex returns the child of an interior node that covers key: the last
+// one with a separator <= key. The first separator is empty, that is,
+// -infinity.
 func (n node) childIndex(key []byte) int {
 	i, exact := n.lowerBound(key)
 	if exact {
@@ -192,8 +195,8 @@ func (n node) childIndex(key []byte) int {
 	return i - 1
 }
 
-// insert posa la cel·la a la posició i, compactant si cal. Retorna false,
-// sense tocar res, si no hi cap.
+// insert puts the cell at position i, compacting if needed. It returns false,
+// without touching anything, if it does not fit.
 func (n node) insert(i int, cell, scratch []byte) bool {
 	if n.size()+slotSize+len(cell) > n.capacity() {
 		return false
@@ -203,7 +206,7 @@ func (n node) insert(i int, cell, scratch []byte) bool {
 	}
 	start := n.cellStart() - len(cell)
 	if start < n.slotsEnd()+slotSize {
-		corrupt("espai lliure incoherent")
+		corrupt("inconsistent free space")
 	}
 	copy(n[start:], cell)
 	pos := headerSize + slotSize*i
@@ -215,11 +218,11 @@ func (n node) insert(i int, cell, scratch []byte) bool {
 	return true
 }
 
-// remove treu la cel·la i. L'espai es recupera en la pròxima compactació.
+// remove removes cell i. The space is recovered in the next compaction.
 func (n node) remove(i int) {
 	size := len(n.cell(i))
 	if size > n.live() {
-		corrupt("comptador de bytes vius incoherent")
+		corrupt("inconsistent live byte counter")
 	}
 	pos := headerSize + slotSize*i
 	copy(n[pos:], n[pos+slotSize:n.slotsEnd()])
@@ -233,7 +236,7 @@ func (n node) compact(scratch []byte) {
 	n.build(old.kind(), old.cells(nil))
 }
 
-// cells afegeix a dst totes les cel·les (àlies de la pàgina).
+// cells appends all the cells to dst (aliases of the page).
 func (n node) cells(dst [][]byte) [][]byte {
 	for i := range n.count() {
 		dst = append(dst, n.cell(i))
@@ -241,7 +244,7 @@ func (n node) cells(dst [][]byte) [][]byte {
 	return dst
 }
 
-// build reescriu la pàgina sencera. Les cel·les no poden ser àlies de n.
+// build rewrites the whole page. The cells cannot be aliases of n.
 func (n node) build(kind byte, cells [][]byte) {
 	n.init(kind)
 	start := len(n)
@@ -249,7 +252,7 @@ func (n node) build(kind byte, cells [][]byte) {
 	for i, c := range cells {
 		start -= len(c)
 		if start < slotsEnd {
-			corrupt("les cel·les no caben a la pàgina")
+			corrupt("the cells do not fit in the page")
 		}
 		copy(n[start:], c)
 		le.PutUint16(n[headerSize+slotSize*i:], uint16(start))

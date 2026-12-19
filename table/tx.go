@@ -1,19 +1,21 @@
-// Package table implementa taules amb esquema i índexs secundaris sobre els
-// B+trees del paquet btree.
+// Package table implements tables with a schema and secondary indexes on top of
+// the B+trees of package btree.
 //
-// L'arrel del fitxer és el catàleg: un B+tree que associa cada nom de taula
-// amb la seva definició. Cada taula té un B+tree primari (clau primària ->
-// registre sencer) i un per índex secundari. Les entrades d'un índex són els
-// camps indexats seguits de la clau primària, amb valor buit: així són sempre
-// úniques i, entre valors iguals, queden ordenades per clau primària.
+// The root of the file is the catalog: a B+tree that maps each table name to
+// its definition. Each table has a primary B+tree (primary key -> whole record)
+// and one per secondary index. The entries of an index are the indexed fields
+// followed by the primary key, with an empty value: that way they are always
+// unique and, among equal values, they are sorted by primary key.
 //
-// Els índexs es mantenen dins la mateixa transacció que les dades. Els errors
-// previsibles (duplicats, tipus, mides, noms) es detecten abans de modificar
-// res i la transacció pot continuar. Si en falla un altre a mitja modificació,
-// la transacció queda inservible i Commit s'hi nega.
+// The indexes are maintained in the same transaction as the data. Foreseeable
+// errors (duplicates, types, sizes, names) are detected before modifying
+// anything and the transaction can go on. If some other one happens in the
+// middle of a modification, the transaction becomes unusable and Commit
+// refuses.
 //
-// Una Tx i tot el que en surt (taules, cursors) són d'una sola goroutine. Per
-// llegir des de diverses goroutines, cal obrir una transacció a cadascuna.
+// A Tx and everything that comes from it (tables, cursors) belong to a single
+// goroutine. To read from several goroutines, each one has to open its own
+// transaction.
 package table
 
 import (
@@ -26,35 +28,35 @@ import (
 )
 
 var (
-	ErrCorrupt     = errors.New("table: dades corruptes")
-	ErrReadOnly    = errors.New("table: transacció només de lectura")
-	ErrSchema      = errors.New("table: definició incorrecta")
-	ErrTableExists = errors.New("table: la taula ja existeix")
-	ErrNoTable     = errors.New("table: la taula no existeix")
-	ErrIndexExists = errors.New("table: l'índex ja existeix")
-	ErrNoIndex     = errors.New("table: l'índex no existeix")
-	ErrBadRow      = errors.New("table: registre incorrecte")
-	ErrNotFound    = errors.New("table: el registre no existeix")
-	ErrDuplicate   = errors.New("table: valor duplicat")
-	ErrNoSerial    = errors.New("table: la taula no té cap camp Serial")
-	ErrSerialFull  = errors.New("table: s'han exhaurit els valors del camp Serial")
-	ErrNoRef       = errors.New("table: el registre a què es fa referència no existeix")
-	ErrInUse       = errors.New("table: hi ha registres que hi fan referència")
-	ErrTxBroken    = errors.New("table: la transacció ha fallat a mitges i s'ha de descartar")
+	ErrCorrupt     = errors.New("table: corrupt data")
+	ErrReadOnly    = errors.New("table: read-only transaction")
+	ErrSchema      = errors.New("table: invalid definition")
+	ErrTableExists = errors.New("table: the table already exists")
+	ErrNoTable     = errors.New("table: the table does not exist")
+	ErrIndexExists = errors.New("table: the index already exists")
+	ErrNoIndex     = errors.New("table: the index does not exist")
+	ErrBadRow      = errors.New("table: invalid record")
+	ErrNotFound    = errors.New("table: the record does not exist")
+	ErrDuplicate   = errors.New("table: duplicate value")
+	ErrNoSerial    = errors.New("table: the table has no Serial field")
+	ErrSerialFull  = errors.New("table: the values of the Serial field are used up")
+	ErrNoRef       = errors.New("table: the referenced record does not exist")
+	ErrInUse       = errors.New("table: there are records that refer to it")
+	ErrTxBroken    = errors.New("table: the transaction failed halfway and must be discarded")
 )
 
-// Tx és una transacció sobre totes les taules d'un fitxer.
+// Tx is a transaction over all the tables of a file.
 type Tx struct {
 	r      btree.Reader
-	w      *pager.WriteTx // nil si és de lectura
-	end    func() error   // tanca sense desar
+	w      *pager.WriteTx // nil if it is read-only
+	end    func() error   // closes without saving
 	cat    *btree.Tree
-	tables map[string]*Table   // taules ja obertes
-	refs   map[string][]string // de cada taula, quines hi fan referència; nil = no se sap
+	tables map[string]*Table   // tables already open
+	refs   map[string][]string // for each table, which ones refer to it; nil = not known
 	err    error
 }
 
-// BeginRead obre una transacció de lectura. S'ha de tancar amb Rollback.
+// BeginRead opens a read transaction. It must be closed with Rollback.
 func BeginRead(p *pager.Pager) (*Tx, error) {
 	r, err := p.BeginRead()
 	if err != nil {
@@ -63,7 +65,8 @@ func BeginRead(p *pager.Pager) (*Tx, error) {
 	return &Tx{r: r, end: r.Close, cat: btree.View(r, r.Root()), tables: map[string]*Table{}}, nil
 }
 
-// BeginWrite obre la transacció d'escriptura; espera que acabi l'anterior.
+// BeginWrite opens the write transaction; it waits for the previous one to
+// finish.
 func BeginWrite(p *pager.Pager) (*Tx, error) {
 	w, err := p.BeginWrite()
 	if err != nil {
@@ -72,11 +75,11 @@ func BeginWrite(p *pager.Pager) (*Tx, error) {
 	return &Tx{r: w, w: w, end: w.Rollback, cat: btree.Edit(w, w.Root()), tables: map[string]*Table{}}, nil
 }
 
-// Rollback tanca la transacció i descarta els canvis.
+// Rollback closes the transaction and discards the changes.
 func (tx *Tx) Rollback() error { return tx.end() }
 
-// Commit desa els canvis i tanca la transacció. Si retorna un error els canvis
-// s'han descartat, i la transacció també queda tancada.
+// Commit saves the changes and closes the transaction. If it returns an error
+// the changes have been discarded, and the transaction is closed too.
 func (tx *Tx) Commit() error {
 	if tx.w == nil {
 		return ErrReadOnly
@@ -97,7 +100,7 @@ func (tx *Tx) Commit() error {
 	return tx.w.Commit()
 }
 
-// Writable indica si la transacció és d'escriptura.
+// Writable tells whether it is a write transaction.
 func (tx *Tx) Writable() bool { return tx.w != nil }
 
 func (tx *Tx) writable() error {
@@ -107,7 +110,7 @@ func (tx *Tx) writable() error {
 	return tx.err
 }
 
-// fail marca la transacció com a inservible.
+// fail marks the transaction as unusable.
 func (tx *Tx) fail(err error) error {
 	if err != nil && tx.err == nil {
 		tx.err = fmt.Errorf("%w: %w", ErrTxBroken, err)
@@ -122,7 +125,7 @@ func (tx *Tx) tree(root pager.PageID) *btree.Tree {
 	return btree.View(tx.r, root)
 }
 
-// Tables retorna els noms de les taules, ordenats.
+// Tables returns the names of the tables, sorted.
 func (tx *Tx) Tables() ([]string, error) {
 	var names []string
 	c := tx.cat.Cursor()
@@ -132,7 +135,7 @@ func (tx *Tx) Tables() ([]string, error) {
 	return names, c.Err()
 }
 
-// Table obre una taula. Dins d'una Tx sempre retorna el mateix *Table.
+// Table opens a table. Within a Tx it always returns the same *Table.
 func (tx *Tx) Table(name string) (*Table, error) {
 	if tx.err != nil {
 		return nil, tx.err
@@ -152,7 +155,7 @@ func (tx *Tx) Table(name string) (*Table, error) {
 		return nil, err
 	}
 	if m.Name != name {
-		return nil, fmt.Errorf("%w: la taula %q es desa com a %q", ErrCorrupt, m.Name, name)
+		return nil, fmt.Errorf("%w: table %q is stored as %q", ErrCorrupt, m.Name, name)
 	}
 	return tx.open(m)
 }
@@ -169,7 +172,7 @@ func (tx *Tx) open(m tableMeta) (*Table, error) {
 	return t, nil
 }
 
-// CreateTable crea una taula buida.
+// CreateTable creates an empty table.
 func (tx *Tx) CreateTable(d Def) (*Table, error) {
 	if err := tx.writable(); err != nil {
 		return nil, err
@@ -201,8 +204,8 @@ func (tx *Tx) CreateTable(d Def) (*Table, error) {
 	return t, t.save()
 }
 
-// DropTable esborra una taula amb totes les dades i els índexs. Si una altra hi fa
-// referència (Field.Ref), retorna ErrInUse.
+// DropTable drops a table with all its data and indexes. If another one refers
+// to it (Field.Ref), it returns ErrInUse.
 func (tx *Tx) DropTable(name string) error {
 	if err := tx.writable(); err != nil {
 		return err

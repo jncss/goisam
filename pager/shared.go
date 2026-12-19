@@ -8,51 +8,53 @@ import (
 	"time"
 )
 
-// # Mode compartit
+// # Shared mode
 //
-// Amb Options.Shared, diversos processos de la mateixa màquina poden tenir el
-// fitxer obert. Les regles són les mateixes que dins d'un procés: un escriptor
-// alhora i lectors amb snapshot que no bloquegen ningú. El que canvia és que
-// l'estat que en mode exclusiu només és en memòria s'ha de compartir:
+// With Options.Shared, several processes on the same machine can have the file
+// open. The rules are the same as within a process: one writer at a time, and
+// snapshot readers that block nobody. What changes is that the state that is
+// only in memory in exclusive mode has to be shared:
 //
-//   - La meta actual es rellegeix en començar cada transacció (refresh). Si ha
-//     canviat, la cache es buida, perquè una pàgina reutilitzada té el mateix ID
-//     i un altre contingut. No cal fer-ho mai a mitja transacció: les pàgines
-//     que veu un lector viu no canvien.
-//   - El torn d'escriptura és un bloqueig del fitxer de dades. Amb el torn, si
-//     la meta és d'un altre procés, es torna a carregar la llista de lliures.
-//   - Els lectors s'apunten al fitxer path + ReadersSuffix. Cada Pager obert hi
-//     té una casella amb el txid del seu lector més antic, i la manté bloquejada
-//     mentre viu: una casella sense bloqueig és d'un procés mort i no compta.
+//   - The current meta is read again at the start of each transaction (refresh). If
+//     it has changed, the cache is emptied, because a reused page has the same ID and
+//     different content. This is never needed in the middle of a transaction: the
+//     pages seen by a live reader do not change.
+//   - The write turn is a lock on the data file. With the turn, if the meta is from
+//     another process, the free list is loaded again.
+//   - Readers register in the file path + ReadersSuffix. Each open Pager has a slot
+//     there with the txid of its oldest reader, and keeps it locked while it lives: a
+//     slot without a lock belongs to a dead process and does not count.
 //
-// Els bloquejos són del sistema operatiu, que els allibera quan el procés mor.
+// The locks belong to the operating system, which releases them when the
+// process dies.
 //
-// Un lector nou llegeix la meta i s'apunta, i un escriptor mira qui hi ha
-// apuntat, tots dos tenint bloquejada la taula. Així, o bé l'escriptor veu el
-// lector, o bé el lector arriba després i llegeix la meta actual, de la qual
-// l'escriptor no reutilitza res.
+// A new reader reads the meta and registers, and a writer looks at who is
+// registered, both while holding the lock of the table. So either the writer
+// sees the reader, or the reader comes later and reads the current meta, of
+// which the writer reuses nothing.
 //
-// Fitxer de lectors (little-endian):
+// Readers file (little-endian):
 //
-//	0   magic      [8]byte   el bloqueig d'aquest byte és el de la taula
-//	8*i casella i  u64       txid del lector més antic + 1, o 0 si no n'hi ha
+//	0   magic      [8]byte   the lock of this byte is the lock of the table
+//	8*i slot i     u64       txid of the oldest reader + 1, or 0 if there is none
 //
-// No s'esborra mai sol, perquè un altre procés el podria estar obrint. Es pot
-// esborrar si cap procés té obert el fitxer de dades.
+// It is never deleted automatically, because another process could be opening
+// it. It can be deleted if no process has the data file open.
 
-// ReadersSuffix s'afegeix al nom del fitxer de dades per obtenir el de lectors.
+// ReadersSuffix is added to the name of the data file to get that of the
+// readers file.
 const ReadersSuffix = "-readers"
 
-// metaRetries és quants cops es torna a llegir la meta si totes dues són
-// il·legibles, que pot passar si un altre procés les escriu just llavors.
+// metaRetries is how many times the meta is read again if both are unreadable,
+// which can happen if another process is writing them right then.
 const metaRetries = 20
 
 var readersMagic = [8]byte{'G', 'O', 'I', 'S', 'A', 'M', 'R', 1}
 
 type shared struct {
 	f     *os.File
-	slot  int64  // posició de la nostra casella
-	value uint64 // el que hi ha escrit
+	slot  int64  // position of our slot
+	value uint64 // what is written there
 }
 
 func openShared(path string, mode os.FileMode) (*shared, error) {
@@ -82,7 +84,7 @@ func (s *shared) takeSlot() error {
 			return err
 		}
 	} else if b != readersMagic {
-		return fmt.Errorf("%w: %s no és un fitxer de lectors", ErrCorrupt, s.f.Name())
+		return fmt.Errorf("%w: %s is not a readers file", ErrCorrupt, s.f.Name())
 	}
 	for s.slot = 8; ; s.slot += 8 {
 		ok, err := tryLockRange(s.f, s.slot)
@@ -90,20 +92,20 @@ func (s *shared) takeSlot() error {
 			return err
 		}
 		if ok {
-			// La casella pot ser d'un procés mort.
+			// The slot may belong to a dead process.
 			s.value = 1
 			return s.set(0)
 		}
 	}
 }
 
-// close allibera la casella: tancar el fitxer en treu el bloqueig.
+// close releases the slot: closing the file removes its lock.
 func (s *shared) close() { s.f.Close() }
 
 func (s *shared) lockTable() error { return lockRange(s.f, 0) }
 func (s *shared) unlockTable()     { unlockRange(s.f, 0) }
 
-// set escriu la casella. Cal tenir bloquejada la taula.
+// set writes the slot. The table must be locked.
 func (s *shared) set(v uint64) error {
 	if v == s.value {
 		return nil
@@ -117,8 +119,8 @@ func (s *shared) set(v uint64) error {
 	return nil
 }
 
-// minReader és el lector més antic dels altres processos vius. Cal tenir
-// bloquejada la taula.
+// minReader is the oldest reader of the other live processes. The table must be
+// locked.
 func (s *shared) minReader() (uint64, error) {
 	lowest := unknownTxID
 	st, err := s.f.Stat()
@@ -145,7 +147,8 @@ func (s *shared) minReader() (uint64, error) {
 	return lowest, nil
 }
 
-// refresh posa al dia la meta si un altre procés ha fet commits. Cal tenir p.mu.
+// refresh brings the meta up to date if another process has committed. p.mu
+// must be held.
 func (p *Pager) refresh() error {
 	if p.shared == nil || p.writing {
 		return nil
@@ -172,22 +175,22 @@ func (p *Pager) readMeta() (Meta, error) {
 		m0, err0 = m1, err1
 	}
 	if err0 != nil {
-		return m0, fmt.Errorf("%w: cap meta-pàgina vàlida: %v", ErrCorrupt, err0)
+		return m0, fmt.Errorf("%w: no valid meta page: %v", ErrCorrupt, err0)
 	}
 	if int(m0.PageSize) != p.pageSize {
-		return m0, fmt.Errorf("%w: la mida de pàgina ha canviat", ErrCorrupt)
+		return m0, fmt.Errorf("%w: the page size has changed", ErrCorrupt)
 	}
 	return m0, nil
 }
 
-// enterReader posa al dia la meta que veurà un lector nou i, si cal, l'apunta.
-// Cal tenir p.mu.
+// enterReader brings the meta that a new reader will see up to date and, if
+// needed, registers it. p.mu must be held.
 func (p *Pager) enterReader() error {
 	if p.shared == nil {
 		return nil
 	}
 	if len(p.readers) > 0 {
-		// La casella ja té un txid més antic, que protegeix també aquest.
+		// The slot already has an older txid, which protects this one too.
 		return p.refresh()
 	}
 	if err := p.shared.lockTable(); err != nil {
@@ -200,14 +203,14 @@ func (p *Pager) enterReader() error {
 	return p.shared.set(p.meta.TxID + 1)
 }
 
-// leaveReader actualitza la casella quan ja no queda cap lector d'un snapshot.
-// Si falla, la casella queda amb un txid massa antic, que no és perillós.
-// Cal tenir p.mu.
+// leaveReader updates the slot when a snapshot has no readers left. If it
+// fails, the slot is left with a txid that is too old, which is not dangerous.
+// p.mu must be held.
 func (p *Pager) leaveReader() error {
 	if p.shared == nil || p.closed {
 		return nil
 	}
-	v := p.minReader() + 1 // 0 si no en queda cap
+	v := p.minReader() + 1 // 0 if there are none left
 	if v == p.shared.value {
 		return nil
 	}
@@ -218,8 +221,9 @@ func (p *Pager) leaveReader() error {
 	return p.shared.set(v)
 }
 
-// enterWriter es crida amb el torn d'escriptura d'aquest procés. Agafa el de
-// tots els processos, posa al dia l'estat i retorna el lector més antic.
+// enterWriter is called while holding the write turn of this process. It takes
+// that of all the processes, brings the state up to date and returns the oldest
+// reader.
 func (p *Pager) enterWriter() (oldest uint64, err error) {
 	if p.shared == nil {
 		p.mu.Lock()
@@ -244,7 +248,7 @@ func (p *Pager) enterWriter() (oldest uint64, err error) {
 			return 0, err
 		}
 	}
-	// Un commit fallit d'un altre procés també pot haver fet créixer el fitxer.
+	// A failed commit of another process may have grown the file too.
 	st, err := p.f.Stat()
 	if err != nil {
 		return 0, err
@@ -266,9 +270,9 @@ func (p *Pager) scanReaders() (uint64, error) {
 	return min(others, p.minReader()), err
 }
 
-// lockWrite espera el torn d'escriptura entre processos, com a màxim busy (<=0 =
-// sense límit). Qui espera té bloquejada la cua: un procés que no para
-// d'escriure hi ha de passar, i així no deixa mai els altres sense torn.
+// lockWrite waits for the write turn between processes, for at most busy (<=0 =
+// no limit). Whoever waits holds the queue lock: a process that never stops
+// writing has to go through it, so it never leaves the others without a turn.
 func lockWrite(f *os.File, busy time.Duration) error {
 	var deadline time.Time
 	if busy > 0 {
@@ -283,14 +287,14 @@ func lockWrite(f *os.File, busy time.Duration) error {
 
 func unlockWrite(f *os.File) { unlockRange(f, writeLock) }
 
-// Posicions dels bloquejos al fitxer de dades, on no arribarà mai.
+// Positions of the locks in the data file, where the data will never reach.
 const (
 	queueLock = 1<<62 + iota
 	writeLock
 )
 
-// pollRange prova de bloquejar fins a deadline. El sistema operatiu permet
-// esperar, però no amb un límit de temps.
+// pollRange tries to lock until deadline. The operating system can wait, but
+// not with a time limit.
 func pollRange(f *os.File, off int64, deadline time.Time) error {
 	for wait := 20 * time.Microsecond; ; wait = min(2*wait, time.Millisecond) {
 		ok, err := tryLockRange(f, off)
@@ -304,5 +308,5 @@ func pollRange(f *os.File, off int64, deadline time.Time) error {
 	}
 }
 
-// ErrNoShared indica que aquesta plataforma encara no admet Options.Shared.
-var ErrNoShared = fmt.Errorf("pager: mode compartit: %w", errors.ErrUnsupported)
+// ErrNoShared means that this platform does not support Options.Shared yet.
+var ErrNoShared = fmt.Errorf("pager: shared mode: %w", errors.ErrUnsupported)

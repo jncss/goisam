@@ -10,7 +10,8 @@ import (
 
 func sign(n int) int { return cmp.Compare(n, 0) }
 
-// cmpFloat defineix l'ordre esperat: -Inf < ... < -0 == +0 < ... < +Inf < NaN.
+// cmpFloat defines the expected order: -Inf < ... < -0 == +0 < ... < +Inf <
+// NaN.
 func cmpFloat(a, b float64) int {
 	an, bn := a != a, b != b
 	switch {
@@ -91,7 +92,7 @@ func TestFloat64Order(t *testing.T) {
 		}
 	}
 	if !bytes.Equal(AppendFloat64(nil, math.Copysign(0, -1), false), AppendFloat64(nil, 0, false)) {
-		t.Fatal("-0 i +0 haurien de codificar igual")
+		t.Fatal("-0 and +0 should be encoded the same")
 	}
 }
 
@@ -114,7 +115,7 @@ func randBytes(rng *rand.Rand) []byte {
 	n := rng.Intn(6)
 	b := make([]byte, n)
 	for i := range b {
-		// molts zeros i 0xFF per estressar l'escapament
+		// many zeros and 0xFF, to stress the escaping
 		switch rng.Intn(4) {
 		case 0:
 			b[i] = 0x00
@@ -147,30 +148,30 @@ func TestBytesOrderAndRoundTrip(t *testing.T) {
 }
 
 func TestStringEqualsBytes(t *testing.T) {
-	s := "Igualada\x00cap"
+	s := "Igualada\x00end"
 	if !bytes.Equal(AppendString(nil, s, false), AppendBytes(nil, []byte(s), false)) {
-		t.Fatal("string i bytes haurien de codificar igual")
+		t.Fatal("string and bytes should be encoded the same")
 	}
 	if !bytes.Equal(AppendString(nil, s, true), AppendBytes(nil, []byte(s), true)) {
-		t.Fatal("string i bytes (desc) haurien de codificar igual")
+		t.Fatal("string and bytes (desc) should be encoded the same")
 	}
 }
 
 func TestConsumeErrors(t *testing.T) {
 	if _, _, err := ConsumeInt64([]byte{1, 2, 3}, false); err != ErrShortKey {
-		t.Fatalf("esperava ErrShortKey, rebut %v", err)
+		t.Fatalf("expected ErrShortKey, got %v", err)
 	}
 	if _, _, err := ConsumeBytes([]byte("abc"), false); err != ErrShortKey {
-		t.Fatalf("esperava ErrShortKey, rebut %v", err)
+		t.Fatalf("expected ErrShortKey, got %v", err)
 	}
 	if _, _, err := ConsumeBytes([]byte{'a', 0x00}, false); err != ErrShortKey {
-		t.Fatalf("esperava ErrShortKey, rebut %v", err)
+		t.Fatalf("expected ErrShortKey, got %v", err)
 	}
 	if _, _, err := ConsumeBytes([]byte{'a', 0x00, 0x07}, false); err != ErrCorrupt {
-		t.Fatalf("esperava ErrCorrupt, rebut %v", err)
+		t.Fatalf("expected ErrCorrupt, got %v", err)
 	}
 	if _, _, err := ConsumeBool([]byte{7}, false); err != ErrCorrupt {
-		t.Fatalf("esperava ErrCorrupt, rebut %v", err)
+		t.Fatalf("expected ErrCorrupt, got %v", err)
 	}
 }
 
@@ -183,15 +184,15 @@ func TestPrefixEnd(t *testing.T) {
 	}
 	for _, c := range cases {
 		if got := PrefixEnd(c.in); !bytes.Equal(got, c.want) || (got == nil) != (c.want == nil) {
-			t.Fatalf("PrefixEnd(%x) = %x, esperat %x", c.in, got, c.want)
+			t.Fatalf("PrefixEnd(%x) = %x, expected %x", c.in, got, c.want)
 		}
 	}
-	// totes les claus amb prefix p són < PrefixEnd(p)
+	// all the keys with prefix p are < PrefixEnd(p)
 	p := AppendString(nil, "Igualada", false)
 	end := PrefixEnd(p)
 	k := AppendInt64(append([]byte(nil), p...), math.MaxInt64, false)
 	if bytes.Compare(k, end) >= 0 {
-		t.Fatal("la clau amb prefix hauria de ser < PrefixEnd")
+		t.Fatal("the key with the prefix should be < PrefixEnd")
 	}
 }
 
@@ -203,7 +204,7 @@ func FuzzBytes(f *testing.F) {
 		for _, desc := range []bool{false, true} {
 			ka, kb := AppendBytes(nil, a, desc), AppendBytes(nil, b, desc)
 			if got, want := sign(bytes.Compare(ka, kb)), withDesc(sign(bytes.Compare(a, b)), desc); got != want {
-				t.Fatalf("ordre: %x vs %x desc=%v", a, b, desc)
+				t.Fatalf("order: %x vs %x desc=%v", a, b, desc)
 			}
 			back, rest, err := ConsumeBytes(ka, desc)
 			if err != nil || !bytes.Equal(back, a) || len(rest) != 0 {
@@ -216,7 +217,7 @@ func FuzzBytes(f *testing.F) {
 func FuzzConsumeBytes(f *testing.F) {
 	f.Add([]byte{'a', 0, 1})
 	f.Fuzz(func(t *testing.T, src []byte) {
-		// no ha de fer panic amb entrada arbitrària
+		// it must not panic on arbitrary input
 		ConsumeBytes(src, false)
 		ConsumeBytes(src, true)
 		ConsumeFloat64(src, false)

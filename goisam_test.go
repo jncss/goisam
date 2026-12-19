@@ -13,14 +13,14 @@ import (
 
 func people() Def {
 	return Def{
-		Name: "persones",
+		Name: "people",
 		Fields: []Field{
 			{Name: "id", Kind: Int64, Serial: true},
-			{Name: "nom", Kind: String},
-			{Name: "ciutat", Kind: String, Nullable: true},
+			{Name: "name", Kind: String},
+			{Name: "city", Kind: String, Nullable: true},
 		},
 		Key:     []KeyField{{Name: "id"}},
-		Indexes: []Index{{Name: "ciutat", Fields: []KeyField{{Name: "ciutat"}}}},
+		Indexes: []Index{{Name: "city", Fields: []KeyField{{Name: "city"}}}},
 	}
 }
 
@@ -34,7 +34,7 @@ func must(t testing.TB, err error) {
 func wantErr(t testing.TB, got, want error) {
 	t.Helper()
 	if !errors.Is(got, want) {
-		t.Fatalf("esperava %q, rebut %v", want, got)
+		t.Fatalf("expected %q, got %v", want, got)
 	}
 }
 
@@ -53,7 +53,7 @@ func newDB(t testing.TB) (*DB, string) {
 
 func insert(db *DB, name string) error {
 	return db.Update(func(tx *Tx) error {
-		tb, err := tx.Table("persones")
+		tb, err := tx.Table("people")
 		if err != nil {
 			return err
 		}
@@ -65,11 +65,11 @@ func count(t testing.TB, db *DB) int {
 	t.Helper()
 	n := 0
 	must(t, db.View(func(tx *Tx) error {
-		tb, err := tx.Table("persones")
+		tb, err := tx.Table("people")
 		if err != nil {
 			return err
 		}
-		c, err := tb.Cursor("ciutat")
+		c, err := tb.Cursor("city")
 		if err != nil {
 			return err
 		}
@@ -87,7 +87,7 @@ func TestOpen(t *testing.T) {
 	wantErr(t, err, os.ErrNotExist)
 	_, err = Open(path, &Options{PageSize: 1000})
 	if err == nil {
-		t.Fatal("mida de pàgina incorrecta")
+		t.Fatal("wrong page size")
 	}
 	db, err := Open(path, nil)
 	must(t, err)
@@ -100,10 +100,10 @@ func TestOpen(t *testing.T) {
 	db, err = Open(path, &Options{MustExist: true, PageSize: 512})
 	must(t, err)
 	if st := db.Stats(); st.PageSize != 4096 {
-		t.Fatalf("la mida de pàgina és la del fitxer: %+v", st)
+		t.Fatalf("the page size is that of the file: %+v", st)
 	}
 	must(t, db.Close())
-	must(t, os.WriteFile(path, []byte("això no és una base de dades"), 0o600))
+	must(t, os.WriteFile(path, []byte("this is not a database"), 0o600))
 	_, err = Open(path, nil)
 	wantErr(t, err, ErrCorrupt)
 }
@@ -113,27 +113,27 @@ func TestUpdateCommitsOrDiscards(t *testing.T) {
 	must(t, insert(db, "Anna"))
 	boom := errors.New("boom")
 	wantErr(t, db.Update(func(tx *Tx) error {
-		tb, _ := tx.Table("persones")
+		tb, _ := tx.Table("people")
 		must(t, tb.Insert(nil, "Z", nil))
 		return boom
 	}), boom)
 	func() {
 		defer func() { recover() }()
 		db.Update(func(tx *Tx) error {
-			tb, _ := tx.Table("persones")
+			tb, _ := tx.Table("people")
 			must(t, tb.Insert(nil, "Z", nil))
 			panic("boom")
 		})
 	}()
-	must(t, insert(db, "Bernat")) // el panic ha alliberat la transacció
-	wantErr(t, db.View(func(tx *Tx) error { return tx.DropTable("persones") }), ErrReadOnly)
+	must(t, insert(db, "Bernat")) // the panic released the transaction
+	wantErr(t, db.View(func(tx *Tx) error { return tx.DropTable("people") }), ErrReadOnly)
 	var leaked *Table
 	must(t, db.View(func(tx *Tx) error {
 		names, err := tx.Tables()
 		if len(names) != 1 {
 			t.Fatal(names)
 		}
-		leaked, _ = tx.Table("persones")
+		leaked, _ = tx.Table("people")
 		return err
 	}))
 	_, err := leaked.Get(1)
@@ -144,11 +144,11 @@ func TestUpdateCommitsOrDiscards(t *testing.T) {
 	must(t, err)
 	defer db.Close()
 	if n := count(t, db); n != 2 {
-		t.Fatalf("%d registres", n)
+		t.Fatalf("%d records", n)
 	}
 }
 
-// Qualsevol byte malmès en una pàgina en ús s'ha de detectar i donar ErrCorrupt.
+// Any damaged byte in a page in use must be detected and give ErrCorrupt.
 func TestCheckDetectsDamage(t *testing.T) {
 	db, path := newDB(t)
 	for range 20 {
@@ -174,7 +174,7 @@ func TestCheckDetectsDamage(t *testing.T) {
 		}
 	}
 	if free := st.FreePages + st.PendingPages; detected != int(st.NumPages)-2-free {
-		t.Fatalf("detectades %d de %d pàgines (%d lliures)", detected, st.NumPages-2, free)
+		t.Fatalf("detected %d of %d pages (%d free)", detected, st.NumPages-2, free)
 	}
 }
 
@@ -182,7 +182,7 @@ func TestCheckDetectsLeak(t *testing.T) {
 	db, _ := newDB(t)
 	w, err := db.p.BeginWrite()
 	must(t, err)
-	_, _, err = w.Alloc() // ningú no l'apunta
+	_, _, err = w.Alloc() // nobody points to it
 	must(t, err)
 	must(t, w.Commit())
 	wantErr(t, db.Check(), ErrCorrupt)
@@ -193,11 +193,11 @@ func TestCheckDetectsSharedPages(t *testing.T) {
 	must(t, insert(db, "Anna"))
 	w, err := db.p.BeginWrite()
 	must(t, err)
-	// Una segona taula amb les arrels de la primera.
+	// A second table with the roots of the first one.
 	cat := btree.Edit(w, w.Root())
-	def, _, err := cat.Get([]byte("persones"))
+	def, _, err := cat.Get([]byte("people"))
 	must(t, err)
-	must(t, cat.Put([]byte("impostor"), bytes.Replace(def, []byte("persones"), []byte("impostor"), 1)))
+	must(t, cat.Put([]byte("impostor"), bytes.Replace(def, []byte("people"), []byte("impostor"), 1)))
 	must(t, w.SetRoot(cat.Root()))
 	must(t, w.Commit())
 	wantErr(t, db.Check(), ErrCorrupt)
@@ -226,7 +226,7 @@ func TestConcurrentUse(t *testing.T) {
 				}
 				n := count(t, db)
 				if n < last {
-					t.Errorf("de %d a %d registres", last, n)
+					t.Errorf("from %d to %d records", last, n)
 				}
 				last = n
 			}
@@ -234,7 +234,7 @@ func TestConcurrentUse(t *testing.T) {
 	}
 	wg.Wait()
 	if n := count(t, db); n != writers*each {
-		t.Fatalf("%d registres", n)
+		t.Fatalf("%d records", n)
 	}
 	must(t, db.Check())
 }

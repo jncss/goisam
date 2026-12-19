@@ -1,11 +1,12 @@
-// L'ordre goisam ensenya, comprova, bolca, carrega, compacta i copia fitxers goisam.
+// The goisam command shows, checks, dumps, loads, compacts and backs up goisam
+// files.
 //
-//	goisam show fitxer [taula]    ensenya les taules, o els registres d'una
-//	goisam check fitxer           comprova que el fitxer sigui correcte
-//	goisam dump fitxer [taula]    bolca les taules en JSON, un objecte per línia
-//	goisam load fitxer [entrada]  carrega el que ha escrit dump
-//	goisam compact fitxer nou     copia el fitxer a un de nou sense espai lliure
-//	goisam backup fitxer carpeta [n]  en fa una còpia de seguretat a la carpeta
+//	goisam show file [table]        shows the tables, or the records of one
+//	goisam check file               checks that the file is correct
+//	goisam dump file [table]        dumps the tables as JSON, one object per line
+//	goisam load file [input]        loads what dump has written
+//	goisam compact file new         copies the file to a new one without free space
+//	goisam backup file folder [n]   makes a backup of it in the folder
 package main
 
 import (
@@ -25,41 +26,42 @@ import (
 	"github.com/jncss/goisam/pager"
 )
 
-const usage = `Ús:
-  goisam show [opcions] fitxer [taula [condició...]]
-                                ensenya les taules, o els registres d'una
-  goisam check fitxer           comprova que el fitxer sigui correcte
-  goisam dump fitxer [taula]    bolca les taules en JSON, un objecte per línia
-  goisam load fitxer [entrada]  carrega el que ha escrit dump
-  goisam compact fitxer nou     copia el fitxer a un de nou sense espai lliure
-  goisam backup fitxer carpeta [n]
-                                en fa una còpia de seguretat a la carpeta
+const usage = `Usage:
+  goisam show [options] file [table [condition...]]
+                                shows the tables, or the records of one
+  goisam check file             checks that the file is correct
+  goisam dump file [table]      dumps the tables as JSON, one object per line
+  goisam load file [input]      loads what dump has written
+  goisam compact file new       copies the file to a new one without free space
+  goisam backup file folder [n]
+                                makes a backup of it in the folder
 
-show sense taula diu quins camps, índexs i registres té cada una. Amb taula, n'ensenya
-els registres en columnes. Les condicions, que s'han de complir totes, són:
-  camp=valor   és exactament aquest valor (NULL si no en té)
-  camp~text    conté aquest text, sense mirar majúscules ni accents
-Amb la clau primària sencera, ensenya el registre complet, sense escurçar res. Opcions:
-  -n 20        quants registres, com a màxim (0 = tots)
-  -i índex     en l'ordre d'aquest índex
-  -r           començant pel final
-  -t camp,...  camps int64 que són dates (time.Time), en UTC
+show without a table tells which fields, indexes and records each one has. With a
+table, it shows its records in columns. The conditions, which must all be met, are:
+  field=value  is exactly this value (NULL if it has none)
+  field~text   contains this text, ignoring case and accents
+With the whole primary key, it shows the full record, without shortening anything.
+Options:
+  -n 20        how many records, at most (0 = all)
+  -i index     in the order of this index
+  -r           starting from the end
+  -t field,... int64 fields that are dates (time.Time), in UTC
 
-dump escriu, per a cada taula, una línia {"taula": ..., "definicio": ...} i
-després una línia per registre. Els camps bytes van en base64. Els textos que no
-són UTF-8 es bolquen com a {"base64": ...}, i NaN i els infinits com a text.
+dump writes, for each table, a line {"table": ..., "definition": ...} and then one
+line per record. Bytes fields are in base64. Strings that are not UTF-8 are dumped as
+{"base64": ...}, and NaN and the infinities as strings.
 
-load llegeix aquest format, d'un fitxer o de l'entrada estàndard. Crea el fitxer
-i les taules que no existeixin. Si una taula ja hi és, ha de tenir la mateixa
-definició, i s'hi afegeixen els registres. Si hi ha cap error, no es carrega res.
-Un camp que no surt en un registre queda a NULL o, si és serial, pren el valor
-següent.
+load reads this format, from a file or from standard input. It creates the file and
+the tables that do not exist. If a table is already there, it must have the same
+definition, and the records are added to it. If there is any error, nothing is loaded.
+A field missing from a record is set to NULL or, if it is serial, takes the next
+value.
 
-compact no toca el fitxer original, i comprova el nou abans d'acabar.
+compact does not touch the original file, and checks the new one before finishing.
 
-backup posa la data al nom de la còpia i la comprova. La carpeta ha d'existir. Amb
-n, conserva les n còpies més noves d'aquest fitxer i esborra les altres. Si un
-programa té el fitxer obert, només es pot fer si l'obre en mode compartit.
+backup puts the date in the name of the copy and checks it. The folder must exist.
+With n, it keeps the n newest copies of this file and deletes the others. If a
+program has the file open, it only works if it opened it in shared mode.
 `
 
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
@@ -94,7 +96,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if len(args) == 4 {
 			var err error
 			if keep, err = strconv.Atoi(args[3]); err != nil || keep < 1 {
-				fmt.Fprintf(stderr, "goisam: %q no és un nombre de còpies vàlid\n", args[3])
+				fmt.Fprintf(stderr, "goisam: %q is not a valid number of copies\n", args[3])
 				return 2
 			}
 		}
@@ -122,17 +124,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// explain escriu l'error i retorna el codi de sortida.
+// explain writes the error and returns the exit code.
 func explain(stderr io.Writer, err error) int {
 	fmt.Fprintln(stderr, "goisam:", err)
 	if errors.Is(err, goisam.ErrLocked) {
-		fmt.Fprintln(stderr, "Per fer-ho amb el programa en marxa, ha d'obrir el fitxer amb Options.Shared. Per a les còpies, també pot cridar ell mateix DB.Backup.")
+		fmt.Fprintln(stderr, "To do this while the program is running, it must open the file with Options.Shared. For backups, it can also call DB.Backup itself.")
 	}
 	return 1
 }
 
-// open obre el fitxer. Si algun programa el fa servir en mode compartit, hi ha el
-// fitxer de lectors i s'obre igual, per no destorbar-lo.
+// open opens the file. If some program uses it in shared mode, the readers file
+// is there and the file is opened the same way, so as not to disturb it.
 func open(path string, mustExist bool) (*goisam.DB, error) {
 	_, err := os.Stat(path + pager.ReadersSuffix)
 	return goisam.Open(path, &goisam.Options{MustExist: mustExist, Shared: err == nil})
@@ -153,7 +155,7 @@ func runLoad(args []string, in io.Reader, out io.Writer) error {
 func backup(db *goisam.DB, out io.Writer, dir string, keep int) error {
 	path, err := db.Backup(dir, keep)
 	if path != "" {
-		fmt.Fprintln(out, "correcte:", path)
+		fmt.Fprintln(out, "ok:", path)
 	}
 	return err
 }
@@ -162,17 +164,17 @@ func compact(db *goisam.DB, out io.Writer, path string) error {
 	if err := db.CopyTo(path); err != nil {
 		return err
 	}
-	// Si l'original tenia un índex que no quadra, la còpia també.
+	// If the original had an index that did not match, so does the copy.
 	dst, err := goisam.Open(path, &goisam.Options{MustExist: true})
 	if err != nil {
 		return err
 	}
 	defer dst.Close()
 	if err := dst.Check(); err != nil {
-		return fmt.Errorf("la còpia %s no és correcta: %w", path, err)
+		return fmt.Errorf("the copy %s is not correct: %w", path, err)
 	}
 	a, b := db.Stats(), dst.Stats()
-	fmt.Fprintf(out, "correcte: de %d a %d pàgines de %d bytes\n", a.NumPages, b.NumPages, b.PageSize)
+	fmt.Fprintf(out, "ok: from %d to %d pages of %d bytes\n", a.NumPages, b.NumPages, b.PageSize)
 	return nil
 }
 
@@ -186,8 +188,8 @@ func check(db *goisam.DB, out io.Writer) error {
 			return err
 		}
 		st := db.Stats()
-		fmt.Fprintf(out, "correcte: %d taules, %d pàgines de %d bytes (%d lliures)\n",
-			len(names), st.NumPages, st.PageSize, st.FreePages+st.PendingPages)
+		fmt.Fprintf(out, "ok: %s, %d pages of %d bytes (%d free)\n",
+			plural(len(names), "table", "tables"), st.NumPages, st.PageSize, st.FreePages+st.PendingPages)
 		return nil
 	})
 }
@@ -202,7 +204,7 @@ func dump(db *goisam.DB, out *bufio.Writer, names []string) error {
 		}
 		for _, name := range names {
 			if err := dumpTable(tx, out, name); err != nil {
-				return fmt.Errorf("taula %q: %w", name, err)
+				return fmt.Errorf("table %q: %w", name, err)
 			}
 		}
 		return nil
@@ -211,21 +213,21 @@ func dump(db *goisam.DB, out *bufio.Writer, names []string) error {
 
 type (
 	jsonHeader struct {
-		Taula     string  `json:"taula"`
-		Definicio jsonDef `json:"definicio"`
+		Table      string  `json:"table"`
+		Definition jsonDef `json:"definition"`
 
-		// UltimSerial és l'últim valor assignat, que pot ser més gran que
-		// el de cap registre.
-		UltimSerial int64 `json:"ultim_serial,omitempty"`
+		// LastSerial is the last value assigned, which can be greater than that of any
+		// record.
+		LastSerial int64 `json:"last_serial,omitempty"`
 	}
 	jsonDef struct {
-		Camps  []jsonField `json:"camps"`
-		Clau   []jsonKey   `json:"clau"`
-		Indexs []jsonIndex `json:"indexs,omitempty"`
+		Fields  []jsonField `json:"fields"`
+		Key     []jsonKey   `json:"key"`
+		Indexes []jsonIndex `json:"indexes,omitempty"`
 	}
 	jsonField struct {
-		Nom      string `json:"nom"`
-		Tipus    string `json:"tipus"`
+		Name     string `json:"name"`
+		Type     string `json:"type"`
 		Nullable bool   `json:"nullable,omitempty"`
 		Serial   bool   `json:"serial,omitempty"`
 		Ref      string `json:"ref,omitempty"`
@@ -233,14 +235,14 @@ type (
 		Default  any    `json:"default,omitempty"`
 	}
 	jsonKey struct {
-		Camp string `json:"camp"`
-		Desc bool   `json:"desc,omitempty"`
-		Text bool   `json:"text,omitempty"`
+		Field string `json:"field"`
+		Desc  bool   `json:"desc,omitempty"`
+		Text  bool   `json:"text,omitempty"`
 	}
 	jsonIndex struct {
-		Nom   string    `json:"nom"`
-		Camps []jsonKey `json:"camps"`
-		Unic  bool      `json:"unic,omitempty"`
+		Name   string    `json:"name"`
+		Fields []jsonKey `json:"fields"`
+		Unique bool      `json:"unique,omitempty"`
 	}
 )
 
@@ -251,12 +253,12 @@ func newHeader(d goisam.Def) jsonHeader {
 		}
 		return out
 	}
-	h := jsonHeader{Taula: d.Name, Definicio: jsonDef{Clau: keys(d.Key)}}
+	h := jsonHeader{Table: d.Name, Definition: jsonDef{Key: keys(d.Key)}}
 	for _, f := range d.Fields {
-		h.Definicio.Camps = append(h.Definicio.Camps, jsonField{f.Name, f.Kind.String(), f.Nullable, f.Serial, f.Ref, f.Cascade, jsonValue(f.Default)})
+		h.Definition.Fields = append(h.Definition.Fields, jsonField{f.Name, f.Kind.String(), f.Nullable, f.Serial, f.Ref, f.Cascade, jsonValue(f.Default)})
 	}
 	for _, ix := range d.Indexes {
-		h.Definicio.Indexs = append(h.Definicio.Indexs, jsonIndex{ix.Name, keys(ix.Fields), ix.Unique})
+		h.Definition.Indexes = append(h.Definition.Indexes, jsonIndex{ix.Name, keys(ix.Fields), ix.Unique})
 	}
 	return h
 }
@@ -271,8 +273,8 @@ func dumpTable(tx *goisam.Tx, out *bufio.Writer, name string) error {
 		return err
 	}
 	h := newHeader(d)
-	h.UltimSerial = t.LastSerial()
-	labels := make([][]byte, len(d.Fields)) // noms ja codificats
+	h.LastSerial = t.LastSerial()
+	labels := make([][]byte, len(d.Fields)) // names already encoded
 	for i, f := range d.Fields {
 		if labels[i], err = json.Marshal(f.Name); err != nil {
 			return err
@@ -293,7 +295,7 @@ func dumpTable(tx *goisam.Tx, out *bufio.Writer, name string) error {
 		if err != nil {
 			return err
 		}
-		// A mà i no amb un map, per conservar l'ordre dels camps.
+		// By hand and not with a map, to keep the order of the fields.
 		for i, v := range row {
 			out.WriteByte("{,"[min(i, 1)])
 			out.Write(labels[i])
@@ -304,7 +306,7 @@ func dumpTable(tx *goisam.Tx, out *bufio.Writer, name string) error {
 			}
 			out.Write(b)
 		}
-		// Un error d'escriptura queda al bufio.Writer i surt aquí.
+		// A write error stays in the bufio.Writer and comes out here.
 		if _, err := out.WriteString("}\n"); err != nil {
 			return err
 		}
@@ -312,7 +314,7 @@ func dumpTable(tx *goisam.Tx, out *bufio.Writer, name string) error {
 	return c.Err()
 }
 
-// jsonValue adapta els valors que JSON no pot representar.
+// jsonValue adapts the values that JSON cannot represent.
 func jsonValue(v any) any {
 	switch x := v.(type) {
 	case float64:

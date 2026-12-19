@@ -1,0 +1,17 @@
+{{define "title"}}New invoice{{end}}
+{{define "body"}}
+<h1>New invoice for {{.Client.Name}}</h1>
+{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+<form method="post">
+  <table>
+    <tr><th>Description</th><th>Quantity</th><th>Price (€)</th></tr>
+    {{range .Rows}}<tr>
+      <td><input name="description" value="{{.Description}}" aria-label="Description"></td>
+      <td><input name="quantity" value="{{.Quantity}}" inputmode="numeric" aria-label="Quantity"></td>
+      <td><input name="price" value="{{.Price}}" inputmode="decimal" aria-label="Price"></td>
+    </tr>
+    {{end}}
+  </table>
+  <button>Save</button>
+</form>
+{{end}}

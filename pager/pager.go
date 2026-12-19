@@ -1,63 +1,63 @@
-// Package pager gestiona un fitxer de pàgines de mida fixa amb semàntica
-// copy-on-write (COW): les pàgines ja confirmades (committed) mai es
-// modifiquen; una transacció escriu pàgines noves i, al final, canvia
-// atòmicament de meta-page. Si el procés cau a mig commit, en reobrir
-// s'utilitza l'última meta-page vàlida i el fitxer queda consistent.
+// Package pager manages a file of fixed-size pages with copy-on-write (COW)
+// semantics: committed pages are never modified; a transaction writes new pages
+// and, at the end, switches meta pages atomically. If the process dies halfway
+// through a commit, reopening the file uses the last valid meta page and the
+// file is consistent.
 //
-// # Format del fitxer
+// # File format
 //
-//	pàgina 0, 1   meta-pages (es van alternant: txid%2)
-//	pàgina >= 2   pàgines de dades (les interpreta la capa superior, el
-//	              B+tree) o pàgines de la llista de lliures (les gestiona
-//	              aquest paquet)
+//	page 0, 1     meta pages (they alternate: txid%2)
+//	page >= 2     data pages (interpreted by the layer above, the B+tree) or
+//	              free list pages (managed by this package)
 //
-// Meta-page (little-endian):
+// Meta page (little-endian):
 //
 //	 0  magic     [8]byte  "GOISAM\x00\x01"
 //	 8  version   u32
 //	12  pageSize  u32
 //	16  txid      u64
-//	24  root      u64   pàgina arrel de la capa superior (0 = buit)
-//	32  freelist  u64   primera pàgina de la cadena de lliures (0 = cap)
-//	40  numPages  u64   pàgines existents: [0, numPages)
-//	48  free      u64   pàgines lliures, només informatiu
-//	56  pending   u64   pàgines alliberades que pot veure algun lector, ídem
-//	64  flPages   u64   pàgines de la llista de lliures, ídem
-//	72  crc32c    u32   dels bytes [0,72)
+//	24  root      u64   root page of the layer above (0 = empty)
+//	32  freelist  u64   first page of the free list chain (0 = none)
+//	40  numPages  u64   existing pages: [0, numPages)
+//	48  free      u64   free pages, informative only
+//	56  pending   u64   freed pages that some reader may still see, likewise
+//	64  flPages   u64   pages of the free list, likewise
+//	72  crc32c    u32   of bytes [0,72)
 //
-// Totes les altres pàgines comencen amb PageHeader bytes reservats al pager:
+// All other pages start with PageHeader bytes reserved for the pager:
 //
-//	0  crc32c  u32   de l'ID de la pàgina (u64) seguit dels bytes [4, pageSize)
+//	0  crc32c  u32   of the page ID (u64) followed by bytes [4, pageSize)
 //
-// El checksum es calcula en escriure la pàgina (al Commit o a Spill) i es
-// verifica cada cop que es llegeix de disc (no quan surt de la cache). Com que
-// inclou l'ID, també detecta una pàgina escrita al lloc d'una altra. La capa
-// superior no ha de fer servir aquests bytes: se sobreescriuen.
+// The checksum is computed when the page is written (at Commit or Spill) and
+// verified every time it is read from disk (not when it comes from the cache).
+// As it includes the ID, it also detects a page written in the place of
+// another. The layer above must not use these bytes: they are overwritten.
 //
-// Pàgina de la llista de lliures:
+// Free list page:
 //
 //	0  crc32c  u32
 //	4  runs    u32
-//	8  next    u64   següent pàgina de la cadena (0 = final)
-//	16 trams, cadascun: txid u64, count u64, ids u64 * count
+//	8  next    u64   next page of the chain (0 = end)
+//	16 runs, each: txid u64, count u64, ids u64 * count
 //
-// txid és la transacció que va alliberar les pàgines del tram: no es poden
-// reutilitzar mentre hi hagi un lector anterior. 0 vol dir que ja es pot.
+// txid is the transaction that freed the pages of the run: they cannot be
+// reused while there is an earlier reader. 0 means that they already can.
 //
-// # Model de concurrència
+// # Concurrency model
 //
-// Un sol escriptor alhora (BeginWrite espera que l'anterior acabi, com a màxim
-// Options.BusyTimeout) i molts lectors amb snapshot (BeginRead). Una pàgina alliberada per la
-// transacció T només es reutilitza quan cap lector amb txid < T és viu.
+// One writer at a time (BeginWrite waits for the previous one to finish, for at
+// most Options.BusyTimeout) and many snapshot readers (BeginRead). A page freed
+// by transaction T is only reused when no reader with txid < T is alive.
 //
-// Amb Options.Shared, els escriptors i els lectors poden ser de processos
-// diferents: vegeu shared.go.
+// With Options.Shared, the writers and the readers can be in different
+// processes: see shared.go.
 //
-// # Propietat dels buffers
+// # Buffer ownership
 //
-// Els []byte que retorna Read són immutables i compartits amb la cache: no
-// s'han de modificar. Els buffers de WriteTx.Alloc són modificables fins al
-// Commit o a Spill; després passen a ser immutables i el cridant ja no els ha de tocar.
+// The []byte values returned by Read are immutable and shared with the cache:
+// they must not be modified. The buffers of WriteTx.Alloc can be modified until
+// Commit or Spill; after that they are immutable and the caller must not touch
+// them any more.
 package pager
 
 import (
@@ -76,11 +76,11 @@ import (
 	"time"
 )
 
-// PageID identifica una pàgina. Les pàgines 0 i 1 són meta-pages i mai es
-// retornen a la capa superior; l'ID 0 es fa servir com a "cap pàgina".
+// PageID identifies a page. Pages 0 and 1 are meta pages and are never returned
+// to the layer above; ID 0 is used as "no page".
 type PageID uint64
 
-// unknownTxID és un txid que no té cap meta.
+// unknownTxID is a txid that no meta has.
 const unknownTxID = ^uint64(0)
 
 const (
@@ -91,57 +91,58 @@ const (
 	DefaultCachePages = 2048
 	defaultTxBytes    = 64 << 20
 
-	// PageHeader són els bytes inicials de cada pàgina reservats al pager.
+	// PageHeader is the number of bytes at the start of each page reserved for the
+	// pager.
 	PageHeader = 4
 
 	version  = 3
 	metaSize = 76
 	flHeader = 16
 
-	// reusable és el txid de les pàgines que no han d'esperar cap lector. Cap
-	// transacció que alliberi pàgines el té. A Pager.pending hi ha la cadena de
-	// lliures de la meta anterior.
+	// reusable is the txid of the pages that do not have to wait for any reader. No
+	// transaction that frees pages has it. In Pager.pending it holds the free list
+	// chain of the previous meta.
 	reusable = 0
 )
 
 var (
-	ErrClosed      = errors.New("pager: tancat")
-	ErrLocked      = errors.New("pager: fitxer obert per un altre procés")
-	ErrCorrupt     = errors.New("pager: fitxer corrupte")
-	ErrInvalidPage = errors.New("pager: identificador de pàgina invàlid")
-	ErrDoubleFree  = errors.New("pager: pàgina alliberada dues vegades")
-	ErrTxDone      = errors.New("pager: transacció ja acabada")
-	ErrBusy        = errors.New("pager: temps d'espera esgotat: hi ha una altra transacció d'escriptura oberta")
-	ErrFailed      = errors.New("pager: error d'E/S irrecuperable; cal tancar i reobrir")
+	ErrClosed      = errors.New("pager: closed")
+	ErrLocked      = errors.New("pager: file open by another process")
+	ErrCorrupt     = errors.New("pager: corrupt file")
+	ErrInvalidPage = errors.New("pager: invalid page identifier")
+	ErrDoubleFree  = errors.New("pager: page freed twice")
+	ErrTxDone      = errors.New("pager: transaction already finished")
+	ErrBusy        = errors.New("pager: timed out waiting: another write transaction is open")
+	ErrFailed      = errors.New("pager: unrecoverable I/O error; close and reopen the file")
 
 	magic    = [8]byte{'G', 'O', 'I', 'S', 'A', 'M', 0, 1}
 	crcTable = crc32.MakeTable(crc32.Castagnoli)
 )
 
-// Options configura Create i Open.
+// Options configures Create and Open.
 type Options struct {
-	PageSize   int         // només Create; potència de 2 entre 512 i 65536 (def. 4096)
-	CachePages int         // pàgines a la cache (0 = per defecte, <0 = sense cache)
-	NoSync     bool        // no fer fsync (només per a tests/benchmarks: perds la durabilitat)
-	FileMode   os.FileMode // només Create (def. 0600)
+	PageSize   int         // only for Create; a power of 2 between 512 and 65536 (default 4096)
+	CachePages int         // pages in the cache (0 = default, <0 = no cache)
+	NoSync     bool        // do not fsync (only for tests and benchmarks: durability is lost)
+	FileMode   os.FileMode // only for Create (default 0600)
 
-	// BusyTimeout és el temps màxim que BeginWrite i Close esperen l'escriptor
-	// actual abans de retornar ErrBusy (<=0 = sense límit).
+	// BusyTimeout is the maximum time that BeginWrite and Close wait for the
+	// current writer before returning ErrBusy (<=0 = no limit).
 	BusyTimeout time.Duration
 
-	// TxPages són les pàgines modificades que una transacció pot tenir en
-	// memòria; quan en té més, Spill les escriu al fitxer (0 = les que fan 64 MB,
-	// <0 = sense límit).
+	// TxPages is how many modified pages a transaction can keep in memory; when it
+	// has more, Spill writes them to the file (0 = as many as fit in 64 MB, <0 = no
+	// limit).
 	TxPages int
 
-	// Shared deixa que altres processos tinguin el fitxer obert alhora, si
-	// també el demanen. Vegeu shared.go.
+	// Shared lets other processes have the file open at the same time, if they ask
+	// for it too. See shared.go.
 	Shared bool
 
-	wrap func(disk) disk // per als tests: simula errors i talls de corrent
+	wrap func(disk) disk // for the tests: it simulates errors and power cuts
 }
 
-// disk és el que cal del fitxer de dades per llegir-lo i escriure'l.
+// disk is what is needed from the data file to read and write it.
 type disk interface {
 	io.ReaderAt
 	io.WriterAt
@@ -173,7 +174,7 @@ func validPageSize(ps int) bool {
 	return ps >= MinPageSize && ps <= MaxPageSize && ps&(ps-1) == 0
 }
 
-// Meta és l'estat confirmat (committed) del fitxer.
+// Meta is the committed state of the file.
 type Meta struct {
 	PageSize uint32
 	TxID     uint64
@@ -203,16 +204,16 @@ func (m Meta) marshal(page []byte) {
 func parseMeta(b []byte) (Meta, error) {
 	le := binary.LittleEndian
 	if len(b) < metaSize {
-		return Meta{}, errors.New("meta-pàgina truncada")
+		return Meta{}, errors.New("truncated meta page")
 	}
 	if !bytes.Equal(b[:8], magic[:]) {
-		return Meta{}, errors.New("magic incorrecte")
+		return Meta{}, errors.New("wrong magic")
 	}
 	if v := le.Uint32(b[8:]); v != version {
-		return Meta{}, fmt.Errorf("versió %d no suportada", v)
+		return Meta{}, fmt.Errorf("version %d not supported", v)
 	}
 	if le.Uint32(b[72:]) != crc32.Checksum(b[:72], crcTable) {
-		return Meta{}, errors.New("checksum de meta-pàgina incorrecte")
+		return Meta{}, errors.New("wrong meta page checksum")
 	}
 	m := Meta{
 		PageSize: le.Uint32(b[12:]),
@@ -228,11 +229,11 @@ func parseMeta(b []byte) (Meta, error) {
 	}
 	switch {
 	case !validPageSize(int(m.PageSize)):
-		return Meta{}, fmt.Errorf("mida de pàgina invàlida: %d", m.PageSize)
+		return Meta{}, fmt.Errorf("invalid page size: %d", m.PageSize)
 	case m.NumPages < MetaPages:
-		return Meta{}, errors.New("numPages invàlid")
+		return Meta{}, errors.New("invalid numPages")
 	case m.Root >= m.NumPages || m.Freelist >= m.NumPages:
-		return Meta{}, errors.New("arrel o llista de lliures fora de rang")
+		return Meta{}, errors.New("root or free list out of range")
 	}
 	return m, nil
 }
@@ -245,17 +246,17 @@ func readMetaAt(f io.ReaderAt, off int64) (Meta, error) {
 	return parseMeta(buf)
 }
 
-// loadMeta tria la meta-pàgina vàlida amb el txid més alt. Si la de la
-// pàgina 0 és il·legible, la mida de pàgina es busca provant la pàgina 1 a
-// cada offset possible.
+// loadMeta picks the valid meta page with the highest txid. If the one in page
+// 0 is unreadable, the page size is found by trying page 1 at every possible
+// offset.
 func loadMeta(f *os.File) (Meta, error) {
 	m0, err0 := readMetaAt(f, 0)
 	var m1 Meta
-	err1 := errors.New("no trobada")
+	err1 := errors.New("not found")
 	if err0 == nil {
 		m1, err1 = readMetaAt(f, int64(m0.PageSize))
 		if err1 == nil && m1.PageSize != m0.PageSize {
-			err1 = errors.New("mida de pàgina diferent")
+			err1 = errors.New("different page size")
 		}
 	} else {
 		for ps := MinPageSize; ps <= MaxPageSize; ps <<= 1 {
@@ -276,7 +277,7 @@ func loadMeta(f *os.File) (Meta, error) {
 	case err1 == nil:
 		return m1, nil
 	}
-	return Meta{}, fmt.Errorf("%w: cap meta-pàgina vàlida (pàg. 0: %v; pàg. 1: %v)", ErrCorrupt, err0, err1)
+	return Meta{}, fmt.Errorf("%w: no valid meta page (page 0: %v; page 1: %v)", ErrCorrupt, err0, err1)
 }
 
 func pageChecksum(id PageID, page []byte) uint32 {
@@ -293,31 +294,31 @@ func pageIntact(id PageID, page []byte) bool {
 	return binary.LittleEndian.Uint32(page) == pageChecksum(id, page)
 }
 
-// Pager és el fitxer de pàgines.
+// Pager is the file of pages.
 type Pager struct {
-	f        *os.File // per als bloquejos i per tancar-lo
-	d        disk     // el mateix fitxer, per a les dades
+	f        *os.File // for the locks and for closing it
+	d        disk     // the same file, for the data
 	pageSize int
 	noSync   bool
 	busy     time.Duration
 	cache    *cache
-	txPages  int     // màxim de WriteTx.dirty abans de Spill; <0 = sense límit
-	shared   *shared // nil si el fitxer és només d'aquest procés
+	txPages  int     // maximum of WriteTx.dirty before Spill; <0 = no limit
+	shared   *shared // nil if the file belongs to this process only
 
-	mu      sync.Mutex // protegeix meta, counts, readers, closed, failed
+	mu      sync.Mutex // protects meta, counts, readers, closed, failed
 	meta    Meta
 	counts  counts
-	readers map[uint64]int // txid -> nombre de lectors
+	readers map[uint64]int // txid -> number of readers
 	closed  bool
 	failed  error
-	writing bool // hi ha un escriptor d'aquest procés: ningú més pot fer commits
+	writing bool // there is a writer in this process: nobody else can commit
 
-	writer   chan struct{} // capacitat 1: ple si hi ha escriptor; protegeix els camps següents
+	writer   chan struct{} // capacity 1: full if there is a writer; protects the fields below
 	free     []PageID
-	pending  map[uint64][]PageID // alliberades per la tx T, esperant lectors < T
-	flPages  []PageID            // cadena de la llista de lliures de la meta actual
-	flTxID   uint64              // meta a què corresponen free, pending i flPages
-	durable  uint64              // última meta que se sap del cert que és al disc
+	pending  map[uint64][]PageID // freed by tx T, waiting for readers < T
+	flPages  []PageID            // free list chain of the current meta
+	flTxID   uint64              // meta that free, pending and flPages correspond to
+	durable  uint64              // last meta known for certain to be on disk
 	fileSize int64
 }
 
@@ -348,21 +349,22 @@ func newPager(f *os.File, o Options, m Meta, fileSize int64) *Pager {
 	}
 }
 
-// publishFile és publish; els tests el canvien per provar sistemes sense enllaços.
+// publishFile is publish; the tests replace it to try systems without links.
 var publishFile = publish
 
-// Create crea un fitxer nou. Falla (os.ErrExist) si ja existeix.
+// Create creates a new file. It fails (os.ErrExist) if it already exists.
 //
-// L'omple amb un altre nom i només li posa el definitiu quan és complet i al
-// disc: si el procés mor o se'n va la llum, path no queda mai a mitges, i cap
-// altre procés no l'hi pot trobar. El que pot quedar és el fitxer temporal.
+// It fills it under another name and only gives it the final one when it is
+// complete and on disk: if the process dies or the power goes out, path is
+// never left half done, and no other process can find it in that state. What
+// may be left is the temporary file.
 func Create(path string, opts *Options) (*Pager, error) {
 	o := opts.resolve()
 	if !validPageSize(o.PageSize) {
-		return nil, fmt.Errorf("pager: mida de pàgina invàlida: %d", o.PageSize)
+		return nil, fmt.Errorf("pager: invalid page size: %d", o.PageSize)
 	}
 	if o.FileMode&0o600 != 0o600 {
-		return nil, fmt.Errorf("pager: amb els permisos %v no es podria obrir", o.FileMode)
+		return nil, fmt.Errorf("pager: with permissions %v it could not be opened", o.FileMode)
 	}
 	if o.Shared {
 		if err := sharedSupported(); err != nil {
@@ -378,8 +380,8 @@ func Create(path string, opts *Options) (*Pager, error) {
 		os.Remove(tmp)
 	}
 	if err != nil && !errors.Is(err, os.ErrExist) {
-		// Hi ha sistemes de fitxers sense enllaços, com FAT: s'hi crea
-		// directament, sense aquesta garantia.
+		// Some file systems have no links, like FAT: there the file is created
+		// directly, without this guarantee.
 		err = initFile(path, o)
 	}
 	if err != nil {
@@ -388,10 +390,10 @@ func Create(path string, opts *Options) (*Pager, error) {
 	if !o.NoSync {
 		SyncDir(path)
 	}
-	return Open(path, opts) // les originals: resolve no es pot aplicar dos cops
+	return Open(path, opts) // the original ones: resolve cannot be applied twice
 }
 
-// initFile crea un fitxer sense cap pàgina de dades.
+// initFile creates a file without any data page.
 func initFile(path string, o Options) error {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, o.FileMode)
 	if err != nil {
@@ -414,7 +416,7 @@ func initFile(path string, o Options) error {
 	return err
 }
 
-// Open obre un fitxer existent. La mida de pàgina es llegeix del fitxer.
+// Open opens an existing file. The page size is read from the file.
 func Open(path string, opts *Options) (*Pager, error) {
 	o := opts.resolve()
 	f, err := openFile(path)
@@ -432,7 +434,7 @@ func Open(path string, opts *Options) (*Pager, error) {
 	}
 	m, err := loadMeta(f)
 	for i := 0; err != nil && o.Shared && i < metaRetries; i++ {
-		time.Sleep(time.Millisecond) // un altre procés l'estava escrivint
+		time.Sleep(time.Millisecond) // another process was writing it
 		m, err = loadMeta(f)
 	}
 	if err != nil {
@@ -443,12 +445,12 @@ func Open(path string, opts *Options) (*Pager, error) {
 		return fail(err)
 	}
 	if need := int64(m.NumPages) * int64(m.PageSize); st.Size() < need {
-		return fail(fmt.Errorf("%w: el fitxer fa %d bytes i en calen %d", ErrCorrupt, st.Size(), need))
+		return fail(fmt.Errorf("%w: the file is %d bytes long and needs %d", ErrCorrupt, st.Size(), need))
 	}
 	p := newPager(f, o, m, st.Size())
 	p.counts = m.counts
 	if o.Shared {
-		// La llista de lliures només es pot llegir tenint el torn d'escriptura.
+		// The free list can only be read while holding the write turn.
 		p.flTxID = unknownTxID
 		if p.shared, err = openShared(path, st.Mode().Perm()); err != nil {
 			return fail(err)
@@ -462,7 +464,7 @@ func Open(path string, opts *Options) (*Pager, error) {
 	return p, nil
 }
 
-// lockWriter espera ser l'únic escriptor, com a màxim BusyTimeout.
+// lockWriter waits to be the only writer, for at most BusyTimeout.
 func (p *Pager) lockWriter() error {
 	if p.busy <= 0 {
 		p.writer <- struct{}{}
@@ -485,8 +487,8 @@ func (p *Pager) lockWriter() error {
 
 func (p *Pager) unlockWriter() { <-p.writer }
 
-// SyncDir fa durable la creació o el canvi de nom de path, si el sistema ho
-// permet.
+// SyncDir makes the creation or renaming of path durable, if the system allows
+// it.
 func SyncDir(path string) {
 	if d, err := os.Open(filepath.Dir(path)); err == nil {
 		d.Sync()
@@ -494,10 +496,10 @@ func SyncDir(path string) {
 	}
 }
 
-// PageSize retorna la mida de pàgina en bytes.
+// PageSize returns the page size in bytes.
 func (p *Pager) PageSize() int { return p.pageSize }
 
-// FileMode retorna els permisos del fitxer.
+// FileMode returns the permissions of the file.
 func (p *Pager) FileMode() (os.FileMode, error) {
 	st, err := p.f.Stat()
 	if err != nil {
@@ -506,9 +508,9 @@ func (p *Pager) FileMode() (os.FileMode, error) {
 	return st.Mode().Perm(), nil
 }
 
-// Close tanca el fitxer. Espera que acabi l'escriptor actual; si triga més de
-// BusyTimeout, retorna ErrBusy i el fitxer continua obert. Els lectors han
-// d'haver acabat.
+// Close closes the file. It waits for the current writer to finish; if that
+// takes longer than BusyTimeout, it returns ErrBusy and the file stays open.
+// The readers must have finished.
 func (p *Pager) Close() error {
 	if err := p.lockWriter(); err != nil {
 		return err
@@ -528,21 +530,21 @@ func (p *Pager) Close() error {
 	return p.f.Close()
 }
 
-// Stats és una instantània de comptadors interns, útil per a tests i eines.
+// Stats is a snapshot of internal counters, useful for tests and tools.
 type Stats struct {
 	PageSize      int
 	TxID          uint64
 	NumPages      uint64
-	FreePages     int // reutilitzables ara
-	PendingPages  int // alliberades però encara visibles per algun lector
-	FreelistPages int // pàgines que contenen la llista de lliures
+	FreePages     int // reusable now
+	PendingPages  int // freed but still visible to some reader
+	FreelistPages int // pages that hold the free list
 	CachePages    int
 }
 
-// counts són els comptadors de pàgines que publica cada escriptor en acabar.
+// counts are the page counters that each writer publishes when it finishes.
 type counts struct{ free, pending, freelist int }
 
-// count els calcula. Només ho pot fer qui té el torn d'escriptura.
+// count computes them. Only the holder of the write turn can do it.
 func (p *Pager) count() counts {
 	c := counts{free: len(p.free), freelist: len(p.flPages)}
 	for _, ids := range p.pending {
@@ -551,12 +553,12 @@ func (p *Pager) count() counts {
 	return c
 }
 
-// Stats no espera ningú: els comptadors són els que hi havia en acabar
-// l'última transacció d'escriptura, i corresponen sempre a TxID.
+// Stats waits for nobody: the counters are those at the end of the last write
+// transaction, and they always correspond to TxID.
 func (p *Pager) Stats() Stats {
 	p.mu.Lock()
 	if !p.closed {
-		p.refresh() // si falla, es dona l'últim estat conegut
+		p.refresh() // if it fails, the last known state is given
 	}
 	m, c := p.meta, p.counts
 	p.mu.Unlock()
@@ -580,10 +582,10 @@ func (p *Pager) readPage(id, numPages PageID) ([]byte, error) {
 	}
 	buf := make([]byte, p.pageSize)
 	if _, err := p.d.ReadAt(buf, int64(id)*int64(p.pageSize)); err != nil {
-		return nil, fmt.Errorf("pager: llegint la pàgina %d: %w", id, err)
+		return nil, fmt.Errorf("pager: reading page %d: %w", id, err)
 	}
 	if !pageIntact(id, buf) {
-		return nil, fmt.Errorf("%w: checksum incorrecte a la pàgina %d", ErrCorrupt, id)
+		return nil, fmt.Errorf("%w: wrong checksum in page %d", ErrCorrupt, id)
 	}
 	p.cache.put(id, buf)
 	return buf, nil
@@ -594,21 +596,23 @@ func (p *Pager) sync() error {
 		return nil
 	}
 	if err := p.d.Sync(); err != nil {
-		// Després d'un fsync fallit el nucli pot haver descartat pàgines
-		// brutes: continuar seria perillós.
+		// After a failed fsync the kernel may have dropped dirty pages: going on would
+		// be dangerous.
 		return p.fail(err)
 	}
 	return nil
 }
 
-// secureMeta assegura que la meta actual sigui al disc. Un commit reutilitza
-// pàgines de l'anterior: si l'actual no hi fos i se n'anés la llum, no en
-// quedaria cap de bona. Si l'ha escrit un altre procés, o un que ja ha mort, no
-// se sap si en va arribar a fer l'fsync, o si li va fallar.
+// secureMeta makes sure that the current meta is on disk. A commit reuses pages
+// of the previous one: if the current one were not there and the power went
+// out, no good one would be left. If it was written by another process, or by
+// one that has died, it is not known whether it got to call fsync, or whether
+// that failed.
 //
-// Amb un fsync no n'hi ha prou: si l'anterior va fallar, el sistema operatiu dona
-// la pàgina per neta i no la torna a escriure. Per això es reescriu igual. Les
-// dades no cal, perquè la meta només s'escriu quan ja són al disc.
+// An fsync is not enough: if the previous one failed, the operating system
+// considers the page clean and does not write it again. That is why it is
+// rewritten anyway. The data does not need it, because the meta is only written
+// when the data is already on disk.
 func (p *Pager) secureMeta(m Meta) error {
 	if err := p.writeMeta(m); err != nil {
 		return err
@@ -624,14 +628,14 @@ func (p *Pager) writeMeta(m Meta) error {
 	b := make([]byte, p.pageSize)
 	m.marshal(b)
 	if _, err := p.d.WriteAt(b, int64(m.TxID%2)*int64(p.pageSize)); err != nil {
-		// Pot haver arribat sencera al disc. Si es continués des de l'anterior,
-		// es reutilitzarien pàgines que aquesta fa servir.
-		return p.fail(fmt.Errorf("pager: escrivint la meta-pàgina: %w", err))
+		// It may have reached the disk whole. Going on from the previous one would
+		// reuse pages that this one needs.
+		return p.fail(fmt.Errorf("pager: writing the meta page: %w", err))
 	}
 	return nil
 }
 
-// fail deixa el Pager inservible i retorna err.
+// fail makes the Pager unusable and returns err.
 func (p *Pager) fail(err error) error {
 	p.mu.Lock()
 	if p.failed == nil {
@@ -641,17 +645,17 @@ func (p *Pager) fail(err error) error {
 	return err
 }
 
-// ---------------------------------------------------------------- lectura
+// ---------------------------------------------------------------- reading
 
-// ReadTx és un snapshot de lectura: veu l'estat de l'últim commit en el
-// moment de BeginRead, passi el que passi després.
+// ReadTx is a read snapshot: it sees the state of the last commit at the time
+// of BeginRead, whatever happens later.
 type ReadTx struct {
 	p    *Pager
 	meta Meta
 	done atomic.Bool
 }
 
-// BeginRead obre un snapshot. S'ha de tancar amb Close.
+// BeginRead opens a snapshot. It must be closed with Close.
 func (p *Pager) BeginRead() (*ReadTx, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -671,7 +675,7 @@ func (t *ReadTx) TxID() uint64  { return t.meta.TxID }
 func (t *ReadTx) Root() PageID  { return t.meta.Root }
 func (t *ReadTx) PageSize() int { return t.p.pageSize }
 
-// Read retorna el contingut (immutable!) de la pàgina id.
+// Read returns the content (immutable!) of page id.
 func (t *ReadTx) Read(id PageID) ([]byte, error) {
 	if t.done.Load() {
 		return nil, ErrTxDone
@@ -679,7 +683,7 @@ func (t *ReadTx) Read(id PageID) ([]byte, error) {
 	return t.p.readPage(id, t.meta.NumPages)
 }
 
-// Close allibera el snapshot. És idempotent.
+// Close releases the snapshot. It is idempotent.
 func (t *ReadTx) Close() error {
 	if t.done.Swap(true) {
 		return nil
@@ -694,26 +698,26 @@ func (t *ReadTx) Close() error {
 	return nil
 }
 
-// ---------------------------------------------------------------- escriptura
+// ---------------------------------------------------------------- writing
 
-// WriteTx és l'única transacció d'escriptura activa.
+// WriteTx is the only active write transaction.
 type WriteTx struct {
 	p        *Pager
-	meta     Meta // estat base
+	meta     Meta // base state
 	numPages PageID
 	root     PageID
-	dirty    map[PageID][]byte   // pàgines noves que encara es poden modificar
-	spilled  map[PageID]struct{} // pàgines noves que ja són al fitxer (vegeu Spill)
+	dirty    map[PageID][]byte   // new pages that can still be modified
+	spilled  map[PageID]struct{} // new pages that are already in the file (see Spill)
 	spillErr error
-	freed    []PageID            // pàgines antigues alliberades (van a pending)
-	freedSet map[PageID]struct{} // totes les alliberades per aquesta tx
-	reusable []PageID            // pàgines d'aquesta tx alliberades abans del commit
-	fromFree []PageID            // pàgines preses de la llista global (per al rollback)
+	freed    []PageID            // old pages that have been freed (they go to pending)
+	freedSet map[PageID]struct{} // all the ones freed by this tx
+	reusable []PageID            // pages of this tx freed before the commit
+	fromFree []PageID            // pages taken from the global list (for the rollback)
 	done     bool
 }
 
-// BeginWrite espera que no hi hagi cap altra transacció d'escriptura. Si passa
-// BusyTimeout, retorna ErrBusy.
+// BeginWrite waits until there is no other write transaction. After
+// BusyTimeout, it returns ErrBusy.
 func (p *Pager) BeginWrite() (*WriteTx, error) {
 	if err := p.lockWriter(); err != nil {
 		return nil, err
@@ -734,11 +738,11 @@ func (p *Pager) BeginWrite() (*WriteTx, error) {
 		p.unlockWriter()
 		return nil, err
 	}
-	m := p.meta // amb el torn d'escriptura, no la canvia ningú més
+	m := p.meta // with the write turn, nobody else changes it
 	p.trim(m)
 
-	// Una pàgina alliberada per la tx T només és visible per a lectors < T.
-	// reusable passa sempre, hi hagi els lectors que hi hagi.
+	// A page freed by tx T is only visible to readers < T. reusable always passes,
+	// whatever readers there are.
 	for txid, ids := range p.pending {
 		if txid <= minR {
 			p.free = append(p.free, ids...)
@@ -756,27 +760,27 @@ func (p *Pager) BeginWrite() (*WriteTx, error) {
 	}, nil
 }
 
-// TxID és l'identificador que tindrà aquesta transacció si es confirma.
+// TxID is the identifier that this transaction will have if it is committed.
 func (t *WriteTx) TxID() uint64 { return t.meta.TxID + 1 }
 
 func (t *WriteTx) Root() PageID { return t.root }
 
 func (t *WriteTx) PageSize() int { return t.p.pageSize }
 
-// SetRoot canvia l'arrel que quedarà a la meta-page en fer Commit.
+// SetRoot changes the root that Commit will leave in the meta page.
 func (t *WriteTx) SetRoot(id PageID) error {
 	if t.done {
 		return ErrTxDone
 	}
 	if id != 0 && (id < MetaPages || id >= t.numPages) {
-		return fmt.Errorf("%w: arrel %d", ErrInvalidPage, id)
+		return fmt.Errorf("%w: root %d", ErrInvalidPage, id)
 	}
 	t.root = id
 	return nil
 }
 
-// Alloc retorna una pàgina nova (zeros) que es pot escriure fins al Commit. Els
-// primers PageHeader bytes són del pager.
+// Alloc returns a new page (zeroed) that can be written until Commit. The first
+// PageHeader bytes belong to the pager.
 func (t *WriteTx) Alloc() (PageID, []byte, error) {
 	if t.done {
 		return 0, nil, ErrTxDone
@@ -800,9 +804,8 @@ func (t *WriteTx) Alloc() (PageID, []byte, error) {
 	return id, buf, nil
 }
 
-// Free marca la pàgina com a lliure. Si és una pàgina confirmada, continua
-// sent llegible pels lectors antics i no es reutilitzarà fins que aquests
-// acabin.
+// Free marks the page as free. If it is a committed page, old readers can still
+// read it, and it will not be reused until they finish.
 func (t *WriteTx) Free(id PageID) error {
 	if t.done {
 		return ErrTxDone
@@ -817,7 +820,7 @@ func (t *WriteTx) Free(id PageID) error {
 	_, isDirty := t.dirty[id]
 	_, isSpilled := t.spilled[id]
 	if isDirty || isSpilled {
-		// Només la coneix aquesta transacció: es pot reutilitzar de seguida.
+		// Only this transaction knows about it: it can be reused right away.
 		delete(t.dirty, id)
 		delete(t.spilled, id)
 		t.reusable = append(t.reusable, id)
@@ -827,13 +830,15 @@ func (t *WriteTx) Free(id PageID) error {
 	return nil
 }
 
-// Spill evita que una transacció llarga ompli la memòria: si té més
-// d'Options.TxPages pàgines modificades, les escriu al fitxer. A partir de llavors
-// són com les confirmades: IsDirty és fals i, per canviar-les, s'han de copiar.
-// Per això només s'ha de cridar quan no hi ha cap buffer d'Alloc a mig omplir.
+// Spill keeps a long transaction from filling the memory: if it has more than
+// Options.TxPages modified pages, it writes them to the file. From then on they
+// are like committed ones: IsDirty is false and they must be copied to be
+// changed. That is why it must only be called when no Alloc buffer is half
+// filled.
 //
-// No cal fsync ni canvia res per a ningú més: són pàgines lliures o noves, i fins
-// al Commit cap meta no hi arriba. Si falla, la transacció ja no es pot confirmar.
+// It needs no fsync and changes nothing for anybody else: they are free or new
+// pages, and no meta reaches them until Commit. If it fails, the transaction
+// can no longer be committed.
 func (t *WriteTx) Spill() error {
 	if t.done {
 		return ErrTxDone
@@ -845,8 +850,8 @@ func (t *WriteTx) Spill() error {
 		return t.spillErr
 	}
 	for id, b := range t.dirty {
-		// Si es fa Rollback, la cache en conserva el contingut, però no es llegirà:
-		// qui torni a fer servir la pàgina la demanarà abans amb Alloc.
+		// After a Rollback the cache still has the content, but it will not be read:
+		// whoever uses the page again will ask for it first with Alloc.
 		t.p.cache.put(id, b)
 		t.spilled[id] = struct{}{}
 	}
@@ -854,8 +859,8 @@ func (t *WriteTx) Spill() error {
 	return nil
 }
 
-// writeDirty escriu les pàgines modificades, amb el checksum. numPages són les que
-// ha de tenir el fitxer.
+// writeDirty writes the modified pages, with their checksum. numPages is how
+// many pages the file must have.
 func (t *WriteTx) writeDirty(numPages PageID) error {
 	p := t.p
 	ps := int64(p.pageSize)
@@ -865,10 +870,10 @@ func (t *WriteTx) writeDirty(numPages PageID) error {
 		}
 	}
 
-	// El fitxer ha de cobrir totes les pàgines abans d'escriure.
+	// The file must cover all the pages before writing.
 	if need := int64(numPages) * ps; need > p.fileSize {
 		if err := p.d.Truncate(need); err != nil {
-			return fmt.Errorf("pager: ampliant el fitxer: %w", err)
+			return fmt.Errorf("pager: growing the file: %w", err)
 		}
 		p.fileSize = need
 	}
@@ -881,22 +886,22 @@ func (t *WriteTx) writeDirty(numPages PageID) error {
 	for _, id := range order {
 		sealPage(id, t.dirty[id])
 		if _, err := p.d.WriteAt(t.dirty[id], int64(id)*ps); err != nil {
-			return fmt.Errorf("pager: escrivint la pàgina %d: %w", id, err)
+			return fmt.Errorf("pager: writing page %d: %w", id, err)
 		}
 	}
 	return nil
 }
 
-// IsDirty indica si la pàgina l'ha creat aquesta transacció i encara és en
-// memòria. Només aquestes es poden modificar in-place; la resta s'han de copiar
+// IsDirty tells whether the page was created by this transaction and is still
+// in memory. Only those can be modified in place; the rest must be copied
 // (COW).
 func (t *WriteTx) IsDirty(id PageID) bool {
 	_, ok := t.dirty[id]
 	return ok
 }
 
-// Read llegeix una pàgina veient els canvis d'aquesta transacció. Si
-// IsDirty(id) és cert, el buffer retornat es pot modificar.
+// Read reads a page including the changes of this transaction. If IsDirty(id)
+// is true, the returned buffer can be modified.
 func (t *WriteTx) Read(id PageID) ([]byte, error) {
 	if t.done {
 		return nil, ErrTxDone
@@ -907,7 +912,7 @@ func (t *WriteTx) Read(id PageID) ([]byte, error) {
 	return t.p.readPage(id, t.numPages)
 }
 
-// Rollback descarta els canvis.
+// Rollback discards the changes.
 func (t *WriteTx) Rollback() error {
 	if t.done {
 		return ErrTxDone
@@ -922,11 +927,13 @@ func (t *WriteTx) restore() {
 	t.p.trim(t.meta)
 }
 
-// trim retalla el que una transacció descartada, o d'un procés que ha mort, hagi
-// deixat al final del fitxer: podria haver omplert el disc. Cal el torn d'escriptura.
+// trim cuts off what a discarded transaction, or one from a dead process, has
+// left at the end of the file: it could have filled the disk. It needs the
+// write turn.
 //
-// L'última pàgina de m és la més alta de qualsevol meta, perquè NumPages no baixa mai.
-// Si el Pager ha fallat no es toca res: potser hi ha una meta més nova que m.
+// The last page of m is the highest of any meta, because NumPages never goes
+// down. If the Pager has failed nothing is touched: there may be a meta newer
+// than m.
 func (p *Pager) trim(m Meta) {
 	need := int64(m.NumPages) * int64(p.pageSize)
 	p.mu.Lock()
@@ -935,7 +942,7 @@ func (p *Pager) trim(m Meta) {
 	if failed || p.fileSize <= need {
 		return
 	}
-	if p.d.Truncate(need) == nil { // si no es pot, només es perd espai
+	if p.d.Truncate(need) == nil { // if it cannot be done, only space is lost
 		p.fileSize = need
 	}
 }
@@ -955,17 +962,17 @@ func (t *WriteTx) finish() {
 	p.unlockWriter()
 }
 
-// Commit fa durables els canvis: escriu les pàgines noves i la llista de
-// lliures, fsync, escriu la nova meta-page i fsync. Si retorna error, la
-// transacció s'ha descartat, tret que l'error sigui d'fsync o en escriure la
-// meta-page: llavors no se sap si s'ha confirmat, i el Pager queda inservible
-// (ErrFailed) fins que es tanqui i es reobri.
+// Commit makes the changes durable: it writes the new pages and the free list,
+// calls fsync, writes the new meta page and calls fsync again. If it returns an
+// error, the transaction has been discarded, unless the error is from fsync or
+// from writing the meta page: then it is not known whether it was committed,
+// and the Pager is unusable (ErrFailed) until it is closed and reopened.
 func (t *WriteTx) Commit() error {
 	if t.done {
 		return ErrTxDone
 	}
 	if len(t.dirty) == 0 && len(t.spilled) == 0 && len(t.freed) == 0 && t.spillErr == nil && t.root == t.meta.Root {
-		t.restore() // res a confirmar
+		t.restore() // nothing to commit
 		t.finish()
 		return nil
 	}
@@ -985,7 +992,7 @@ func (t *WriteTx) commit() error {
 	txid := t.meta.TxID + 1
 	ps := int64(p.pageSize)
 
-	// Estat nou (no es toca p.* fins que el commit sigui definitiu).
+	// New state (p.* is not touched until the commit is final).
 	newFree := make([]PageID, 0, len(p.free)+len(t.reusable))
 	newFree = append(newFree, p.free...)
 	newFree = append(newFree, t.reusable...)
@@ -997,16 +1004,15 @@ func (t *WriteTx) commit() error {
 	if len(t.freed) > 0 {
 		newPending[txid] = t.freed
 	}
-	// La cadena antiga només la necessita la meta anterior, per si aquest
-	// commit queda a mitges: cap lector la llegeix, i la transacció següent ja
-	// la pot reutilitzar. Si hagués d'esperar els lectors, amb un de llarg cada
-	// commit deixaria pendent una cadena sencera i el fitxer creixeria
-	// exponencialment.
+	// The old chain is only needed by the previous meta, in case this commit is
+	// left halfway: no reader reads it, and the next transaction can already reuse
+	// it. If it had to wait for the readers, with a long one each commit would
+	// leave a whole chain pending and the file would grow exponentially.
 	if len(p.flPages) > 0 {
 		newPending[reusable] = p.flPages
 	}
-	// Pàgines per guardar la llista de lliures. Es treuen de newFree, i això
-	// només pot fer que en calguin menys.
+	// Pages to store the free list. They are taken from newFree, which can only
+	// make fewer of them necessary.
 	numPages := t.numPages
 	var fl []PageID
 	var pages [][]freeRun
@@ -1047,14 +1053,14 @@ func (t *WriteTx) commit() error {
 		}
 		sealPage(id, buf)
 		if _, err := p.d.WriteAt(buf, int64(id)*ps); err != nil {
-			return fmt.Errorf("pager: escrivint la llista de lliures: %w", err)
+			return fmt.Errorf("pager: writing the free list: %w", err)
 		}
 	}
 	if err := p.sync(); err != nil {
 		return err
 	}
 
-	// Punt de commit: la meta-page.
+	// Commit point: the meta page.
 	m := Meta{PageSize: uint32(p.pageSize), TxID: txid, Root: t.root, NumPages: numPages}
 	if len(fl) > 0 {
 		m.Freelist = fl[0]
@@ -1070,14 +1076,14 @@ func (t *WriteTx) commit() error {
 		return err
 	}
 
-	// Publicació.
+	// Publication.
 	p.free, p.pending, p.flPages = newFree, newPending, fl
 	p.flTxID, p.durable = txid, txid
 	for id, b := range t.dirty {
 		p.cache.put(id, b)
 	}
 	p.mu.Lock()
-	p.meta, p.counts = m, m.counts // alhora: Stats no els ha de veure mai barrejats
+	p.meta, p.counts = m, m.counts // at once: Stats must never see them mixed
 	p.mu.Unlock()
 	return nil
 }

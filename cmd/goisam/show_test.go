@@ -13,16 +13,16 @@ import (
 )
 
 type showClient struct {
-	ID    int64     `goisam:"id,key,serial"`
-	Nom   string    `goisam:"nom,index:text"`
-	Zona  *int      `goisam:"zona"`
-	Alta  time.Time `goisam:"alta,index=zona_alta:2:desc"`
-	Lloc  string    `goisam:"lloc,index=zona_alta:1"`
-	Saldo float64   `goisam:"saldo"`
-	Foto  []byte    `goisam:"foto"`
+	ID      int64     `goisam:"id,key,serial"`
+	Name    string    `goisam:"name,index:text"`
+	Zone    *int      `goisam:"zone"`
+	Since   time.Time `goisam:"since,index=place_since:2:desc"`
+	Place   string    `goisam:"place,index=place_since:1"`
+	Balance float64   `goisam:"balance"`
+	Photo   []byte    `goisam:"photo"`
 }
 
-type showLinia struct {
+type showLine struct {
 	Client int64 `goisam:"client,key:1,ref=clients:cascade"`
 	N      int64 `goisam:"n,key:2:desc"`
 	Ok     bool  `goisam:"ok"`
@@ -42,17 +42,17 @@ func showFile(t *testing.T) string {
 	defer db.Close()
 	cs, err := goisam.OpenStore[showClient](db, "clients")
 	must(err)
-	ls, err := goisam.OpenStore[showLinia](db, "linies")
+	ls, err := goisam.OpenStore[showLine](db, "lines")
 	must(err)
-	zona := 7
+	zone := 7
 	day := func(n int) time.Time { return time.Date(2026, 1, n, 10, 30, 0, 0, time.UTC) }
 	must(cs.Insert(
-		&showClient{Nom: "Àngela", Zona: &zona, Alta: day(3), Lloc: "Vic", Saldo: 1.5, Foto: []byte{1, 255}},
-		&showClient{Nom: "angela", Alta: day(1), Lloc: "Olot", Saldo: -20},
-		&showClient{Nom: "Pere\n\x1b[31m", Alta: day(2), Lloc: "Vic"},
-		&showClient{Nom: strings.Repeat("ç", 50), Lloc: "NULL"},
+		&showClient{Name: "Àngela", Zone: &zone, Since: day(3), Place: "Vic", Balance: 1.5, Photo: []byte{1, 255}},
+		&showClient{Name: "angela", Since: day(1), Place: "Olot", Balance: -20},
+		&showClient{Name: "Pere\n\x1b[31m", Since: day(2), Place: "Vic"},
+		&showClient{Name: strings.Repeat("ç", 50), Place: "NULL"},
 	))
-	must(ls.Insert(&showLinia{1, 1, true}, &showLinia{1, 2, false}, &showLinia{2, 1, true}))
+	must(ls.Insert(&showLine{1, 1, true}, &showLine{1, 2, false}, &showLine{2, 1, true}))
 	return path
 }
 
@@ -61,88 +61,88 @@ func TestShow(t *testing.T) {
 	long := strings.Repeat("ç", 39) + "…"
 	for _, c := range []struct{ args, want string }{
 		{"", `
-clients: 4 registres
-  id         int64    clau, serial (últim: 4)
-  nom        string
-  zona       int64    admet NULL
-  alta       int64
-  lloc       string
-  saldo      float64
-  foto       bytes
-  nom        índex    nom (text)
-  zona_alta  índex    lloc, alta (desc)
+clients: 4 records
+  id           int64    key, serial (last: 4)
+  name         string
+  zone         int64    allows NULL
+  since        int64
+  place        string
+  balance      float64
+  photo        bytes
+  name         index    name (text)
+  place_since  index    place, since (desc)
 
-linies: 3 registres
-  client  int64  clau 1, ref clients en cascada
-  n       int64  clau 2 desc
+lines: 3 records
+  client  int64  key 1, ref clients cascade
+  n       int64  key 2 desc
   ok      bool
 `},
-		{"linies", `
+		{"lines", `
 client  n  ok
 ──────  ─  ─────
      1  2  false
      1  1  true
      2  1  true
 
-3 registres
+3 records
 `},
-		{"linies -r -n 1", `
+		{"lines -r -n 1", `
 client  n  ok
 ──────  ─  ────
      2  1  true
 
-1 registre; n'hi ha més (-n 0 per veure'ls tots)
+1 record; there are more (-n 0 to see them all)
 `},
-		{"-n 1 linies client=2", `
+		{"-n 1 lines client=2", `
 client  n  ok
 ──────  ─  ────
      2  1  true
 
-1 registre
+1 record
 `},
-		{"linies client=1 ok=false", `
+		{"lines client=1 ok=false", `
 client  n  ok
 ──────  ─  ─────
      1  2  false
 
-1 registre
+1 record
 `},
-		{"linies client=9", "\ncap registre\n"},
-		{"clients id=1 -t alta", `
-id     1
-nom    Àngela
-zona   7
-alta   2026-01-03 10:30:00
-lloc   Vic
-saldo  1.5
-foto   0x01ff
+		{"lines client=9", "\nno records\n"},
+		{"clients id=1 -t since", `
+id       1
+name     Àngela
+zone     7
+since    2026-01-03 10:30:00
+place    Vic
+balance  1.5
+photo    0x01ff
 `},
 		{"clients id=3", `
-id     3
-nom    Pere\n\x1b[31m
-zona   NULL
-alta   1767349800000000
-lloc   Vic
-saldo  0
-foto   0x
+id       3
+name     Pere\n\x1b[31m
+zone     NULL
+since    1767349800000000
+place    Vic
+balance  0
+photo    0x
 `},
-		{"clients id=3 lloc=Olot", "\ncap registre\n"},
-		{"clients lloc=NULL", `
-id  nom                                       zona                alta  lloc    saldo  foto
-──  ────────────────────────────────────────  ────  ──────────────────  ──────  ─────  ────
- 4  ` + long + `  NULL  -62135596800000000  "NULL"      0  0x
+		{"clients id=3 place=Olot", "\nno records\n"},
+		{"clients place=NULL", `
+id  name                                      zone               since  place   balance  photo
+──  ────────────────────────────────────────  ────  ──────────────────  ──────  ───────  ─────
+ 4  ` + long + `  NULL  -62135596800000000  "NULL"        0  0x
 
-1 registre
+1 record
 `},
 	} {
 		code, out, errOut := exec(append([]string{"show", path}, strings.Fields(c.args)...)...)
 		if code != 0 || errOut != "" || "\n"+out != c.want {
-			t.Errorf("show %s: %d %s\n%s\nvolia%s", c.args, code, errOut, out, c.want)
+			t.Errorf("show %s: %d %s\n%s\nwant%s", c.args, code, errOut, out, c.want)
 		}
 	}
 }
 
-// ids retorna la primera columna.
+// showIDs returns the first column.
 func showIDs(t *testing.T, args ...string) string {
 	t.Helper()
 	code, out, errOut := exec(append([]string{"show"}, args...)...)
@@ -167,36 +167,36 @@ func TestShowConditions(t *testing.T) {
 	}{
 		{"1 2 3 4", nil},
 		{"4 3 2 1", []string{"-r"}},
-		{"1", []string{"nom=Àngela"}}, // l'índex de text també troba angela
-		{"1 2", []string{"nom~ANGE"}},
-		{"1 2 3", []string{"nom~e"}},
-		{"2 3 4", []string{"zona=NULL"}},
-		{"1", []string{"zona~7"}},
-		{"", []string{"zona~null"}},
-		{"1 3", []string{"lloc=Vic"}}, // per l'índex, la data més nova primer
-		{"3 1", []string{"lloc=Vic", "-r"}},
-		{"3", []string{"-t", "alta", "lloc=Vic", "alta=2026-01-02 10:30"}},
-		{"3", []string{"-t", "alta", "alta~2026-01-02"}},
-		{"", []string{"-t", "alta", "alta=2026-01-02"}},
-		{"4 2 1 3", []string{"-i", "zona_alta"}},
-		{"3 1 2 4", []string{"-i", "zona_alta", "-r"}},
-		{"1", []string{"-i", "zona_alta", "id~1", "lloc~i"}},
-		{"2", []string{"saldo=-20"}},
-		{"1", []string{"foto=0x01FF"}},
-		{"2 3 4", []string{"foto="}},
-		{"", []string{"foto=00"}},
+		{"1", []string{"name=Àngela"}}, // the text index also finds angela
+		{"1 2", []string{"name~ANGE"}},
+		{"1 2 3", []string{"name~e"}},
+		{"2 3 4", []string{"zone=NULL"}},
+		{"1", []string{"zone~7"}},
+		{"", []string{"zone~null"}},
+		{"1 3", []string{"place=Vic"}}, // because of the index, the newest date first
+		{"3 1", []string{"place=Vic", "-r"}},
+		{"3", []string{"-t", "since", "place=Vic", "since=2026-01-02 10:30"}},
+		{"3", []string{"-t", "since", "since~2026-01-02"}},
+		{"", []string{"-t", "since", "since=2026-01-02"}},
+		{"4 2 1 3", []string{"-i", "place_since"}},
+		{"3 1 2 4", []string{"-i", "place_since", "-r"}},
+		{"1", []string{"-i", "place_since", "id~1", "place~i"}},
+		{"2", []string{"balance=-20"}},
+		{"1", []string{"photo=0x01FF"}},
+		{"2 3 4", []string{"photo="}},
+		{"", []string{"photo=00"}},
 		{"1 2", []string{"-n", "2"}},
 		{"1 2 3 4", []string{"-n", "0"}},
 	} {
 		if got := showIDs2(t, path, c.args); got != c.want {
-			t.Errorf("%q: %q, volia %q", c.args, got, c.want)
+			t.Errorf("%q: %q, want %q", c.args, got, c.want)
 		}
 	}
 }
 
 func showIDs2(t *testing.T, path string, args []string) string {
 	t.Helper()
-	if _, out, _ := exec(append([]string{"show", path, "clients"}, args...)...); out == "cap registre\n" {
+	if _, out, _ := exec(append([]string{"show", path, "clients"}, args...)...); out == "no records\n" {
 		return ""
 	}
 	return showIDs(t, append([]string{path, "clients"}, args...)...)
@@ -209,20 +209,20 @@ func TestShowErrors(t *testing.T) {
 		text string
 		args []string
 	}{
-		{2, "falta el fitxer", nil},
+		{2, "the file is missing", nil},
 		{2, "", []string{"-n", "x", path, "clients"}},
-		{2, "negatiu", []string{"-n", "-1", path, "clients"}},
-		{2, "opcions", []string{path, "-r"}},
-		{2, "Ús:", []string{"-h"}},
-		{1, "no existeix", []string{path, "res"}},
-		{1, `cap camp "x"`, []string{path, "clients", "x=1"}},
-		{1, "condició", []string{path, "clients", "id"}},
+		{2, "negative", []string{"-n", "-1", path, "clients"}},
+		{2, "options", []string{path, "-r"}},
+		{2, "Usage:", []string{"-h"}},
+		{1, "does not exist", []string{path, "nothing"}},
+		{1, `no field "x"`, []string{path, "clients", "x=1"}},
+		{1, "condition", []string{path, "clients", "id"}},
 		{1, "int64", []string{path, "clients", "id=a"}},
 		{1, "NULL", []string{path, "clients", "id=NULL"}},
-		{1, "2026-12-31", []string{path, "clients", "-t", "alta", "alta=ahir"}},
-		{1, "-t", []string{path, "clients", "-t", "nom"}},
+		{1, "2026-12-31", []string{path, "clients", "-t", "since", "since=yesterday"}},
+		{1, "-t", []string{path, "clients", "-t", "name"}},
 		{1, "-t", []string{path, "clients", "-t", "x"}},
-		{1, "índex", []string{path, "clients", "-i", "x"}},
+		{1, "index", []string{path, "clients", "-i", "x"}},
 		{1, "", []string{path + "x"}},
 	} {
 		code, out, errOut := exec(append([]string{"show"}, c.args...)...)
@@ -232,7 +232,7 @@ func TestShowErrors(t *testing.T) {
 	}
 }
 
-// Amb molts registres no s'espera a tenir-los tots, i no se'n perd cap.
+// With many records it does not wait to have them all, and none is lost.
 func TestShowManyRows(t *testing.T) {
 	defer func(n int) { showSample = n }(showSample)
 	showSample = 10
@@ -241,15 +241,15 @@ func TestShowManyRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := goisam.OpenStore[showLinia2](db, "t")
+	s, err := goisam.OpenStore[showLine2](db, "t")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []int{9, 10, 11, 35} {
-		var recs []*showLinia2
+		var recs []*showLine2
 		var want []string
 		for i := range n {
-			recs = append(recs, &showLinia2{int64(i)})
+			recs = append(recs, &showLine2{int64(i)})
 			want = append(want, fmt.Sprint(i))
 		}
 		if _, err := s.By("").Delete(); err != nil {
@@ -265,14 +265,14 @@ func TestShowManyRows(t *testing.T) {
 		if db, err = goisam.Open(path, nil); err != nil {
 			t.Fatal(err)
 		}
-		if s, err = goisam.OpenStore[showLinia2](db, "t"); err != nil {
+		if s, err = goisam.OpenStore[showLine2](db, "t"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	db.Close()
 }
 
-type showLinia2 struct {
+type showLine2 struct {
 	ID int64 `goisam:"id,key"`
 }
 
@@ -302,7 +302,7 @@ func TestChooseKey(t *testing.T) {
 		}
 		index, vals := chooseKey(d, c.index, equal)
 		if got := fmt.Sprint(index, " ", vals); got != c.want {
-			t.Errorf("%q amb %q: %s, volia %s", c.index, c.known, got, c.want)
+			t.Errorf("%q with %q: %s, want %s", c.index, c.known, got, c.want)
 		}
 	}
 }
@@ -318,8 +318,8 @@ type showRandom struct {
 	I2 *float32 `goisam:"i2,index=li:2"`
 }
 
-// Sigui quin sigui l'índex que es tria, els registres han de ser els mateixos que
-// mirant-los tots.
+// Whichever index is chosen, the records must be the same as when looking at
+// them all.
 func TestShowRandom(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	path := filepath.Join(t.TempDir(), "r.db")
@@ -358,7 +358,7 @@ func TestShowRandom(t *testing.T) {
 		for _, l := range strings.Split(out, "\n") {
 			if f := strings.Fields(l); len(f) > 5 && f[0][0] >= '0' && f[0][0] <= '9' {
 				ids = append(ids, f[0])
-			} else if len(f) == 2 && f[0] == "id" { // un registre sencer
+			} else if len(f) == 2 && f[0] == "id" { // a full record
 				ids = append(ids, f[1])
 			}
 		}
@@ -372,7 +372,7 @@ func TestShowRandom(t *testing.T) {
 			f := fields[i]
 			conds = append(conds, f+"="+values[f][rng.Intn(len(values[f]))])
 		}
-		// Cada condició per separat i recorrent un índex que no hi ajuda.
+		// Each condition separately and walking an index that does not help with it.
 		want := ids(nil)
 		for _, c := range conds {
 			index := "t"
@@ -386,11 +386,11 @@ func TestShowRandom(t *testing.T) {
 			conds = append(conds, "-r")
 		}
 		if got := ids(conds); !slices.Equal(got, want) {
-			t.Fatalf("%q: %v, volia %v", conds, got, want)
+			t.Fatalf("%q: %v, want %v", conds, got, want)
 		}
 		some += min(1, len(want))
 	}
 	if some < 100 {
-		t.Fatal("gairebé cap cerca no troba res: ", some)
+		t.Fatal("almost no search finds anything: ", some)
 	}
 }

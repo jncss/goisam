@@ -15,58 +15,58 @@ import (
 	"time"
 )
 
-type venda struct {
+type sale struct {
 	ID     int64         `goisam:"id,key,serial"`
 	Client int64         `goisam:"client,index"`
-	Ciutat string        `goisam:"ciutat"`
+	City   string        `goisam:"city"`
 	Total  int64         `goisam:"total"`
-	Pes    float64       `goisam:"pes"`
-	Temps  time.Duration `goisam:"temps"`
-	Nota   *string       `goisam:"nota"`
+	Weight float64       `goisam:"weight"`
+	Time   time.Duration `goisam:"time"`
+	Note   *string       `goisam:"note"`
 }
 
 func TestGroupModel(t *testing.T) {
 	db, _ := newDB(t)
-	s := store[venda](t, db, "vendes")
+	s := store[sale](t, db, "sales")
 	rng := rand.New(rand.NewSource(1))
-	var all []venda
+	var all []sale
 	for range 400 {
-		v := venda{Client: rng.Int63n(20), Ciutat: fmt.Sprint("c", rng.Intn(5)), Total: rng.Int63n(200) - 100,
-			Pes: float64(rng.Intn(100)) / 4, Temps: time.Duration(rng.Intn(1000))}
+		v := sale{Client: rng.Int63n(20), City: fmt.Sprint("c", rng.Intn(5)), Total: rng.Int63n(200) - 100,
+			Weight: float64(rng.Intn(100)) / 4, Time: time.Duration(rng.Intn(1000))}
 		must(t, s.Insert(&v))
 		all = append(all, v)
 	}
 	byClient := slices.Clone(all)
-	slices.SortStableFunc(byClient, func(a, b venda) int { return cmp.Compare(a.Client, b.Client) })
+	slices.SortStableFunc(byClient, func(a, b sale) int { return cmp.Compare(a.Client, b.Client) })
 	reversed := slices.Clone(byClient)
 	slices.Reverse(reversed)
-	odd := func(v *venda) bool { return v.Total%2 != 0 }
-	filtered := slices.DeleteFunc(slices.Clone(all), func(v venda) bool { return !odd(&v) })
+	odd := func(v *sale) bool { return v.Total%2 != 0 }
+	filtered := slices.DeleteFunc(slices.Clone(all), func(v sale) bool { return !odd(&v) })
 	largest := slices.Clone(all)
-	slices.SortStableFunc(largest, func(a, b venda) int { return cmp.Compare(b.Total, a.Total) })
+	slices.SortStableFunc(largest, func(a, b sale) int { return cmp.Compare(b.Total, a.Total) })
 
-	total := func(v *venda) int64 { return v.Total }
-	client := func(v *venda) int64 { return v.Client }
-	type lloc struct {
+	total := func(v *sale) int64 { return v.Total }
+	client := func(v *sale) int64 { return v.Client }
+	type place struct {
 		Client int64
-		Ciutat string
+		City   string
 	}
 	for name, c := range map[string]struct {
-		q    Query[venda]
-		recs []venda
+		q    Query[sale]
+		recs []sale
 	}{
-		"totes":    {s.By(""), all},
-		"índex":    {s.By("client"), byClient},
-		"al revés": {s.By("client").Reverse(), reversed},
-		"rang":     {s.By("client").Eq(3), slices.DeleteFunc(slices.Clone(all), func(v venda) bool { return v.Client != 3 })},
-		"Where":    {s.Where(odd), filtered},
-		"Limit":    {s.By("client").Limit(50), byClient[:50]},
-		"OrderBy":  {s.OrderBy(Desc(total)).Limit(10), largest[:10]},
-		"cap":      {s.By("client").Eq(99), nil},
-		"Limit 0":  {s.By("").Limit(0), nil},
+		"all":       {s.By(""), all},
+		"index":     {s.By("client"), byClient},
+		"backwards": {s.By("client").Reverse(), reversed},
+		"range":     {s.By("client").Eq(3), slices.DeleteFunc(slices.Clone(all), func(v sale) bool { return v.Client != 3 })},
+		"Where":     {s.Where(odd), filtered},
+		"Limit":     {s.By("client").Limit(50), byClient[:50]},
+		"OrderBy":   {s.OrderBy(Desc(total)).Limit(10), largest[:10]},
+		"none":      {s.By("client").Eq(99), nil},
+		"Limit 0":   {s.By("").Limit(0), nil},
 	} {
 		var want Summary[int64]
-		var groups []Group[lloc, int64]
+		var groups []Group[place, int64]
 		for _, v := range c.recs {
 			if want.Count == 0 || v.Total < want.Min {
 				want.Min = v.Total
@@ -76,25 +76,25 @@ func TestGroupModel(t *testing.T) {
 			}
 			want.Count++
 			want.Sum += v.Total
-			k := lloc{v.Client, v.Ciutat}
-			if !slices.ContainsFunc(groups, func(g Group[lloc, int64]) bool { return g.Key == k }) {
-				sub := s.By("client").Eq(v.Client).Where(func(o *venda) bool {
-					return o.Ciutat == v.Ciutat && slices.ContainsFunc(c.recs, func(r venda) bool { return r.ID == o.ID })
+			k := place{v.Client, v.City}
+			if !slices.ContainsFunc(groups, func(g Group[place, int64]) bool { return g.Key == k }) {
+				sub := s.By("client").Eq(v.Client).Where(func(o *sale) bool {
+					return o.City == v.City && slices.ContainsFunc(c.recs, func(r sale) bool { return r.ID == o.ID })
 				})
 				sum, err := Summarize(sub, total)
 				must(t, err)
-				groups = append(groups, Group[lloc, int64]{k, sum})
+				groups = append(groups, Group[place, int64]{k, sum})
 			}
 		}
 		got, err := Summarize(c.q, total)
 		must(t, err)
 		if got != want {
-			t.Errorf("%s: %+v, volia %+v", name, got, want)
+			t.Errorf("%s: %+v, want %+v", name, got, want)
 		}
 		if sum, err := Sum(c.q, total); err != nil || sum != want.Sum {
 			t.Errorf("%s: %d %v", name, sum, err)
 		}
-		gs, err := GroupBy(c.q, func(v *venda) lloc { return lloc{v.Client, v.Ciutat} }, total)
+		gs, err := GroupBy(c.q, func(v *sale) place { return place{v.Client, v.City} }, total)
 		must(t, err)
 		if !slices.Equal(gs, groups) {
 			t.Errorf("%s:\n%v\nvolia\n%v", name, gs, groups)
@@ -110,15 +110,15 @@ func TestGroupModel(t *testing.T) {
 		}
 	}
 
-	if d, err := Sum(s.By("").Limit(2), func(v *venda) time.Duration { return v.Temps }); err != nil || d != all[0].Temps+all[1].Temps {
+	if d, err := Sum(s.By("").Limit(2), func(v *sale) time.Duration { return v.Time }); err != nil || d != all[0].Time+all[1].Time {
 		t.Fatal(d, err)
 	}
-	// Dins d'una transacció veu els canvis encara no confirmats.
+	// Within a transaction it sees the changes not yet committed.
 	must(t, db.Update(func(tx *Tx) error {
 		s := s.With(tx)
 		before, err := Sum(s.By(""), total)
 		must(t, err)
-		must(t, s.Insert(&venda{Total: 1000}))
+		must(t, s.Insert(&sale{Total: 1000}))
 		if after, err := Sum(s.By(""), total); err != nil || after != before+1000 {
 			t.Fatal(before, after, err)
 		}
@@ -161,16 +161,16 @@ func TestSumOverflow(t *testing.T) {
 	}
 
 	db, _ := newDB(t)
-	s := store[venda](t, db, "vendes")
-	must(t, s.Insert(&venda{Client: 1, Total: math.MaxInt64}, &venda{Client: 2, Total: 1}, &venda{Client: 2, Total: 2}))
-	total := func(v *venda) int64 { return v.Total }
+	s := store[sale](t, db, "sales")
+	must(t, s.Insert(&sale{Client: 1, Total: math.MaxInt64}, &sale{Client: 2, Total: 1}, &sale{Client: 2, Total: 2}))
+	total := func(v *sale) int64 { return v.Total }
 	if sum, err := Sum(s.By(""), total); !errors.Is(err, ErrSumOverflow) || sum != 0 {
 		t.Fatal(sum, err)
 	}
-	if gs, err := GroupBy(s.By(""), func(v *venda) int64 { return v.Client }, total); err != nil || gs[0].Sum != math.MaxInt64 || gs[1].Sum != 3 {
-		t.Fatal(gs, err) // cada grup hi cap
+	if gs, err := GroupBy(s.By(""), func(v *sale) int64 { return v.Client }, total); err != nil || gs[0].Sum != math.MaxInt64 || gs[1].Sum != 3 {
+		t.Fatal(gs, err) // each group fits
 	}
-	gs, err := GroupBy(s.By(""), func(*venda) bool { return true }, total)
+	gs, err := GroupBy(s.By(""), func(*sale) bool { return true }, total)
 	wantErr(t, err, ErrSumOverflow)
 	if gs != nil {
 		t.Fatal(gs)
@@ -179,13 +179,13 @@ func TestSumOverflow(t *testing.T) {
 
 func TestGroupErrors(t *testing.T) {
 	db, _ := newDB(t)
-	s := store[venda](t, db, "vendes")
-	one := func(*venda) int { return 1 }
-	_, err := Sum(s.By("res"), one)
+	s := store[sale](t, db, "sales")
+	one := func(*sale) int { return 1 }
+	_, err := Sum(s.By("nothing"), one)
 	wantErr(t, err, ErrNoIndex)
 	_, err = CountBy(s.By("client").Eq("x"), one)
 	wantErr(t, err, ErrKeyType)
-	_, err = CountBy(s.By(""), func(v *venda) *string { return v.Nota })
+	_, err = CountBy(s.By(""), func(v *sale) *string { return v.Note })
 	wantErr(t, err, ErrKeyType)
 	must(t, db.Update(func(tx *Tx) error {
 		_, err := Sum(s.By(""), one)
@@ -196,11 +196,11 @@ func TestGroupErrors(t *testing.T) {
 
 func TestCountByOrder(t *testing.T) {
 	db, _ := newDB(t)
-	s := store[venda](t, db, "vendes")
+	s := store[sale](t, db, "sales")
 	for _, c := range []string{"Vic", "Olot", "Vic", "Berga", "Olot", "Vic"} {
-		must(t, s.Insert(&venda{Ciutat: c}))
+		must(t, s.Insert(&sale{City: c}))
 	}
-	got, err := CountBy(s.By(""), func(v *venda) string { return v.Ciutat })
+	got, err := CountBy(s.By(""), func(v *sale) string { return v.City })
 	must(t, err)
 	if want := []KeyCount[string]{{"Vic", 3}, {"Olot", 2}, {"Berga", 1}}; !reflect.DeepEqual(got, want) {
 		t.Fatal(got)
@@ -208,10 +208,10 @@ func TestCountByOrder(t *testing.T) {
 }
 
 func ExampleGroupBy() {
-	type Factura struct {
+	type Invoice struct {
 		Num    int64  `goisam:"num,key,serial"`
 		Client string `goisam:"client,index"`
-		Total  int64  `goisam:"total"` // en cèntims
+		Total  int64  `goisam:"total"` // in cents
 	}
 	dir, _ := os.MkdirTemp("", "goisam")
 	defer os.RemoveAll(dir)
@@ -220,19 +220,19 @@ func ExampleGroupBy() {
 		log.Fatal(err)
 	}
 	defer db.Close()
-	factures, err := OpenStore[Factura](db, "factures")
+	invoices, err := OpenStore[Invoice](db, "invoices")
 	if err != nil {
 		log.Fatal(err)
 	}
-	factures.Insert(&Factura{Client: "Biel", Total: 500}, &Factura{Client: "Anna", Total: 1000}, &Factura{Client: "Biel", Total: 2500})
+	invoices.Insert(&Invoice{Client: "Biel", Total: 500}, &Invoice{Client: "Anna", Total: 1000}, &Invoice{Client: "Biel", Total: 2500})
 
-	grups, err := GroupBy(factures.By("client"),
-		func(f *Factura) string { return f.Client },
-		func(f *Factura) int64 { return f.Total })
+	groups, err := GroupBy(invoices.By("client"),
+		func(f *Invoice) string { return f.Client },
+		func(f *Invoice) int64 { return f.Total })
 	if err != nil {
 		log.Fatal(err)
 	}
-	for _, g := range grups {
+	for _, g := range groups {
 		fmt.Println(g.Key, g.Count, g.Sum, g.Mean())
 	}
 	// Output:

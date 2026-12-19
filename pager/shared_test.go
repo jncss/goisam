@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// Dos Open d'un mateix procés es comporten com dos processos, perquè els
-// bloquejos són de cada Open.
+// Two Opens of the same process behave like two processes, because the locks
+// belong to each Open.
 
 func sharedOpts(ps int) *Options {
 	return &Options{PageSize: ps, NoSync: true, Shared: true, BusyTimeout: 5 * time.Second}
@@ -39,27 +39,27 @@ func TestSharedModes(t *testing.T) {
 	a := mustCreate(t, path, sharedOpts(512))
 	b := mustOpen(t, path, sharedOpts(0))
 	if _, err := Open(path, nil); !errors.Is(err, ErrLocked) {
-		t.Fatalf("exclusiu amb compartits oberts: %v", err)
+		t.Fatalf("exclusive with shared ones open: %v", err)
 	}
 	if _, err := Create(path, sharedOpts(512)); !errors.Is(err, os.ErrExist) {
-		t.Fatalf("Create sobre un que existeix: %v", err)
+		t.Fatalf("Create over an existing one: %v", err)
 	}
 	a.Close()
 	b.Close()
 	c := mustOpen(t, path, nil)
 	if _, err := Open(path, sharedOpts(0)); !errors.Is(err, ErrLocked) {
-		t.Fatalf("compartit amb un exclusiu obert: %v", err)
+		t.Fatalf("shared with an exclusive one open: %v", err)
 	}
 	c.Close()
 	ents, err := os.ReadDir(path[:len(path)-len("/test.db")])
 	if err != nil || len(ents) != 2 {
-		t.Fatalf("hi ha d'haver el fitxer i el de lectors: %v %v", ents, err)
+		t.Fatalf("there must be the file and the readers one: %v %v", ents, err)
 	}
-	if err := os.WriteFile(path+ReadersSuffix, []byte("una altra cosa"), 0o600); err != nil {
+	if err := os.WriteFile(path+ReadersSuffix, []byte("something else"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Open(path, sharedOpts(0)); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("fitxer de lectors estrany: %v", err)
+		t.Fatalf("strange readers file: %v", err)
 	}
 }
 
@@ -71,9 +71,9 @@ func TestSharedWritersTakeTurns(t *testing.T) {
 	b := mustOpen(t, path, o)
 	tx := mustBegin(t, a)
 	if _, err := b.BeginWrite(); !errors.Is(err, ErrBusy) {
-		t.Fatalf("segon escriptor: %v", err)
+		t.Fatalf("second writer: %v", err)
 	}
-	r, err := b.BeginRead() // llegir no espera ningú
+	r, err := b.BeginRead() // reading waits for nobody
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,15 +81,15 @@ func TestSharedWritersTakeTurns(t *testing.T) {
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	for i := range 20 { // l'ErrBusy no ha deixat cap bloqueig
+	for i := range 20 { // the ErrBusy has left no lock
 		replaceRoot(t, []*Pager{a, b}[i%2], byte(i))
 	}
 	if got := a.Stats(); got != func() Stats { s := b.Stats(); s.CachePages = got.CachePages; return s }() {
-		t.Fatalf("estats diferents: %+v %+v", got, b.Stats())
+		t.Fatalf("different states: %+v %+v", got, b.Stats())
 	}
 }
 
-// Un procés que escriu sense parar no ha de deixar els altres sense torn.
+// A process that never stops writing must not leave the others without a turn.
 func TestSharedWriterIsNotStarved(t *testing.T) {
 	path := tmpPath(t)
 	a := mustCreate(t, path, sharedOpts(512))
@@ -108,13 +108,13 @@ func TestSharedWriterIsNotStarved(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			time.Sleep(3 * time.Millisecond) // com si esperés el disc
+			time.Sleep(3 * time.Millisecond) // as if it waited for the disk
 			tx.Rollback()
 		}
 	}()
 	t0 := time.Now()
 	for range 20 {
-		time.Sleep(time.Millisecond) // que l'altre ja torni a tenir el torn
+		time.Sleep(time.Millisecond) // until the other one has the turn again
 		replaceRoot(t, b, 1)
 	}
 	d := time.Since(t0)
@@ -122,11 +122,11 @@ func TestSharedWriterIsNotStarved(t *testing.T) {
 	<-done
 	t.Logf("20 commits: %v", d)
 	if d > time.Second {
-		t.Fatalf("20 commits han trigat %v", d)
+		t.Fatalf("20 commits took %v", d)
 	}
 }
 
-// Una casella d'un procés mort no ha de retenir pàgines, i s'ha de reutilitzar.
+// A slot of a dead process must not retain pages, and it must be reused.
 func TestSharedDeadReader(t *testing.T) {
 	path := tmpPath(t)
 	a := mustCreate(t, path, sharedOpts(512))
@@ -142,18 +142,19 @@ func TestSharedDeadReader(t *testing.T) {
 		replaceRoot(t, a, byte(i))
 	}
 	if n := a.Stats().PendingPages; n < 50 {
-		t.Fatalf("el lector viu només reté %d pàgines", n)
+		t.Fatalf("the live reader only retains %d pages", n)
 	}
-	// Morir és això: el sistema operatiu tanca els fitxers i ningú no neteja res.
+	// This is what dying means: the operating system closes the files and nobody
+	// cleans up anything.
 	dead.shared.f.Close()
 	dead.f.Close()
 	replaceRoot(t, a, 2)
 	if n := a.Stats().PendingPages; n > 5 {
-		t.Fatalf("un lector mort reté %d pàgines", n)
+		t.Fatalf("a dead reader retains %d pages", n)
 	}
 	b := mustOpen(t, path, sharedOpts(0))
 	if b.shared.slot != dead.shared.slot {
-		t.Fatalf("casella %d, volia %d", b.shared.slot, dead.shared.slot)
+		t.Fatalf("slot %d, want %d", b.shared.slot, dead.shared.slot)
 	}
 	noRetention := func(what string) {
 		t.Helper()
@@ -161,10 +162,10 @@ func TestSharedDeadReader(t *testing.T) {
 			replaceRoot(t, a, byte(i))
 		}
 		if n := a.Stats().PendingPages; n > 5 {
-			t.Fatalf("%s: es retenen %d pàgines", what, n)
+			t.Fatalf("%s: %d pages are retained", what, n)
 		}
 	}
-	noRetention("casella heretada") // no n'ha d'heretar el lector
+	noRetention("inherited slot") // it must not inherit its reader
 	r, err := b.BeginRead()
 	if err != nil {
 		t.Fatal(err)
@@ -172,10 +173,10 @@ func TestSharedDeadReader(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	noRetention("lector tancat")
+	noRetention("closed reader")
 }
 
-// Si BeginWrite falla, ha de deixar anar el torn de tots els processos.
+// If BeginWrite fails, it must let go of the turn of all the processes.
 func TestSharedFailedBeginWrite(t *testing.T) {
 	path := tmpPath(t)
 	a := mustCreate(t, path, sharedOpts(512))
@@ -185,9 +186,9 @@ func TestSharedFailedBeginWrite(t *testing.T) {
 	replaceRoot(t, b, 3)
 	flipByte(t, path, int64(b.meta.Freelist)*512+100)
 	if _, err := a.BeginWrite(); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("llista de lliures malmesa: %v", err)
+		t.Fatalf("damaged free list: %v", err)
 	}
-	replaceRoot(t, b, 4) // la té en memòria: no l'ha de rellegir
+	replaceRoot(t, b, 4) // it has it in memory: it must not read it again
 	replaceRoot(t, a, 5)
 }
 
@@ -213,7 +214,8 @@ func TestFreelistRunFromTheFuture(t *testing.T) {
 	}
 }
 
-// Si un escriptor mor a mig commit, els altres continuen des de la meta anterior.
+// If a writer dies halfway through a commit, the others go on from the previous
+// meta.
 func TestSharedWriterDiesMidCommit(t *testing.T) {
 	path := tmpPath(t)
 	a := mustCreate(t, path, sharedOpts(512))
@@ -228,7 +230,7 @@ func TestSharedWriterDiesMidCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range 30 { // pàgines lliures i noves, que es queden a mig escriure
+	for range 30 { // free and new pages, left half written
 		id, buf, err := tx.Alloc()
 		if err != nil {
 			t.Fatal(err)
@@ -243,15 +245,15 @@ func TestSharedWriterDiesMidCommit(t *testing.T) {
 	for i := range 10 {
 		replaceRoot(t, a, byte(100+i))
 		if _, _, b := readRoot(t, a); !sameBody(b, filled(512, byte(100+i))) {
-			t.Fatal("contingut incorrecte")
+			t.Fatal("wrong content")
 		}
 	}
 	a.Close()
 	mustOpen(t, path, nil)
 }
 
-// Diversos Pager fan commits i tenen snapshots oberts alhora: cada lector ha de
-// veure sempre el que hi havia quan va començar, i no s'ha de perdre cap pàgina.
+// Several Pagers commit and hold snapshots at the same time: each reader must
+// always see what was there when it started, and no page must be lost.
 func TestSharedRandomModel(t *testing.T) {
 	for seed := range int64(30) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) { runSharedModel(t, seed) })
@@ -269,14 +271,14 @@ func runSharedModel(t *testing.T, seed int64) {
 	opts.CachePages = []int{0, 4, -1}[seed%3]
 	ps := []*Pager{mustCreate(t, path, opts), mustOpen(t, path, opts), mustOpen(t, path, opts)}
 	snaps := make([][]snap, len(ps))
-	live := map[PageID]byte{} // pàgines vives de l'última versió
+	live := map[PageID]byte{} // live pages of the last version
 
 	verify := func(s snap) {
 		t.Helper()
 		for id, v := range s.pages {
 			b, err := s.r.Read(id)
 			if err != nil || !bytes.Equal(b[PageHeader:], filled(512-PageHeader, v)) {
-				t.Fatalf("snapshot %d: la pàgina %d no és la seva (%v)", s.r.TxID(), id, err)
+				t.Fatalf("snapshot %d: page %d is not its own (%v)", s.r.TxID(), id, err)
 			}
 		}
 	}
@@ -289,7 +291,7 @@ func runSharedModel(t *testing.T, seed int64) {
 			next := map[PageID]byte{}
 			for id, v := range live {
 				if b, err := tx.Read(id); err != nil || b[100] != v {
-					t.Fatalf("pas %d: l'escriptor no veu la pàgina %d (%v)", step, id, err)
+					t.Fatalf("step %d: the writer does not see page %d (%v)", step, id, err)
 				}
 				if rng.Intn(3) == 0 {
 					if err := tx.Free(id); err != nil {
@@ -343,7 +345,7 @@ func runSharedModel(t *testing.T, seed int64) {
 			}
 			s := p.Stats()
 			if n := MetaPages + len(live) + s.FreePages + s.PendingPages + s.FreelistPages; uint64(n) != s.NumPages {
-				t.Fatalf("pas %d: pàgines perdudes: %d de %+v", step, n, s)
+				t.Fatalf("step %d: lost pages: %d of %+v", step, n, s)
 			}
 		}
 	}

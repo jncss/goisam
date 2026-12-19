@@ -1,0 +1,13 @@
+{{define "title"}}Summary{{end}}
+{{define "body"}}
+<h1>Summary</h1>
+{{if .Top}}
+<p>Total billed: {{euros .Total}}</p>
+<h2>Clients billed the most</h2>
+<table>
+  <tr><th>Client</th><th class="num">Invoices</th><th class="num">Total</th></tr>
+  {{range .Top}}<tr><td><a href="/clients/{{.Client.ID}}">{{.Client.Name}}</a></td><td class="num">{{.Invoices}}</td><td class="num">{{euros .Total}}</td></tr>
+  {{end}}
+</table>
+{{else}}<p>There are no invoices yet.</p>{{end}}
+{{end}}

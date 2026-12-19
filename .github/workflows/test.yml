@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ matrix.go }}
-          cache: false # no hi ha dependències
+          cache: false # there are no dependencies
       - run: go vet ./...
       - run: go test ./...
       - if: matrix.os == 'ubuntu-latest'

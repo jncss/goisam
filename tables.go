@@ -6,39 +6,39 @@ import (
 	"strings"
 )
 
-// Tables reuneix les taules d'un programa. S'incrusta en una estructura que té un
-// camp *Store per cada taula, i OpenAll l'omple:
+// Tables holds the tables of a program. It is embedded in a struct that has a
+// *Store field for each table, and OpenAll fills it in:
 //
-//	type Botiga struct {
-//		goisam.Tables[Botiga]
+//	type Shop struct {
+//		goisam.Tables[Shop]
 //		Clients  *goisam.Store[Client]  `goisam:"clients"`
-//		Factures *goisam.Store[Factura] `goisam:"factures"`
+//		Invoices *goisam.Store[Invoice] `goisam:"invoices"`
 //	}
 //
-//	botiga, err := goisam.OpenAll[Botiga](db)
-//	err = botiga.Clients.Insert(&anna) // una transacció per a ella sola
+//	shop, err := goisam.OpenAll[Shop](db)
+//	err = shop.Clients.Insert(&anna) // a transaction of its own
 //
-//	err = botiga.Update(func(b *Botiga) error {
-//		// Tot el que es fa amb b és a la mateixa transacció.
-//		if err := b.Clients.Update(&anna); err != nil {
+//	err = shop.Update(func(s *Shop) error {
+//		// Everything done with s is in the same transaction.
+//		if err := s.Clients.Update(&anna); err != nil {
 //			return err
 //		}
-//		return b.Factures.Insert(&f)
+//		return s.Invoices.Insert(&inv)
 //	})
 //
-// Dins d'una transacció, b.Update i b.View hi continuen, en lloc d'obrir-ne una
-// altra. Així, un mètode de Botiga que faci servir Update tant es pot cridar sol
-// com des d'un altre.
+// Within a transaction, s.Update and s.View carry on in it, instead of opening
+// another one. That way, a method of Shop that uses Update can be called both
+// on its own and from another one.
 type Tables[T any] struct {
-	self *T // l'estructura on és
+	self *T // the struct it is in
 	db   *DB
-	tx   *Tx     // nil = fora de transacció
-	path []int   // on és Tables dins de T
-	all  [][]int // on són els Store
+	tx   *Tx     // nil = outside a transaction
+	path []int   // where Tables is within T
+	all  [][]int // where the Stores are
 }
 
-// tableStore és un *Store de qualsevol tipus. Els mètodes model i open es poden
-// cridar amb un punter nil.
+// tableStore is a *Store of any type. The methods model and open can be called
+// with a nil pointer.
 type tableStore interface {
 	model(name string) (*model, error)
 	open(db *DB, m *model) any
@@ -49,25 +49,25 @@ func (*Store[T]) model(name string) (*model, error) { return newModel(name, refl
 func (*Store[T]) open(db *DB, m *model) any         { return &Store[T]{db: db, m: m} }
 func (s *Store[T]) bind(tx *Tx) any                 { return s.With(tx) }
 
-// isTables identifica qualsevol Tables.
+// isTables identifies any Tables.
 type isTables interface{ tablesOf() reflect.Type }
 
 func (*Tables[T]) tablesOf() reflect.Type { return reflect.TypeFor[T]() }
 
 var tableStoreType = reflect.TypeFor[tableStore]()
 
-// OpenAll obre totes les taules de T, que és una estructura com la de l'exemple de
-// Tables, i crea o adapta les que calgui. Ho fa en una sola transacció: si una no
-// es pot obrir, no en canvia cap.
+// OpenAll opens all the tables of T, which is a struct like the one in the
+// example of Tables, and creates or adapts those that need it. It does so in a
+// single transaction: if one cannot be opened, it changes none.
 //
-// El tag diu el nom de la taula; si no n'hi ha, és el del camp, i amb "-" no
-// s'obre. T també pot tenir altres camps, que OpenAll no toca. Dins d'una
-// transacció es treballa amb una còpia de T: si hi ha un sync.Mutex o un camp que
-// s'ha de veure des de fora, ha de ser un punter.
+// The tag gives the name of the table; without a tag, it is that of the field,
+// and with "-" it is not opened. T can also have other fields, which OpenAll
+// does not touch. Within a transaction a copy of T is used: if there is a
+// sync.Mutex or a field that has to be seen from outside, it must be a pointer.
 func OpenAll[T any](db *DB) (*T, error) {
 	typ := reflect.TypeFor[T]()
 	if typ.Kind() != reflect.Struct {
-		return nil, fmt.Errorf("%w: %v no és una estructura", ErrSchema, typ)
+		return nil, fmt.Errorf("%w: %v is not a struct", ErrSchema, typ)
 	}
 	out := new(T)
 	var all [][]int
@@ -82,7 +82,7 @@ func OpenAll[T any](db *DB) (*T, error) {
 			sf := t.Field(i)
 			p := append(path[:len(path):len(path)], i)
 			fail := func(format string, args ...any) error {
-				return fmt.Errorf("%w: camp %v.%s: %s", ErrSchema, typ, sf.Name, fmt.Sprintf(format, args...))
+				return fmt.Errorf("%w: field %v.%s: %s", ErrSchema, typ, sf.Name, fmt.Sprintf(format, args...))
 			}
 			ptr := reflect.PointerTo(sf.Type)
 			tag, hasTag := sf.Tag.Lookup(tagName)
@@ -90,28 +90,28 @@ func OpenAll[T any](db *DB) (*T, error) {
 			case tag == "-":
 			case ptr.Implements(reflect.TypeFor[isTables]()):
 				if !sf.IsExported() {
-					return fail("s'ha d'incrustar")
+					return fail("it must be embedded")
 				}
 				field, ok := reflect.ValueOf(out).Elem().FieldByIndex(p).Addr().Interface().(*Tables[T])
 				if !ok {
-					return fail("ha de ser goisam.Tables[%s]", typ.Name())
+					return fail("it must be goisam.Tables[%s]", typ.Name())
 				}
 				tables, tablesPath = field, p
 			case ptr.Implements(tableStoreType):
-				return fail("ha de ser un punter: *goisam.Store")
+				return fail("it must be a pointer: *goisam.Store")
 			case sf.Type.Implements(tableStoreType):
 				if !sf.IsExported() {
-					return fail("ha de ser exportat")
+					return fail("it must be exported")
 				}
 				if strings.Contains(tag, ",") {
-					return fail("el tag d'una taula només pot ser el nom")
+					return fail("the tag of a table can only be the name")
 				}
 				name := tag
 				if name == "" {
 					name = sf.Name
 				}
 				if names[name] {
-					return fail("la taula %q està repetida", name)
+					return fail("table %q is repeated", name)
 				}
 				names[name] = true
 				m, err := reflect.Zero(sf.Type).Interface().(tableStore).model(name)
@@ -120,9 +120,9 @@ func OpenAll[T any](db *DB) (*T, error) {
 				}
 				all, models = append(all, p), append(models, m)
 			case hasTag:
-				return fail("té tag però no és un *goisam.Store")
+				return fail("it has a tag but is not a *goisam.Store")
 			case sf.Anonymous && hasStores(elem(sf.Type)) && sf.Type.Kind() == reflect.Pointer:
-				return fail("una estructura amb taules s'ha d'incrustar sense punter")
+				return fail("a struct with tables must be embedded without a pointer")
 			case sf.Anonymous && sf.Type.Kind() == reflect.Struct:
 				if err := walk(sf.Type, p); err != nil {
 					return err
@@ -135,7 +135,7 @@ func OpenAll[T any](db *DB) (*T, error) {
 		return nil, err
 	}
 	if len(all) == 0 {
-		return nil, fmt.Errorf("%w: %v no té cap camp *goisam.Store", ErrSchema, typ)
+		return nil, fmt.Errorf("%w: %v has no *goisam.Store field", ErrSchema, typ)
 	}
 	err := db.Update(func(tx *Tx) error {
 		for _, m := range models {
@@ -164,7 +164,7 @@ func OpenAll[T any](db *DB) (*T, error) {
 	return out, nil
 }
 
-// hasStores diu si t és una estructura amb algun camp *Store.
+// hasStores tells whether t is a struct with some *Store field.
 func hasStores(t reflect.Type) bool {
 	if t.Kind() != reflect.Struct {
 		return false
@@ -177,8 +177,8 @@ func hasStores(t reflect.Type) bool {
 	return false
 }
 
-// With retorna les taules lligades a una transacció, per fer-les servir dins d'un
-// DB.Update o un DB.View. Amb Update i View d'aquí no cal.
+// With returns the tables bound to a transaction, to use them within a
+// DB.Update or a DB.View. With the Update and View from here it is not needed.
 func (g *Tables[T]) With(tx *Tx) *T {
 	out := new(T)
 	*out = *g.opened()
@@ -191,11 +191,12 @@ func (g *Tables[T]) With(tx *Tx) *T {
 	return out
 }
 
-// Update crida f amb les taules dins d'una transacció d'escriptura, com
-// DB.Update: si f retorna un error, no es desa res.
+// Update calls f with the tables within a write transaction, like DB.Update: if
+// f returns an error, nothing is saved.
 //
-// Si ja som dins d'una transacció, f hi continua. Llavors, si f falla, només es
-// desfà el que ha fet si també s'acaba retornant l'error de la de fora.
+// If we are already within a transaction, f carries on in it. Then, if f fails,
+// what it did is only undone if the error of the outer one ends up being
+// returned too.
 func (g *Tables[T]) Update(f func(*T) error) error {
 	self := g.opened()
 	if g.tx == nil {
@@ -207,8 +208,8 @@ func (g *Tables[T]) Update(f func(*T) error) error {
 	return f(self)
 }
 
-// View crida f amb les taules dins d'una transacció de lectura, com DB.View. Si ja
-// som dins d'una transacció, f hi continua.
+// View calls f with the tables within a read transaction, like DB.View. If we
+// are already within a transaction, f carries on in it.
 func (g *Tables[T]) View(f func(*T) error) error {
 	self := g.opened()
 	if g.tx == nil {
@@ -219,7 +220,7 @@ func (g *Tables[T]) View(f func(*T) error) error {
 
 func (g *Tables[T]) opened() *T {
 	if g.self == nil {
-		panic(fmt.Sprintf("goisam: %v s'ha d'obrir amb OpenAll", reflect.TypeFor[T]()))
+		panic(fmt.Sprintf("goisam: %v must be opened with OpenAll", reflect.TypeFor[T]()))
 	}
 	return g.self
 }

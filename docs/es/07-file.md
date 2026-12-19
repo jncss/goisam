@@ -1,0 +1,235 @@
+# 7. El fichero
+
+[English](../en/07-file.md) · [Català](../ca/07-file.md) · **Español**
+
+Toda la base de datos está en un solo fichero. El nombre y la extensión son los que quieras.
+
+## Abrir y cerrar
+
+```go
+db, err := goisam.Open("data.db", nil)
+if err != nil {
+	return err
+}
+defer db.Close()
+```
+
+Ábrelo una vez al empezar el programa. Abrirlo y cerrarlo para cada operación
+es mucho más lento.
+
+Si el programa acaba sin llamar a `Close`, o se corta de golpe, no pasa nada: el
+fichero queda como en el último commit, y no hace falta ninguna recuperación.
+
+## Opciones
+
+```go
+db, err := goisam.Open("data.db", &goisam.Options{
+	MustExist:   true,
+	BusyTimeout: time.Minute,
+})
+```
+
+| Opción | Por defecto | Qué hace |
+|---|---|---|
+| `MustExist` | `false` | Da error si el fichero no existe, en lugar de crearlo |
+| `Shared` | `false` | Permite que otros procesos lo abran a la vez |
+| `BusyTimeout` | 30 s | Cuánto espera un `Update` a que acabe otro (negativo = sin límite) |
+| `CachePages` | 2048 | Páginas que se guardan en memoria: con páginas de 4 kB, 8 MB |
+| `TxPages` | 64 MB | Páginas modificadas que un `Update` tiene en memoria antes de irlas escribiendo |
+| `FileMode` | `0600` | Permisos al crearlo |
+| `PageSize` | 4096 | Tamaño de página al crearlo. Casi nunca hay que tocarlo |
+| `NoSync` | `false` | No espera al disco. Solo para [tests](09-recipes.md#tests) |
+
+Con `NoSync`, un corte de corriente puede estropear el fichero entero, no solo perder los
+últimos cambios.
+
+## Varios procesos
+
+Normalmente, si otro proceso tiene el fichero abierto, `Open` da `ErrLocked`. Para que
+varios procesos lo compartan, **todos** lo tienen que abrir con `Shared`:
+
+```go
+db, err := goisam.Open("data.db", &goisam.Options{Shared: true})
+```
+
+Todo funciona igual que con varias goroutines: escribe un proceso a la vez, y los
+que leen no esperan a nadie. Si un proceso muere a media escritura, los demás
+continúan desde el último commit.
+
+- De momento solo está en Linux. En los demás sistemas, `Open` da `ErrNoShared`.
+- Todos los procesos tienen que estar en la misma máquina. No sirve en discos de red.
+- Aparece un fichero `data.db-readers`. No lo borres mientras algún proceso tenga la
+  base de datos abierta.
+- Cada transacción cuesta unos microsegundos más.
+
+## Copias de seguridad
+
+```go
+name, err := db.Backup("backups", 30)
+if err != nil {
+	return err
+}
+fmt.Println("backup made:", name) // backups/data-20261231-235959Z.db
+```
+
+`Backup` hace una copia en la carpeta, **la comprueba entera** y deja solo las 30 más
+nuevas. Con un 0 no borra ninguna. No detiene las escrituras, y la copia es del momento
+en que se llama. Con un fichero de 2 GB tarda entre uno y dos minutos.
+
+- La carpeta tiene que existir. No la crea porque, si estuviera en un disco que no está
+  montado, las copias irían a parar a otro sitio sin avisar.
+- La fecha del nombre está en UTC.
+- Si la copia falla, no queda nada de ella y las antiguas no se tocan. Si el error es
+  `ErrCorrupt`, seguramente lo que está dañado es el original: no borres ninguna copia.
+- Solo borra ficheros con el nombre de esta base de datos. Si tienes dos que se
+  llaman igual, ponlas en carpetas diferentes.
+- Una copia en el mismo disco no sirve de nada si se estropea el disco.
+
+Para hacer una cada día, el [ejemplo de la tienda](../../examples/shop/main.go) lo hace con
+la función `makeBackups`. También está la orden `goisam backup data.db backups 30`, para
+ponerla en el `cron`, pero **si el programa está en marcha solo funciona si abre el fichero
+con `Shared`**.
+
+`db.CopyTo(nombre)` hace solo la copia, con el nombre que quieras y sin comprobarla. No
+sobrescribe nunca ningún fichero.
+
+**No copies el fichero con `cp` mientras un programa escribe en él**: la copia podría salir
+mezclada.
+
+### Restaurar
+
+Una copia es una base de datos normal, que se puede abrir y consultar. Para volver a ella,
+detén todos los programas que usen el fichero y, entonces:
+
+```
+mv data.db data-broken.db
+cp backups/data-20261231-235959Z.db data.db
+goisam check data.db
+```
+
+## Espacio
+
+El fichero no encoge cuando borras registros: el espacio se reutiliza. Para
+recuperarlo, haz una copia compacta con `CopyTo` o con `goisam compact`, y
+sustituye el original con el programa parado.
+
+## La herramienta `goisam`
+
+```
+go install github.com/jncss/goisam/cmd/goisam@latest
+```
+
+| Orden | Qué hace |
+|---|---|
+| `goisam show data.db` | Enseña las tablas: campos, índices y cuántos registros |
+| `goisam show data.db clients` | Enseña los registros de una tabla, en columnas |
+| `goisam check data.db` | Comprueba todo el fichero |
+| `goisam dump data.db` | Escribe todas las tablas en JSON, un registro por línea |
+| `goisam dump data.db clients` | Solo una tabla |
+| `goisam load new.db data.json` | Carga lo que ha escrito `dump` |
+| `goisam compact data.db new.db` | Hace una copia sin espacio libre |
+| `goisam backup data.db backups 30` | Hace una [copia de seguridad](#copias-de-seguridad) y conserva las 30 más nuevas |
+
+### Ver los datos
+
+```
+$ goisam show data.db clients city=Vic
+id  name         email              city
+──  ───────────  ─────────────────  ────
+ 1  Anna Puig    anna@example.com   Vic
+ 3  Marta Serra  marta@example.com  Vic
+
+2 records
+```
+
+| Para ver | |
+|---|---|
+| Las cinco últimas facturas, con la fecha legible | `goisam show data.db invoices -r -n 5 -t date` |
+| Las de un día | `goisam show data.db invoices -t date date~2026-12-31` |
+| Un registro entero, sin acortar nada | `goisam show data.db clients id=2` |
+| Los que contienen un texto, sin mirar acentos ni mayúsculas | `goisam show data.db clients name~puig` |
+| Los que no tienen correo | `goisam show data.db clients email=NULL` |
+| Todos, ordenados por un índice | `goisam show data.db clients -i name -n 0` |
+
+- Si no se dice nada más, enseña 20.
+- `campo=valor` usa un índice si hay alguno que empiece por el campo. `campo~texto` tiene
+  que mirar todos los registros.
+- Si un valor tiene espacios, ponlo entre comillas: `"name=Anna Puig"`.
+- Las fechas se guardan como números, y la herramienta no sabe qué campos lo son: por eso
+  hace falta `-t`. Salen en UTC.
+- Solo lee. Como las demás órdenes, si un programa tiene el fichero abierto solo
+  funciona si lo abre con `Shared`.
+
+Para procesar los datos con otro programa, usa `dump`.
+
+### Exportar e importar
+
+`load` crea el fichero y las tablas que falten. Si una tabla ya existe, tiene que tener la
+misma definición, y se le añaden los registros. Si hay algún error, dice en qué
+línea está y no carga nada.
+
+Para comprobar el fichero desde un programa está `db.Check()`.
+
+## Velocidad
+
+Cada commit espera a que los datos estén de verdad en el disco, y eso cuesta unos
+milisegundos. Todo lo demás cuesta microsegundos. Por tanto, **agrupa las
+escrituras**:
+
+| Operación | Registros por segundo |
+|---|---|
+| Insertar, 1 por commit | 370 |
+| Insertar, 100 por commit | 30.000 |
+| Insertar, 200.000 en un commit | 440.000 |
+| `Get` aleatorio | 180.000 |
+| Recorrer toda la tabla | 2.800.000 |
+
+Medido con un SSD NVMe, registros pequeños y un índice. Para repetirlo en tu disco:
+`TMPDIR=$HOME go test -run xxx -bench Disk .`
+
+Otros consejos:
+
+- Para cargar millones de registros, haz un commit cada 10.000 o así: una
+  transacción muy grande deja a todos los demás esperando para escribir.
+- Muchas lecturas seguidas van mejor dentro de un solo `View`.
+- Cada índice hace más lentas las escrituras. No pongas los que no uses.
+- Insertar en el orden de la clave primaria, como pasa con `serial`, es más rápido y
+  ocupa menos.
+
+## Ficheros grandes
+
+Medido con clientes, facturas y líneas, cuatro índices y escribiendo unos 10.000
+registros por commit:
+
+| | 5 millones de registros | 25 millones |
+|---|---|---|
+| Tamaño del fichero | 0,4 GB | 2 GB |
+| Insertar, por registro, al final | 8 µs | 16 µs |
+| `Get` aleatorio | 9 µs | 15 µs |
+| Encontrar las 10 facturas de un cliente | 26 µs | 33 µs |
+| Cambiar un registro, con su commit | 5 ms | 10 ms |
+| Añadir un índice a 4 y a 20 millones de líneas | 3 s | 17 s |
+| `Check` | 9 s | 65 s |
+| `CopyTo` | 4 s | 19 s |
+
+Estas lecturas salen sobre todo de la memoria del sistema operativo. Si el fichero
+no cabe en ella, hay que sumar el acceso al disco.
+
+- **La memoria no depende del fichero.** Con 25 millones de registros, el programa usa
+  unos 50 MB. Un `Update` muy grande no llena más: cuando ha modificado
+  `TxPages` páginas, las va escribiendo en el fichero, y no se ven hasta que se confirma.
+  Añadir un índice a 20 millones de registros necesitó 240 MB.
+- **Los borrados muy grandes sí que la necesitan**, porque hay que saber todo lo que
+  tiene que caer antes de empezar: 500 MB para 2,5 millones de registros. Con menos
+  memoria, hazlo por trozos, por ejemplo con `From` y `To`. Es más lento, y si se
+  corta a medias, los trozos hechos quedan borrados.
+- Si te sobra memoria, subir `TxPages` puede hacer más rápidos los `Update` muy grandes.
+- Pon los índices desde el principio, si ya sabes que los querrás.
+- El fichero no encoge nunca: el espacio borrado se reutiliza. Con mucho espacio
+  libre, cada commit es más lento; `goisam compact` lo arregla.
+- Subir `CachePages` casi no ayuda, porque el sistema operativo ya guarda el
+  fichero en memoria.
+
+Para repetirlo: `GOISAM_VOLUME=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .`
+
+Siguiente: [Errores y límites](08-errors.md).

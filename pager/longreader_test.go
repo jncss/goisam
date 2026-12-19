@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// Amb un lector obert, el fitxer ha de créixer només per les pàgines que el
-// lector reté, no per les còpies de la llista de lliures. I si un commit queda a
-// mitges, la meta anterior ha de continuar tenint la seva llista intacta.
+// With an open reader, the file must only grow by the pages that the reader
+// retains, not by the copies of the free list. And if a commit is left halfway,
+// the previous meta must still have its list intact.
 func TestLongReaderGrowsLinearly(t *testing.T) {
 	const commits = 600
 	path := tmpPath(t)
@@ -26,7 +26,7 @@ func TestLongReaderGrowsLinearly(t *testing.T) {
 	first = bytes.Clone(first)
 	firstRoot := root
 
-	limit := uint64(MetaPages + 2 + commits + 2*(3*commits/p.flCapacity()+2)) // 3 paraules per tram
+	limit := uint64(MetaPages + 2 + commits + 2*(3*commits/p.flCapacity()+2)) // 3 words per run
 	for i := range commits {
 		prev := root
 		tx := mustBegin(t, p)
@@ -41,15 +41,15 @@ func TestLongReaderGrowsLinearly(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := p.Stats()
-		if s.NumPages > limit { // es mira a cada commit per no omplir el disc
-			t.Fatalf("commit %d: %d pàgines, màxim %d (%+v)", i, s.NumPages, limit, s)
+		if s.NumPages > limit { // checked at every commit so as not to fill the disk
+			t.Fatalf("commit %d: %d pages, at most %d (%+v)", i, s.NumPages, limit, s)
 		}
 		if i%20 == 0 {
 			b, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			b[int(s.TxID%2)*MinPageSize+20] ^= 0xFF // la meta nova no ha arribat al disc
+			b[int(s.TxID%2)*MinPageSize+20] ^= 0xFF // the new meta did not reach the disk
 			crash := tmpPath(t)
 			if err := os.WriteFile(crash, b, 0o600); err != nil {
 				t.Fatal(err)
@@ -59,13 +59,13 @@ func TestLongReaderGrowsLinearly(t *testing.T) {
 				t.Fatalf("commit %d: %v", i, err)
 			}
 			if _, got, _ := readRoot(t, q); got != prev {
-				t.Fatalf("commit %d: arrel %d, volia %d", i, got, prev)
+				t.Fatalf("commit %d: root %d, want %d", i, got, prev)
 			}
 			q.Close()
 		}
 	}
-	p.cache = newCache(0) // que ho torni a llegir del disc
+	p.cache = newCache(0) // so that it reads it from disk again
 	if b, err := r.Read(firstRoot); err != nil || !bytes.Equal(b, first) {
-		t.Fatalf("el lector ha perdut la seva pàgina (%v)", err)
+		t.Fatalf("the reader has lost its page (%v)", err)
 	}
 }

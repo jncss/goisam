@@ -14,25 +14,25 @@ import (
 
 const tagName = "goisam"
 
-// model és el que s'ha entès d'una estructura i dels seus tags.
+// model is what has been understood from a struct and its tags.
 type model struct {
 	typ    reflect.Type
 	fields []modelField
 	byName map[string]int
-	serial int // posició a fields, o -1
+	serial int // position in fields, or -1
 	def    Def
 }
 
 type modelField struct {
 	name string
-	path []int // per a reflect.Value.FieldByIndex
+	path []int // for reflect.Value.FieldByIndex
 	typ  reflect.Type
 	json bool
 }
 
 var timeType = reflect.TypeFor[time.Time]()
 
-// keyPart és un camp d'una clau abans d'ordenar-la per posició.
+// keyPart is a field of a key before sorting it by position.
 type keyPart struct {
 	KeyField
 	pos int
@@ -40,7 +40,7 @@ type keyPart struct {
 
 func newModel(table string, typ reflect.Type) (*model, error) {
 	if typ.Kind() != reflect.Struct || typ == timeType {
-		return nil, fmt.Errorf("%w: %v no és una estructura", ErrSchema, typ)
+		return nil, fmt.Errorf("%w: %v is not a struct", ErrSchema, typ)
 	}
 	m := &model{typ: typ, byName: map[string]int{}, serial: -1, def: Def{Name: table}}
 	var key []keyPart
@@ -59,7 +59,7 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 				continue
 			}
 			fail := func(format string, args ...any) error {
-				return fmt.Errorf("%w: camp %v.%s: %s", ErrSchema, typ, sf.Name, fmt.Sprintf(format, args...))
+				return fmt.Errorf("%w: field %v.%s: %s", ErrSchema, typ, sf.Name, fmt.Sprintf(format, args...))
 			}
 			p := append(slices.Clone(path), i)
 			if sf.Anonymous && !hasTag && sf.Type.Kind() == reflect.Struct && sf.Type != timeType {
@@ -70,7 +70,7 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 			}
 			if !sf.IsExported() {
 				if hasTag {
-					return fail("té tag però no és exportat")
+					return fail("it has a tag but is not exported")
 				}
 				continue
 			}
@@ -80,7 +80,7 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 				name = sf.Name
 			}
 			if _, dup := m.byName[name]; dup {
-				return fail("el nom %q està repetit", name)
+				return fail("the name %q is repeated", name)
 			}
 			f := modelField{name: name, path: p, typ: sf.Type}
 			col := Field{Name: name}
@@ -108,18 +108,18 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 					}
 					ix := indexes[at]
 					if ix.Unique != (o.name == "unique") {
-						return fail("l'índex %q és alhora index i unique", ixName)
+						return fail("index %q is both index and unique", ixName)
 					}
 					if o.text && (f.json || kindOf(elem(sf.Type)) != String) {
-						return fail("text només és per als camps string")
+						return fail("text is only for string fields")
 					}
 					ix.parts = append(ix.parts, part)
 				case "serial":
 					if k := sf.Type.Kind(); k != reflect.Int64 && k != reflect.Int {
-						return fail("un camp serial ha de ser int o int64")
+						return fail("a serial field must be int or int64")
 					}
 					if m.serial >= 0 {
-						return fail("ja hi ha un altre camp serial")
+						return fail("there is already another serial field")
 					}
 					col.Serial = true
 					m.serial = len(m.fields)
@@ -127,14 +127,14 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 					f.json = true
 				case "ref":
 					if col.Ref != "" {
-						return fail("té més d'un ref")
+						return fail("it has more than one ref")
 					}
 					col.Ref, col.Cascade = o.arg, o.cascade
 				}
 			}
 			if f.json {
 				if inKey || col.Serial {
-					return fail("un camp json no pot ser de cap clau")
+					return fail("a json field cannot be in any key")
 				}
 				col.Kind = String
 			} else {
@@ -143,7 +143,7 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 					base, col.Nullable = base.Elem(), true
 				}
 				if col.Kind = kindOf(base); col.Kind == 0 {
-					return fail("el tipus %v no es pot desar directament; fes servir l'opció json", sf.Type)
+					return fail("type %v cannot be stored directly; use the json option", sf.Type)
 				}
 			}
 			m.byName[name] = len(m.fields)
@@ -156,7 +156,7 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 		return nil, err
 	}
 	if len(key) == 0 {
-		return nil, fmt.Errorf("%w: %v no té cap camp amb l'opció key", ErrSchema, typ)
+		return nil, fmt.Errorf("%w: %v has no field with the key option", ErrSchema, typ)
 	}
 	m.def.Key = sortParts(key)
 	for _, ix := range indexes {
@@ -166,14 +166,14 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 	for _, f := range m.def.Fields {
 		if f.Ref != "" && m.def.Key[0].Name != f.Name &&
 			!slices.ContainsFunc(m.def.Indexes, func(ix Index) bool { return ix.Fields[0].Name == f.Name && !ix.Fields[0].Text }) {
-			return nil, fmt.Errorf("%w: %v: el camp %q té ref i li cal un índex sense text: afegeix-hi index", ErrSchema, typ, f.Name)
+			return nil, fmt.Errorf("%w: %v: field %q has ref and needs an index without text: add index to it", ErrSchema, typ, f.Name)
 		}
 	}
 	return m, nil
 }
 
-// sortParts ordena els camps d'una clau per la posició donada. Els que no en
-// tenen (0) conserven l'ordre de l'estructura i van al davant.
+// sortParts sorts the fields of a key by the given position. Those without one
+// (0) keep the order of the struct and go first.
 func sortParts(parts []keyPart) []KeyField {
 	slices.SortStableFunc(parts, func(a, b keyPart) int { return cmp.Compare(a.pos, b.pos) })
 	out := make([]KeyField, len(parts))
@@ -191,7 +191,7 @@ type option struct {
 	text      bool
 }
 
-// parseOption llegeix nom[=arg][:posició][:desc][:text] o ref=taula[:cascade].
+// parseOption reads name[=arg][:position][:desc][:text] or ref=table[:cascade].
 func parseOption(s string) (option, error) {
 	parts := strings.Split(s, ":")
 	var o option
@@ -202,13 +202,13 @@ func parseOption(s string) (option, error) {
 	case o.name == "ref":
 		o.cascade = len(parts) == 2 && parts[1] == "cascade"
 		if o.arg == "" || len(parts) > 1 && !o.cascade {
-			return o, fmt.Errorf("opció mal escrita %q: ha de ser ref=taula o ref=taula:cascade", s)
+			return o, fmt.Errorf("malformed option %q: it must be ref=table or ref=table:cascade", s)
 		}
 		return o, nil
 	case !isIndex && !slices.Contains([]string{"key", "serial", "json"}, o.name):
-		return o, fmt.Errorf("opció desconeguda %q", s)
+		return o, fmt.Errorf("unknown option %q", s)
 	case hasArg && (!isIndex || o.arg == ""), len(parts) > 1 && !isIndex && o.name != "key":
-		return o, fmt.Errorf("opció mal escrita %q", s)
+		return o, fmt.Errorf("malformed option %q", s)
 	}
 	for _, p := range parts[1:] {
 		if n, err := strconv.Atoi(p); err == nil && n > 0 && o.pos == 0 {
@@ -218,13 +218,13 @@ func parseOption(s string) (option, error) {
 		} else if p == "text" && !o.text && isIndex {
 			o.text = true
 		} else {
-			return o, fmt.Errorf("opció mal escrita %q", s)
+			return o, fmt.Errorf("malformed option %q", s)
 		}
 	}
 	return o, nil
 }
 
-// elem retorna a què apunta t, si és un punter.
+// elem returns what t points to, if it is a pointer.
 func elem(t reflect.Type) reflect.Type {
 	if t.Kind() == reflect.Pointer {
 		return t.Elem()
@@ -232,7 +232,7 @@ func elem(t reflect.Type) reflect.Type {
 	return t
 }
 
-// kindOf retorna el tipus de camp que correspon a un tipus de Go, o 0.
+// kindOf returns the field type that corresponds to a Go type, or 0.
 func kindOf(t reflect.Type) Kind {
 	if t == timeType {
 		return Int64
@@ -256,8 +256,8 @@ func kindOf(t reflect.Type) Kind {
 	return 0
 }
 
-// toValue converteix un valor de Go al que es desa. Retorna false si el tipus
-// no és admès.
+// toValue converts a Go value to the one that is stored. It returns false if
+// the type is not supported.
 func toValue(v reflect.Value) (any, bool) {
 	if !v.IsValid() {
 		return nil, true
@@ -292,23 +292,23 @@ func (f *modelField) encode(v reflect.Value) (any, error) {
 	if f.json {
 		b, err := json.Marshal(v.Interface())
 		if err != nil {
-			return nil, fmt.Errorf("%w: camp %q: %w", ErrBadRow, f.name, err)
+			return nil, fmt.Errorf("%w: field %q: %w", ErrBadRow, f.name, err)
 		}
 		return string(b), nil
 	}
-	x, _ := toValue(v) // newModel ja ha comprovat el tipus
+	x, _ := toValue(v) // newModel has already checked the type
 	return x, nil
 }
 
-// decode posa a dst un valor llegit de la taula.
+// decode puts a value read from the table into dst.
 func (f *modelField) decode(dst reflect.Value, v any) error {
 	fail := func(why string) error {
-		return fmt.Errorf("%w: el camp %q és %v i a la taula hi ha %T: %s", ErrSchema, f.name, f.typ, v, why)
+		return fmt.Errorf("%w: field %q is %v and the table has %T: %s", ErrSchema, f.name, f.typ, v, why)
 	}
 	if f.json {
 		s, ok := v.(string)
 		if !ok {
-			return fail("no és json")
+			return fail("it is not json")
 		}
 		if err := json.Unmarshal([]byte(s), dst.Addr().Interface()); err != nil {
 			return fail(err.Error())
@@ -317,7 +317,7 @@ func (f *modelField) decode(dst reflect.Value, v any) error {
 	}
 	if dst.Kind() == reflect.Pointer {
 		if v == nil {
-			return nil // ja és nil
+			return nil // it is already nil
 		}
 		dst.Set(reflect.New(dst.Type().Elem()))
 		dst = dst.Elem()
@@ -356,20 +356,20 @@ func (f *modelField) decode(dst reflect.Value, v any) error {
 		}
 	}
 	if !ok {
-		return fail("el tipus no coincideix")
+		return fail("the type does not match")
 	}
 	if !fits {
-		return fail("el valor no hi cap")
+		return fail("the value does not fit")
 	}
 	return nil
 }
 
-// prefixOf és l'últim valor de Query.Prefix.
+// prefixOf is the last value of Query.Prefix.
 type prefixOf struct{ v any }
 
-// arg converteix un valor de cerca al tipus del camp. Els números es poden
-// donar en qualsevol tipus enter mentre el valor hi càpiga, perquè Get(1)
-// funcioni també amb un camp uint o float.
+// arg converts a search value to the type of the field. Numbers can be given in
+// any integer type as long as the value fits, so that Get(1) also works with a
+// uint or float field.
 func arg(v any, kind Kind) (any, error) {
 	if p, ok := v.(Prefix); ok {
 		v = prefixOf{string(p)}
@@ -378,13 +378,13 @@ func arg(v any, kind Kind) (any, error) {
 		x, _ := toValue(reflect.ValueOf(p.v))
 		s, ok := x.(string)
 		if !ok {
-			return nil, fmt.Errorf("%w: Prefix vol un text, i no un %T", ErrKeyType, p.v)
+			return nil, fmt.Errorf("%w: Prefix needs a string, not a %T", ErrKeyType, p.v)
 		}
 		return Prefix(s), nil
 	}
 	x, ok := toValue(reflect.ValueOf(v))
 	if !ok {
-		return nil, fmt.Errorf("%w: no es pot cercar un valor %T", ErrKeyType, v)
+		return nil, fmt.Errorf("%w: cannot search for a %T value", ErrKeyType, v)
 	}
 	switch n := x.(type) {
 	case int64:
@@ -405,7 +405,7 @@ func arg(v any, kind Kind) (any, error) {
 	return x, nil
 }
 
-// args converteix els valors de cerca d'un índex ("" = clau primària).
+// args converts the search values of an index ("" = primary key).
 func (m *model) args(index string, vals []any) ([]any, error) {
 	var key []KeyField
 	if index != "" {
@@ -430,7 +430,7 @@ func (m *model) args(index string, vals []any) ([]any, error) {
 	return out, nil
 }
 
-// sync crea la taula o la posa d'acord amb l'estructura.
+// sync creates the table or brings it into line with the struct.
 func (m *model) sync(tx *Tx) error {
 	if err := m.syncTable(tx); err != nil {
 		return err
@@ -438,8 +438,8 @@ func (m *model) sync(tx *Tx) error {
 	return m.syncRefs(tx)
 }
 
-// syncRefs afegeix les referències que falten. Va a part perquè, en obrir
-// diverses taules alhora, primer hi han de ser totes.
+// syncRefs adds the missing references. It is separate because, when several
+// tables are opened at once, they must all exist first.
 func (m *model) syncRefs(tx *Tx) error {
 	if !slices.ContainsFunc(m.def.Fields, func(f Field) bool { return f.Ref != "" }) {
 		return nil
@@ -463,7 +463,7 @@ func (m *model) syncRefs(tx *Tx) error {
 	return nil
 }
 
-// syncTable fa tot el que no són referències noves.
+// syncTable does everything except new references.
 func (m *model) syncTable(tx *Tx) error {
 	names, err := tx.Tables()
 	if err != nil {
@@ -487,21 +487,21 @@ func (m *model) syncTable(tx *Tx) error {
 		return err
 	}
 	fail := func(format string, args ...any) error {
-		return fmt.Errorf("%w: la taula %q no encaixa amb %v: %s", ErrSchema, m.def.Name, m.typ, fmt.Sprintf(format, args...))
+		return fmt.Errorf("%w: table %q does not match %v: %s", ErrSchema, m.def.Name, m.typ, fmt.Sprintf(format, args...))
 	}
 	if !slices.Equal(have.Key, m.def.Key) {
-		return fail("la clau primària és diferent")
+		return fail("the primary key is different")
 	}
 	for i, f := range m.def.Fields {
 		ref, cascade := f.Ref, f.Cascade
-		f.Ref, f.Cascade = "", false // ho fa syncRefs
+		f.Ref, f.Cascade = "", false // syncRefs does it
 		at := slices.IndexFunc(have.Fields, func(h Field) bool { return h.Name == f.Name })
 		if at < 0 {
 			if f.Serial {
-				return fail("no es pot afegir el camp serial %q a una taula que ja existeix", f.Name)
+				return fail("serial field %q cannot be added to a table that already exists", f.Name)
 			}
 			if !f.Nullable {
-				// Els registres que ja hi ha prenen el valor zero de Go.
+				// The records that are already there take the Go zero value.
 				if f.Default, err = m.fields[i].encode(reflect.Zero(m.fields[i].typ)); err != nil {
 					return err
 				}
@@ -513,11 +513,11 @@ func (m *model) syncTable(tx *Tx) error {
 		}
 		switch h := have.Fields[at]; {
 		case h.Kind != f.Kind:
-			return fail("el camp %q és %v i a la taula és %v", f.Name, f.Kind, h.Kind)
+			return fail("field %q is %v and in the table it is %v", f.Name, f.Kind, h.Kind)
 		case h.Nullable != f.Nullable:
-			return fail("el camp %q no coincideix en si admet NULL (punter)", f.Name)
+			return fail("field %q does not match in whether it allows NULL (pointer)", f.Name)
 		case h.Serial != f.Serial:
-			return fail("el camp %q no coincideix en si és serial", f.Name)
+			return fail("field %q does not match in whether it is serial", f.Name)
 		case h.Ref != "" && (h.Ref != ref || h.Cascade != cascade):
 			if err := t.DropRef(f.Name); err != nil {
 				return err
@@ -525,15 +525,15 @@ func (m *model) syncTable(tx *Tx) error {
 			have.Fields[at].Ref = ""
 		}
 	}
-	// Els índexs que sobren s'esborren, tret que siguin de camps que aquesta
-	// estructura no coneix.
+	// Extra indexes are dropped, unless they are on fields that this struct does
+	// not know.
 	for _, h := range have.Indexes {
 		known := !slices.ContainsFunc(h.Fields, func(k KeyField) bool { _, ok := m.byName[k.Name]; return !ok })
 		same := slices.ContainsFunc(m.def.Indexes, func(ix Index) bool { return equalIndex(ix, h) })
 		replaced := slices.ContainsFunc(m.def.Indexes, func(ix Index) bool { return ix.Name == h.Name })
 		if !same && (known || replaced) {
-			// Si el primer camp té una referència, potser necessita aquest índex.
-			// syncRefs la tornarà a posar.
+			// If the first field has a reference, it may need this index. syncRefs will set
+			// it again.
 			at := slices.IndexFunc(have.Fields, func(f Field) bool { return f.Name == h.Fields[0].Name })
 			if _, ok := m.byName[h.Fields[0].Name]; ok && have.Fields[at].Ref != "" {
 				if err := t.DropRef(h.Fields[0].Name); err != nil {

@@ -16,13 +16,13 @@ import (
 )
 
 type account struct {
-	ID    int   `goisam:"id,key"`
-	Saldo int64 `goisam:"saldo,index"`
+	ID      int   `goisam:"id,key"`
+	Balance int64 `goisam:"balance,index"`
 }
 
 type movement struct {
 	ID   int64  `goisam:"id,key,serial"`
-	Qui  string `goisam:"qui,unique=q:1"`
+	Who  string `goisam:"who,unique=q:1"`
 	Num  int    `goisam:"num,unique=q:2"`
 	Text string `goisam:"text"`
 }
@@ -36,7 +36,7 @@ func sharedOptions() *Options {
 	return &Options{PageSize: 512, CachePages: 40, TxPages: 10, NoSync: true, Shared: true}
 }
 
-// TestMain fa de procés fill quan el llança TestSharedProcesses.
+// TestMain plays the child process when TestSharedProcesses starts it.
 func TestMain(m *testing.M) {
 	if path := os.Getenv("GOISAM_TEST_WORKER"); path != "" {
 		if err := worker(path, fmt.Sprint(os.Getpid())); err != nil {
@@ -48,17 +48,18 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// worker treballa fins que el maten. Escriu una línia per commit confirmat.
+// worker works until it is killed. It writes one line per committed
+// transaction.
 func worker(path, me string) error {
 	db, err := Open(path, sharedOptions())
 	if err != nil {
 		return err
 	}
-	accs, err := OpenStore[account](db, "comptes")
+	accs, err := OpenStore[account](db, "accounts")
 	if err != nil {
 		return err
 	}
-	movs, err := OpenStore[movement](db, "moviments")
+	movs, err := OpenStore[movement](db, "movements")
 	if err != nil {
 		return err
 	}
@@ -78,11 +79,11 @@ func worker(path, me string) error {
 					return err
 				}
 				q := int64(rng.Intn(100))
-				a.Saldo -= q
-				b.Saldo += q
+				a.Balance -= q
+				b.Balance += q
 				return errors.Join(
 					accs.Update(&a, &b),
-					movs.Insert(&movement{Qui: me, Num: num, Text: strings.Repeat("x", rng.Intn(700))}),
+					movs.Insert(&movement{Who: me, Num: num, Text: strings.Repeat("x", rng.Intn(700))}),
 				)
 			})
 			if err == nil {
@@ -97,7 +98,7 @@ func worker(path, me string) error {
 				time.Sleep(time.Duration(rng.Intn(5)) * time.Millisecond)
 				second, err := summary(accs.With(tx), movs.With(tx))
 				if err == nil && first != second {
-					err = fmt.Errorf("el snapshot ha canviat: %v, %v", first, second)
+					err = fmt.Errorf("the snapshot has changed: %v, %v", first, second)
 				}
 				return err
 			})
@@ -111,15 +112,15 @@ func worker(path, me string) error {
 }
 
 func summary(accs *Store[account], movs *Store[movement]) (s [3]int64, err error) {
-	for a, err := range accs.By("saldo").All() {
+	for a, err := range accs.By("balance").All() {
 		if err != nil {
 			return s, err
 		}
-		s[0] += a.Saldo
+		s[0] += a.Balance
 		s[1]++
 	}
 	if s[0] != total || s[1] != accounts {
-		return s, fmt.Errorf("els comptes sumen %d i n'hi ha %d", s[0], s[1])
+		return s, fmt.Errorf("the accounts add up to %d and there are %d", s[0], s[1])
 	}
 	n, err := movs.By("").Count()
 	s[2] = int64(n)
@@ -130,10 +131,10 @@ func TestSharedProcesses(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.db")
 	db, err := Open(path, sharedOptions())
 	must(t, err)
-	accs := store[account](t, db, "comptes")
-	movs := store[movement](t, db, "moviments")
+	accs := store[account](t, db, "accounts")
+	movs := store[movement](t, db, "movements")
 	for i := range accounts {
-		must(t, accs.Insert(&account{ID: i, Saldo: 1000}))
+		must(t, accs.Insert(&account{ID: i, Balance: 1000}))
 	}
 
 	type proc struct {
@@ -171,7 +172,7 @@ func TestSharedProcesses(t *testing.T) {
 		time.Sleep(time.Duration(rand.Intn(60)) * time.Millisecond)
 		kill(rand.Intn(len(running)))
 		start()
-		_, err := summary(accs, movs) // aquest procés també hi llegeix
+		_, err := summary(accs, movs) // this process reads from it too
 		must(t, err)
 	}
 	for len(running) > 0 {
@@ -182,31 +183,31 @@ func TestSharedProcesses(t *testing.T) {
 	for _, p := range all {
 		for _, l := range strings.SplitAfter(p.out.String(), "\n") {
 			if !strings.HasSuffix(l, "\n") {
-				continue // buida, o tallada pel kill
+				continue // empty, or cut by the kill
 			}
 			var who string
 			var num int
 			if n, _ := fmt.Sscanf(l, "%s %d\n", &who, &num); n != 2 {
-				t.Fatalf("un procés ha fallat: %s", p.out)
+				t.Fatalf("a process failed: %s", p.out)
 			}
 			if _, err := movs.By("q").Eq(who, num).First(); err != nil {
-				t.Fatalf("s'ha perdut el commit %s: %v", l, err)
+				t.Fatalf("commit %s was lost: %v", l, err)
 			}
 			acked++
 		}
 	}
 	if acked < 20 {
-		t.Fatalf("només hi ha hagut %d commits", acked)
+		t.Fatalf("there were only %d commits", acked)
 	}
 	must(t, db.Check())
 	must(t, db.Close())
-	db, err = Open(path, nil) // ningú més no el té obert
+	db, err = Open(path, nil) // nobody else has it open
 	must(t, err)
 	must(t, db.Check())
-	_, err = summary(store[account](t, db, "comptes"), store[movement](t, db, "moviments"))
+	_, err = summary(store[account](t, db, "accounts"), store[movement](t, db, "movements"))
 	must(t, err)
 	st := db.Stats()
-	t.Logf("%d processos, %d commits confirmats, %+v", len(all), acked, st)
+	t.Logf("%d processes, %d confirmed commits, %+v", len(all), acked, st)
 	must(t, db.Close())
 }
 
@@ -219,15 +220,15 @@ func TestSharedStores(t *testing.T) {
 		defer db.Close()
 		s[i] = store[client](t, db, "clients")
 	}
-	for i := range 100 { // cadascun veu de seguida el que fa l'altre
-		c := client{Nom: fmt.Sprint(i)}
+	for i := range 100 { // each one sees right away what the other does
+		c := client{Name: fmt.Sprint(i)}
 		must(t, s[i%2].Insert(&c))
 		if c.ID != int64(i+1) {
-			t.Fatalf("serial %d, volia %d", c.ID, i+1)
+			t.Fatalf("serial %d, want %d", c.ID, i+1)
 		}
 		got, err := s[1-i%2].Get(c.ID)
 		must(t, err)
-		if got.Nom != c.Nom {
+		if got.Name != c.Name {
 			t.Fatal(got)
 		}
 	}

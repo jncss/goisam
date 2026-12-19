@@ -11,22 +11,22 @@ func TestInsideUpdate(t *testing.T) {
 	must(t, err)
 	defer db.Close()
 	s := store[client](t, db, "clients")
-	must(t, s.Insert(&client{Nom: "Anna"}))
+	must(t, s.Insert(&client{Name: "Anna"}))
 
 	must(t, db.Update(func(tx *Tx) error {
-		must(t, s.With(tx).Insert(&client{Nom: "Biel"}))
-		// Això s'esperaria a si mateix. BusyTimeout no té límit: s'ha de veure
-		// de seguida.
-		wantErr(t, s.Insert(&client{Nom: "Carla"}), ErrBusy)
-		wantErr(t, s.Insert(&client{Nom: "Carla"}), ErrNeedWith)
+		must(t, s.With(tx).Insert(&client{Name: "Biel"}))
+		// This would wait for itself. BusyTimeout has no limit: it must be noticed
+		// right away.
+		wantErr(t, s.Insert(&client{Name: "Carla"}), ErrBusy)
+		wantErr(t, s.Insert(&client{Name: "Carla"}), ErrNeedWith)
 		wantErr(t, db.Update(func(*Tx) error { return nil }), ErrBusy)
 		wantErr(t, db.Close(), ErrBusy)
-		// Això no ha d'esperar ningú, i veu l'últim estat confirmat.
+		// This must wait for nobody, and it sees the last committed state.
 		must(t, db.Check())
 		if db.Stats().NumPages == 0 {
-			t.Error("Stats buit")
+			t.Error("empty Stats")
 		}
-		// Llegir sense With no veuria els canvis.
+		// Reading without With would not see the changes.
 		_, err := s.By("").Count()
 		wantErr(t, err, ErrNeedWith)
 		_, err = s.Get(1)
@@ -34,11 +34,11 @@ func TestInsideUpdate(t *testing.T) {
 		for _, err := range s.All() {
 			wantErr(t, err, ErrNeedWith)
 		}
-		// Amb un View explícit, o des d'una altra goroutine, sí que es pot.
+		// With an explicit View, or from another goroutine, it is allowed.
 		must(t, db.View(func(tx *Tx) error {
 			n, err := s.With(tx).By("").Count()
 			if must(t, err); n != 1 {
-				t.Errorf("fora de la transacció es veuen %d clients", n)
+				t.Errorf("outside the transaction %d clients are seen", n)
 			}
 			return nil
 		}))
@@ -50,7 +50,7 @@ func TestInsideUpdate(t *testing.T) {
 	n, err := s.By("").Count()
 	must(t, err)
 	if n != 2 {
-		t.Fatalf("hi ha %d clients, en volia 2", n)
+		t.Fatalf("there are %d clients, want 2", n)
 	}
 	must(t, db.Check())
 }
@@ -58,7 +58,7 @@ func TestInsideUpdate(t *testing.T) {
 func TestBusyTimeoutDefault(t *testing.T) {
 	for _, c := range []struct{ opt, want time.Duration }{{0, DefaultBusyTimeout}, {-1, -1}, {time.Second, time.Second}} {
 		if got := (&Options{BusyTimeout: c.opt}).pager().BusyTimeout; got != c.want {
-			t.Errorf("%v: %v, volia %v", c.opt, got, c.want)
+			t.Errorf("%v: %v, want %v", c.opt, got, c.want)
 		}
 	}
 }
@@ -70,7 +70,7 @@ func TestUpdaterIsCleared(t *testing.T) {
 		func(*Tx) error { return nil },
 		func(tx *Tx) error { return s.With(tx).Insert(&client{}) },
 		func(*Tx) error { return ErrNotFound },
-		func(*Tx) error { panic("pum") },
+		func(*Tx) error { panic("boom") },
 	} {
 		func() {
 			defer func() { recover() }()

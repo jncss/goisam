@@ -9,15 +9,15 @@ import (
 	"github.com/jncss/goisam/keyenc"
 )
 
-// Prefix és el començament d'un text. Serveix per cercar amb un Cursor:
+// Prefix is the beginning of a string. It is used to search with a Cursor:
 //
 //	for ok := c.Seek(Prefix("An")); ok && c.Matches(Prefix("An")); ok = c.Next()
 type Prefix string
 
-// Cursor recorre una taula en l'ordre de la clau primària o d'un índex. Els
-// mètodes de cerca accepten només els primers camps de la clau, i llavors
-// tracten totes les entrades que hi coincideixen com una de sola. Per exemple,
-// per recórrer un índex (ciutat, nom):
+// Cursor walks a table in the order of the primary key or of an index. The
+// search methods accept only the first fields of the key, and then they treat
+// all the entries that match them as a single one. For example, to walk an
+// index (city, name):
 //
 //	for ok := c.Seek("Girona"); ok && c.Matches("Girona"); ok = c.Next() {
 //		row, err := c.Row()
@@ -25,24 +25,24 @@ type Prefix string
 //	}
 //	if err := c.Err(); err != nil { ... }
 //
-// En un camp String, l'últim valor pot ser un Prefix: llavors hi coincideixen tots
-// els textos que comencen així.
+// In a String field, the last value can be a Prefix: then all the strings that
+// begin that way match it.
 //
-// "Abans" i "després" es refereixen sempre a l'ordre de la clau, que en un camp
-// Desc és de més gran a més petit.
+// "Before" and "after" always refer to the order of the key, which in a Desc
+// field goes from largest to smallest.
 //
-// Es pot modificar la taula mentre es recorre. Però si es canvien els camps de
-// l'índex que es recorre, un registre pot tornar a aparèixer més endavant.
+// The table can be modified while it is being walked. But if the fields of the
+// index being walked are changed, a record can show up again later on.
 type Cursor struct {
 	t    *Table
-	ix   *index // nil = clau primària
+	ix   *index // nil = primary key
 	tree *btree.Tree
 	spec keyenc.Spec
 	c    *btree.Cursor
 	err  error
 }
 
-// Cursor crea un cursor, sense posicionar, sobre un índex ("" = clau primària).
+// Cursor creates a cursor, without a position, on an index ("" = primary key).
 func (t *Table) Cursor(index string) (*Cursor, error) {
 	if err := t.usable(); err != nil {
 		return nil, err
@@ -60,10 +60,11 @@ func (t *Table) Cursor(index string) (*Cursor, error) {
 	return c, nil
 }
 
-// Valid indica si el cursor és sobre un registre.
+// Valid tells whether the cursor is on a record.
 func (c *Cursor) Valid() bool { return c.c.Valid() }
 
-// Err retorna l'error de l'última operació. Arribar al final no és un error.
+// Err returns the error of the last operation. Reaching the end is not an
+// error.
 func (c *Cursor) Err() error {
 	if c.err != nil {
 		return c.err
@@ -71,17 +72,17 @@ func (c *Cursor) Err() error {
 	return c.c.Err()
 }
 
-// reset deixa el cursor sense posició.
+// reset leaves the cursor without a position.
 func (c *Cursor) reset(err error) bool {
 	c.c, c.err = c.tree.Cursor(), err
 	return false
 }
 
-// encode codifica els valors d'una cerca.
+// encode encodes the values of a search.
 func (c *Cursor) encode(vals []any) ([]byte, error) {
 	if n := len(vals); n > 0 {
 		if p, ok := vals[n-1].(Prefix); ok {
-			vals = append(vals[:n-1:n-1], string(p)) // el slice és del cridant
+			vals = append(vals[:n-1:n-1], string(p)) // the slice belongs to the caller
 			return c.spec.EncodePrefix(nil, vals...)
 		}
 	}
@@ -100,16 +101,16 @@ func (c *Cursor) seek(vals []any, f func(prefix []byte) bool) bool {
 	return f(prefix)
 }
 
-// First va al primer registre.
+// First goes to the first record.
 func (c *Cursor) First() bool { return c.seek(nil, func([]byte) bool { return c.c.First() }) }
 
-// Last va a l'últim registre.
+// Last goes to the last record.
 func (c *Cursor) Last() bool { return c.seek(nil, func([]byte) bool { return c.c.Last() }) }
 
-// Seek va al primer registre que coincideix amb vals o hi va després.
+// Seek goes to the first record that matches vals or comes after it.
 func (c *Cursor) Seek(vals ...any) bool { return c.seek(vals, c.c.Seek) }
 
-// SeekGT va al primer registre després de tots els que coincideixen amb vals.
+// SeekGT goes to the first record after all those that match vals.
 func (c *Cursor) SeekGT(vals ...any) bool {
 	return c.seek(vals, func(prefix []byte) bool {
 		if end := keyenc.PrefixEnd(prefix); end != nil {
@@ -119,10 +120,10 @@ func (c *Cursor) SeekGT(vals ...any) bool {
 	})
 }
 
-// SeekLT va a l'últim registre abans de tots els que coincideixen amb vals.
+// SeekLT goes to the last record before all those that match vals.
 func (c *Cursor) SeekLT(vals ...any) bool { return c.seek(vals, c.c.SeekLT) }
 
-// SeekLE va a l'últim registre que coincideix amb vals o hi va abans.
+// SeekLE goes to the last record that matches vals or comes before it.
 func (c *Cursor) SeekLE(vals ...any) bool {
 	return c.seek(vals, func(prefix []byte) bool {
 		if end := keyenc.PrefixEnd(prefix); end != nil {
@@ -132,13 +133,13 @@ func (c *Cursor) SeekLE(vals ...any) bool {
 	})
 }
 
-// Next avança al registre següent.
+// Next moves to the next record.
 func (c *Cursor) Next() bool { return c.err == nil && c.c.Next() }
 
-// Prev recula al registre anterior.
+// Prev moves to the previous record.
 func (c *Cursor) Prev() bool { return c.err == nil && c.c.Prev() }
 
-// Matches indica si els primers camps de la clau actual són exactament vals.
+// Matches tells whether the first fields of the current key are exactly vals.
 func (c *Cursor) Matches(vals ...any) bool {
 	if !c.Valid() {
 		return false
@@ -150,9 +151,9 @@ func (c *Cursor) Matches(vals ...any) bool {
 	return bytes.HasPrefix(c.c.Key(), prefix)
 }
 
-// Compare compara els primers camps de la clau actual amb vals, en l'ordre de
-// l'índex: negatiu si la clau va abans, 0 si hi coincideix i positiu si va
-// després.
+// Compare compares the first fields of the current key with vals, in the order
+// of the index: negative if the key comes before, 0 if it matches and positive
+// if it comes after.
 func (c *Cursor) Compare(vals ...any) (int, error) {
 	if !c.Valid() {
 		return 0, ErrNotFound
@@ -164,8 +165,8 @@ func (c *Cursor) Compare(vals ...any) (int, error) {
 	return bytes.Compare(c.c.Key(), prefix), nil
 }
 
-// Key retorna els valors de la clau actual sense llegir el registre. En un
-// índex són els camps indexats seguits de la clau primària.
+// Key returns the values of the current key without reading the record. In an
+// index they are the indexed fields followed by the primary key.
 func (c *Cursor) Key() ([]any, error) {
 	if !c.Valid() {
 		return nil, ErrNotFound
@@ -173,8 +174,8 @@ func (c *Cursor) Key() ([]any, error) {
 	return c.spec.Decode(c.c.Key())
 }
 
-// Row llegeix el registre actual. Retorna ErrNotFound si el cursor no és vàlid
-// o si el registre s'ha esborrat després de posicionar-lo.
+// Row reads the current record. It returns ErrNotFound if the cursor is not
+// valid or if the record has been deleted since the cursor was placed on it.
 func (c *Cursor) Row() ([]any, error) {
 	if !c.Valid() {
 		return nil, ErrNotFound
@@ -196,7 +197,7 @@ func (c *Cursor) Row() ([]any, error) {
 			return nil, err
 		}
 		if !ok {
-			return nil, fmt.Errorf("%w: l'índex %q apunta a un registre que no existeix", ErrCorrupt, c.ix.name)
+			return nil, fmt.Errorf("%w: index %q points to a record that does not exist", ErrCorrupt, c.ix.name)
 		}
 	}
 	return c.t.decode(rec)

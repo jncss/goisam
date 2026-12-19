@@ -1,0 +1,83 @@
+# goisam
+
+[English](README.md) · [Català](README.ca.md) · **Español**
+
+Base de datos embebida para Go: tablas con índices y transacciones en un solo
+fichero, sin servidor ni dependencias. Las tablas se definen con
+estructuras de Go y tags.
+
+```go
+type Client struct {
+	ID    int64   `goisam:"id,key,serial"`
+	Name  string  `goisam:"name"`
+	City  string  `goisam:"city,index"`
+	TaxID *string `goisam:"taxid,unique"` // un puntero admite nil
+}
+
+db, err := goisam.Open("data.db", nil)
+defer db.Close()
+
+clients, err := goisam.OpenStore[Client](db, "clients") // crea la tabla, o la adapta
+
+anna := Client{Name: "Anna", City: "Girona"}
+err = clients.Insert(&anna) // anna.ID ya tiene el número asignado
+
+c, err := clients.Get(anna.ID)
+c.City = "Vic"
+err = clients.Update(&c)
+
+for c, err := range clients.By("city").Eq("Girona").All() {
+	fmt.Println(c.Name, err)
+}
+
+n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
+```
+
+## Qué ofrece
+
+- **Estructuras con tags**: claves compuestas, numeración automática, índices, valores
+  únicos, `nil`, JSON y [referencias](docs/es/06-relations.md#referencias) entre tablas. Si
+  cambias la estructura, la tabla se adapta sola.
+- **Validación**: un método `Validate` en la estructura decide qué se puede guardar.
+- **Consultas** por índice, por rango, con filtros y en cualquier orden, y
+  [sumas por grupos](docs/es/04-queries.md#sumar-y-agrupar). Los
+  [índices de texto](docs/es/02-structs.md#índices-de-texto) no distinguen mayúsculas ni
+  acentos.
+- **Transacciones**: se hace todo o nada, y los que leen no esperan nunca a los que
+  escriben. [`OpenAll`](docs/es/05-transactions.md#sin-with-openall) pone en ellas todas las
+  tablas juntas.
+- **Resistente a los cortes**: si el programa muere o se va la luz, está todo lo que
+  se había confirmado. Se prueba con un simulador de cortes de corriente.
+- **Varios procesos** a la vez sobre el mismo fichero (solo en Linux).
+- **Copias de seguridad** comprobadas, con la base de datos en uso.
+
+## Documentación
+
+**[La guía](docs/es/README.md)** lo explica todo con ejemplos. Para empezar:
+[Primeros pasos](docs/es/01-first-steps.md).
+
+Para modificar el propio goisam, [DESIGN.md](DESIGN.md) (en inglés) explica cómo es por dentro.
+
+En [examples/shop](examples/shop/README.es.md) hay un programa entero: una web de
+clientes y facturas.
+
+## Instalarlo
+
+```
+go get github.com/jncss/goisam
+```
+
+Hace falta Go 1.23 o posterior. También hay una
+[herramienta](docs/es/07-file.md#la-herramienta-goisam) para ver los datos, comprobar,
+exportar, importar, compactar y copiar ficheros:
+
+```
+go install github.com/jncss/goisam/cmd/goisam@latest
+```
+
+**Es un proyecto nuevo.** Mientras no haya una versión 1.0, la API y el formato del
+fichero pueden cambiar.
+
+## Licencia
+
+[MIT](LICENSE)

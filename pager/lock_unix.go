@@ -8,8 +8,8 @@ import (
 	"syscall"
 )
 
-// lockFile agafa un flock per evitar que dos processos (o dos Open del mateix
-// procés) obrin alhora el mateix fitxer, tret que tots ho facin amb Shared.
+// lockFile takes a flock to keep two processes (or two Opens of the same
+// process) from opening the same file at once, unless all of them use Shared.
 func lockFile(f *os.File, shared bool) error {
 	how := syscall.LOCK_EX
 	if shared {

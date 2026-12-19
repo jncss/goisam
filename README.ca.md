@@ -1,0 +1,81 @@
+# goisam
+
+[English](README.md) · **Català** · [Español](README.es.md)
+
+Base de dades embeguda per a Go: taules amb índexs i transaccions en un sol
+fitxer, sense servidor ni dependències. Les taules es defineixen amb
+estructures de Go i tags.
+
+```go
+type Client struct {
+	ID    int64   `goisam:"id,key,serial"`
+	Name  string  `goisam:"name"`
+	City  string  `goisam:"city,index"`
+	TaxID *string `goisam:"taxid,unique"` // un punter admet nil
+}
+
+db, err := goisam.Open("data.db", nil)
+defer db.Close()
+
+clients, err := goisam.OpenStore[Client](db, "clients") // crea la taula, o l'adapta
+
+anna := Client{Name: "Anna", City: "Girona"}
+err = clients.Insert(&anna) // anna.ID ja té el número assignat
+
+c, err := clients.Get(anna.ID)
+c.City = "Vic"
+err = clients.Update(&c)
+
+for c, err := range clients.By("city").Eq("Girona").All() {
+	fmt.Println(c.Name, err)
+}
+
+n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
+```
+
+## Què ofereix
+
+- **Estructures amb tags**: claus compostes, numeració automàtica, índexs, valors
+  únics, `nil`, JSON i [referències](docs/ca/06-relations.md#referències) entre taules. Si canvieu l'estructura, la taula s'adapta sola.
+- **Validació**: un mètode `Validate` a l'estructura decideix què es pot desar.
+- **Consultes** per índex, per rang, amb filtres i amb qualsevol ordre, i
+  [sumes per grups](docs/ca/04-queries.md#sumar-i-agrupar). Els
+  [índexs de text](docs/ca/02-structs.md#índexs-de-text) no distingeixen majúscules ni
+  accents.
+- **Transaccions**: es fa tot o res, i els que llegeixen no esperen mai els que
+  escriuen. [`OpenAll`](docs/ca/05-transactions.md#sense-with-openall) hi posa totes les
+  taules juntes.
+- **Resistent als talls**: si el programa mor o se'n va la llum, hi ha tot el que
+  s'havia confirmat. Es prova amb un simulador de talls de corrent.
+- **Diversos processos** alhora sobre el mateix fitxer (només a Linux).
+- **Còpies de seguretat** comprovades, amb la base de dades en ús.
+
+## Documentació
+
+**[La guia](docs/ca/README.md)** ho explica tot amb exemples. Per començar:
+[Primers passos](docs/ca/01-first-steps.md).
+
+Per modificar goisam mateix, [DESIGN.md](DESIGN.md) (en anglès) explica com és per dins.
+
+A [examples/shop](examples/shop/README.ca.md) hi ha un programa sencer: una web de
+clients i factures.
+
+## Instal·lar-lo
+
+```
+go get github.com/jncss/goisam
+```
+
+Cal Go 1.23 o posterior. També hi ha una [eina](docs/ca/07-file.md#leina-goisam) per
+veure les dades, comprovar, exportar, importar, compactar i copiar fitxers:
+
+```
+go install github.com/jncss/goisam/cmd/goisam@latest
+```
+
+**És un projecte nou.** Mentre no hi hagi una versió 1.0, l'API i el format del
+fitxer poden canviar.
+
+## Llicència
+
+[MIT](LICENSE)

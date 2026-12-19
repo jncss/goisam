@@ -15,9 +15,9 @@ func TestBusyTimeout(t *testing.T) {
 	if err := p.Close(); !errors.Is(err, ErrBusy) {
 		t.Fatalf("Close: %v", err)
 	}
-	// Un intent fallit no ha de prendre ni alliberar el torn, ni tancar res.
+	// A failed attempt must not take or release the turn, nor close anything.
 	if _, err := p.BeginWrite(); !errors.Is(err, ErrBusy) {
-		t.Fatalf("segon BeginWrite: %v", err)
+		t.Fatalf("second BeginWrite: %v", err)
 	}
 	id := mustAlloc(t, tx, 7)
 	if err := tx.SetRoot(id); err != nil {
@@ -27,7 +27,7 @@ func TestBusyTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, root, _ := readRoot(t, p); root != id {
-		t.Fatalf("arrel %d, volia %d", root, id)
+		t.Fatalf("root %d, want %d", root, id)
 	}
 	tx = mustBegin(t, p)
 	if err := tx.Rollback(); err != nil {
@@ -38,7 +38,7 @@ func TestBusyTimeout(t *testing.T) {
 	}
 }
 
-// Qui espera ha d'entrar quan l'altre acaba, amb límit i sense.
+// Whoever waits must get in when the other finishes, with a limit and without.
 func TestWriterWaitsForTurn(t *testing.T) {
 	for _, d := range []time.Duration{0, time.Minute} {
 		p := mustCreate(t, tmpPath(t), &Options{BusyTimeout: d})
@@ -53,7 +53,7 @@ func TestWriterWaitsForTurn(t *testing.T) {
 		}()
 		select {
 		case err := <-got:
-			t.Fatalf("límit %v: no ha esperat (%v)", d, err)
+			t.Fatalf("limit %v: it did not wait (%v)", d, err)
 		case <-time.After(30 * time.Millisecond):
 		}
 		if err := tx.Rollback(); err != nil {
@@ -62,16 +62,16 @@ func TestWriterWaitsForTurn(t *testing.T) {
 		select {
 		case err := <-got:
 			if err != nil {
-				t.Fatalf("límit %v: %v", d, err)
+				t.Fatalf("limit %v: %v", d, err)
 			}
 		case <-time.After(10 * time.Second):
-			t.Fatalf("límit %v: no ha entrat mai", d)
+			t.Fatalf("limit %v: it never got in", d)
 		}
 	}
 }
 
-// Stats ha de quadrar sempre amb l'estat confirmat, també amb un escriptor
-// obert, després d'un rollback i en reobrir.
+// Stats must always match the committed state, also with an open writer, after
+// a rollback and after reopening.
 func TestStatsDuringWrite(t *testing.T) {
 	path := tmpPath(t)
 	p := mustCreate(t, path, &Options{BusyTimeout: 20 * time.Millisecond})
@@ -89,36 +89,36 @@ func TestStatsDuringWrite(t *testing.T) {
 	check := func(what string, p *Pager) Stats {
 		t.Helper()
 		s := p.Stats()
-		// L'única pàgina de dades viva és l'arrel.
+		// The only live data page is the root.
 		if n := MetaPages + 1 + s.FreePages + s.PendingPages + s.FreelistPages; uint64(n) != s.NumPages {
-			t.Fatalf("%s: no quadra: %+v", what, s)
+			t.Fatalf("%s: it does not add up: %+v", what, s)
 		}
 		return s
 	}
-	before := check("després del commit", p)
+	before := check("after the commit", p)
 	if before.PendingPages == 0 {
-		t.Fatalf("no hi ha res pendent: %+v", before)
+		t.Fatalf("nothing is pending: %+v", before)
 	}
 	tx = mustBegin(t, p)
 	mustAlloc(t, tx, 3)
 	mustAlloc(t, tx, 4)
-	if s := check("amb escriptor", p); s != before {
-		t.Fatalf("ha canviat sense confirmar: %+v, abans %+v", s, before)
+	if s := check("with a writer", p); s != before {
+		t.Fatalf("it changed without a commit: %+v, before %+v", s, before)
 	}
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	if s := check("després del rollback", p); s.FreePages == 0 || s.PendingPages != 0 {
-		t.Fatalf("les pendents ja haurien de ser lliures: %+v", s)
+	if s := check("after the rollback", p); s.FreePages == 0 || s.PendingPages != 0 {
+		t.Fatalf("the pending ones should be free by now: %+v", s)
 	}
 	if err := p.Close(); err != nil {
 		t.Fatal(err)
 	}
-	check("reobert", mustOpen(t, path, nil))
+	check("reopened", mustOpen(t, path, nil))
 }
 
-// Els comptadors i la meta s'han de publicar alhora: Stats no ha de veure mai
-// una barreja de dos commits.
+// The counters and the meta must be published at once: Stats must never see a
+// mix of two commits.
 func TestStatsIsConsistentWhileCommitting(t *testing.T) {
 	p := mustCreate(t, tmpPath(t), &Options{NoSync: true})
 	root := commitOne(t, p, 1)
@@ -133,13 +133,13 @@ func TestStatsIsConsistentWhileCommitting(t *testing.T) {
 			}
 			s := p.Stats()
 			if n := MetaPages + 1 + s.FreePages + s.PendingPages + s.FreelistPages; uint64(n) != s.NumPages {
-				t.Errorf("no quadra: %+v", s)
+				t.Errorf("it does not add up: %+v", s)
 				return
 			}
 		}
 	}()
 	defer func() { close(stop); <-done }()
-	// Amb un lector obert no es reutilitza res: el fitxer creix a cada commit.
+	// With an open reader nothing is reused: the file grows with each commit.
 	r, err := p.BeginRead()
 	if err != nil {
 		t.Fatal(err)

@@ -1,5 +1,5 @@
-// Package docs comprova que la guia no digui mentides: compila tots els fragments
-// de codi i executa els programes complets.
+// Package docs checks that the guide tells no lies: it compiles all the code
+// fragments, runs the complete programs and compares the three languages.
 package docs
 
 import (
@@ -9,12 +9,14 @@ import (
 	"go/format"
 	"go/importer"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"go/types"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -27,12 +29,27 @@ type block struct {
 	code string
 }
 
-func pages(t *testing.T) []string {
-	files, err := filepath.Glob("*.md")
+// languages are the folders of the guide. The first one is the reference.
+var languages = []string{"en", "ca", "es"}
+
+// translated returns the pages that are in every language, in the given one.
+func translated(t *testing.T, lang string) []string {
+	files, err := filepath.Glob(lang + "/*.md")
 	if err != nil || len(files) < 11 {
-		t.Fatal(files, err)
+		t.Fatal(lang, files, err)
 	}
-	return append(files, "../README.md", "../DISSENY.md", "../examples/botiga/README.md")
+	if lang == languages[0] {
+		return append(files, "../README.md", "../examples/shop/README.md")
+	}
+	return append(files, "../README."+lang+".md", "../examples/shop/README."+lang+".md")
+}
+
+func pages(t *testing.T) []string {
+	out := []string{"../DESIGN.md"}
+	for _, lang := range languages {
+		out = append(out, translated(t, lang)...)
+	}
+	return out
 }
 
 func blocks(t *testing.T, page string) []block {
@@ -56,48 +73,48 @@ func blocks(t *testing.T, page string) []block {
 		}
 	}
 	if cur != nil {
-		t.Fatalf("%s:%d: bloc sense tancar", page, cur.line)
+		t.Fatalf("%s:%d: unclosed block", page, cur.line)
 	}
 	return out
 }
 
-// prelude és el que la guia dona per suposat.
+// prelude is what the guide takes for granted.
 const prelude = `
 type Client struct {
-	ID     int64     ` + "`goisam:\"id,key,serial\"`" + `
-	Nom    string    ` + "`goisam:\"nom,index=ciutat_nom:2\"`" + `
-	Ciutat string    ` + "`goisam:\"ciutat,index,index=ciutat_nom:1\"`" + `
-	NIF    *string   ` + "`goisam:\"nif,unique\"`" + `
-	Edat   int       ` + "`goisam:\"edat\"`" + `
-	Alta   time.Time ` + "`goisam:\"alta,index:desc\"`" + `
-	Zona   int       ` + "`goisam:\"zona\"`" + `
-	Baixa  bool      ` + "`goisam:\"baixa\"`" + `
-	Notes  string    ` + "`goisam:\"-\"`" + `
+	ID       int64     ` + "`goisam:\"id,key,serial\"`" + `
+	Name     string    ` + "`goisam:\"name,index=city_name:2\"`" + `
+	City     string    ` + "`goisam:\"city,index,index=city_name:1\"`" + `
+	TaxID    *string   ` + "`goisam:\"taxid,unique\"`" + `
+	Age      int       ` + "`goisam:\"age\"`" + `
+	Since    time.Time ` + "`goisam:\"since,index:desc\"`" + `
+	Zone     int       ` + "`goisam:\"zone\"`" + `
+	Inactive bool      ` + "`goisam:\"inactive\"`" + `
+	Notes    string    ` + "`goisam:\"-\"`" + `
 }
 
-type Factura struct {
+type Invoice struct {
 	ID       int64     ` + "`goisam:\"id,key,serial\"`" + `
 	ClientID int64     ` + "`goisam:\"client,index\"`" + `
-	Data     time.Time ` + "`goisam:\"data\"`" + `
+	Date     time.Time ` + "`goisam:\"date\"`" + `
 	Total    int64     ` + "`goisam:\"total\"`" + `
 }
 
-type Linia struct {
-	FacturaID int64 ` + "`goisam:\"factura,key:1\"`" + `
+type Line struct {
+	InvoiceID int64 ` + "`goisam:\"invoice,key:1\"`" + `
 	Num       int   ` + "`goisam:\"num,key:2\"`" + `
-	Import    int64 ` + "`goisam:\"import\"`" + `
+	Amount    int64 ` + "`goisam:\"amount\"`" + `
 }
 `
 
-const params = `db *goisam.DB, clients *goisam.Store[Client], factures *goisam.Store[Factura], linies *goisam.Store[Linia], facturaID int64`
+const params = `db *goisam.DB, clients *goisam.Store[Client], invoices *goisam.Store[Invoice], lines *goisam.Store[Line], invoiceID int64`
 
 var imports = []string{
 	"encoding/csv", "encoding/json", "errors", "fmt", "io", "log", "math", "net/http", "os", "path/filepath",
 	"strconv", "strings", "sync", "testing", "time", "github.com/jncss/goisam",
 }
 
-// source converteix un fragment en un fitxer. Si té funcions va tal com és; si
-// no, dins d'una.
+// source turns a fragment into a file. If it has functions it goes as it is;
+// otherwise, inside one.
 func (b block) source() string {
 	if strings.HasPrefix(b.code, "package ") {
 		return b.code
@@ -117,7 +134,7 @@ func (b block) source() string {
 
 func TestSnippetsCompile(t *testing.T) {
 	fset := token.NewFileSet()
-	build.Default.CgoEnabled = false // per llegir net/http sense compilador de C
+	build.Default.CgoEnabled = false // to read net/http without a C compiler
 	imp := importer.ForCompiler(fset, "source", nil)
 	n := 0
 	for _, page := range pages(t) {
@@ -127,7 +144,7 @@ func TestSnippetsCompile(t *testing.T) {
 			}
 			n++
 			if out, err := format.Source([]byte(b.code)); err == nil && string(out) != b.code {
-				t.Errorf("%s:%d: no està formatat:\n%s", b.page, b.line, out)
+				t.Errorf("%s:%d: it is not formatted:\n%s", b.page, b.line, out)
 			}
 			f, err := parser.ParseFile(fset, fmt.Sprint(b.page, ":", b.line), b.source(), parser.SkipObjectResolution)
 			if err != nil {
@@ -135,22 +152,23 @@ func TestSnippetsCompile(t *testing.T) {
 				continue
 			}
 			conf := types.Config{Importer: imp, Error: func(err error) {
-				if !strings.Contains(err.Error(), "and not used") { // variables i imports
+				if !strings.Contains(err.Error(), "and not used") { // variables and imports
 					t.Errorf("%s:%d: %v", b.page, b.line, err)
 				}
 			}}
 			conf.Check("p", fset, []*ast.File{f}, nil)
 		}
 	}
-	if n < 50 {
-		t.Fatalf("només s'han trobat %d fragments", n)
+	if n < 50*len(languages) {
+		t.Fatalf("only %d fragments were found", n)
 	}
 }
 
-// Els programes complets s'executen, i han d'escriure el que diu la guia.
+// The complete programs are run, and they must write what the guide says. Those
+// of the other languages are the same: TestLanguagesMatch checks it.
 func TestProgramsRun(t *testing.T) {
 	n := 0
-	for _, page := range pages(t) {
+	for _, page := range translated(t, languages[0]) {
 		bs := blocks(t, page)
 		for i, b := range bs {
 			if b.lang != "go" || !strings.HasPrefix(b.code, "package main") {
@@ -158,7 +176,7 @@ func TestProgramsRun(t *testing.T) {
 			}
 			n++
 			if i+1 == len(bs) || bs[i+1].lang != "text" {
-				t.Errorf("%s:%d: falta el bloc amb el que escriu", page, b.line)
+				t.Errorf("%s:%d: the block with its output is missing", page, b.line)
 				continue
 			}
 			file := filepath.Join(t.TempDir(), "main.go")
@@ -166,19 +184,87 @@ func TestProgramsRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			cmd := exec.Command("go", "run", file)
-			cmd.Dir = ".." // perquè trobi el mòdul
+			cmd.Dir = ".." // so that it finds the module
 			out, err := cmd.CombinedOutput()
 			if got := strings.ReplaceAll(string(out), "\r\n", "\n"); err != nil || got != bs[i+1].code {
-				t.Errorf("%s:%d: %v\n%s\nla guia diu:\n%s", page, b.line, err, got, bs[i+1].code)
+				t.Errorf("%s:%d: %v\n%s\nthe guide says:\n%s", page, b.line, err, got, bs[i+1].code)
 			}
 		}
 	}
 	if n < 4 {
-		t.Fatalf("només s'han trobat %d programes", n)
+		t.Fatalf("only %d programs were found", n)
 	}
 }
 
-// anchor és com GitHub converteix un títol en l'ancoratge d'un enllaç.
+// tokens is the code without comments or spaces.
+func tokens(code string) []string {
+	src := []byte(code)
+	file := token.NewFileSet().AddFile("", -1, len(src))
+	var s scanner.Scanner
+	s.Init(file, src, nil, 0)
+	var out []string
+	for {
+		_, tok, lit := s.Scan()
+		if tok == token.EOF {
+			return out
+		}
+		out = append(out, tok.String()+" "+lit)
+	}
+}
+
+// The three languages have the same code, except for the comments, and the same
+// number of headings, list items and table rows.
+func TestLanguagesMatch(t *testing.T) {
+	shape := func(page string) string {
+		b, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		for _, l := range strings.Split(string(b), "\n") {
+			switch {
+			case strings.HasPrefix(l, "#"), strings.HasPrefix(l, "```"):
+				out.WriteString(strings.Fields(l)[0] + "\n")
+			case strings.HasPrefix(l, "|"):
+				fmt.Fprintf(&out, "row of %d\n", strings.Count(l, "|"))
+			case strings.HasPrefix(l, "- "):
+				out.WriteString("item\n")
+			}
+		}
+		return out.String()
+	}
+	want := translated(t, languages[0])
+	for _, lang := range languages[1:] {
+		got := translated(t, lang)
+		if len(got) != len(want) {
+			t.Fatal(got, want)
+		}
+		for i, page := range got {
+			if name := filepath.Base(want[i]); filepath.Base(page) != name && i < len(want)-2 {
+				t.Fatalf("%s should be called %s", page, name)
+			}
+			if shape(page) != shape(want[i]) {
+				t.Errorf("%s does not have the same structure as %s", page, want[i])
+			}
+			a, b := blocks(t, page), blocks(t, want[i])
+			if len(a) != len(b) {
+				t.Errorf("%s has %d blocks and %s has %d", page, len(a), want[i], len(b))
+				continue
+			}
+			for j := range a {
+				same := a[j].lang == b[j].lang && a[j].code == b[j].code
+				if b[j].lang == "go" {
+					same = a[j].lang == "go" && slices.Equal(tokens(a[j].code), tokens(b[j].code))
+				}
+				if !same {
+					t.Errorf("%s:%d: it is not the same code as %s:%d", page, a[j].line, want[i], b[j].line)
+				}
+			}
+		}
+	}
+}
+
+// anchor is how GitHub turns a title into the anchor of a link.
 func anchor(title string) string {
 	var s strings.Builder
 	for _, r := range strings.ToLower(title) {
@@ -214,7 +300,7 @@ func TestLinks(t *testing.T) {
 				path = filepath.Join(filepath.Dir(page), file)
 			}
 			if _, err := os.Stat(path); err != nil {
-				t.Errorf("%s: l'enllaç %s no porta enlloc", page, m[1])
+				t.Errorf("%s: the link %s leads nowhere", page, m[1])
 				continue
 			}
 			found := frag == ""
@@ -222,7 +308,7 @@ func TestLinks(t *testing.T) {
 				found = found || anchor(h[1]) == frag
 			}
 			if !found {
-				t.Errorf("%s: %s no té l'apartat %q", page, path, frag)
+				t.Errorf("%s: %s has no section %q", page, path, frag)
 			}
 		}
 	}

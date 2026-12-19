@@ -10,31 +10,35 @@ import (
 	"time"
 )
 
-// backupTime és la data que porta el nom d'una còpia. És en UTC perquè l'ordre
-// alfabètic sigui el del temps, també quan canvia l'hora.
+// backupTime is the date in the name of a backup. It is in UTC so that
+// alphabetical order is the order of time, also when the clocks change.
 const backupTime = "20060102-150405Z"
 
-// oldTmp és quan fa que no s'ha tocat un fitxer temporal per donar-lo per abandonat.
+// oldTmp is how long a temporary file must have been untouched to be considered
+// abandoned.
 const oldTmp = 24 * time.Hour
 
-// Backup fa una còpia de seguretat a la carpeta dir, que ha d'existir, i retorna el
-// camí del fitxer nou. Es diu com la base de dades, amb la data i l'hora en UTC:
-// de dades.db, dades-20261231-235959Z.db. Com CopyTo, no atura les escriptures.
+// Backup makes a backup in the folder dir, which must exist, and returns the
+// path of the new file. It is named after the database, with the date and time
+// in UTC: for data.db, data-20261231-235959Z.db. Like CopyTo, it does not stop
+// writes.
 //
-// Abans de donar-la per bona, la comprova sencera com Check. Si no és correcta
-// retorna ErrCorrupt i no la conserva: segurament el que està malmès és l'original.
+// Before accepting it, it checks all of it as Check does. If it is not correct
+// it returns ErrCorrupt and does not keep it: most likely it is the original
+// that is damaged.
 //
-// Amb keep > 0, quan la còpia nova ja és feta esborra les més antigues d'aquesta
-// base de dades fins que en queden keep, comptant la nova. Només toca fitxers amb un
-// nom com aquests; si dues bases de dades es diuen igual, cal una carpeta per a
-// cadascuna. Si falla la neteja, retorna l'error i també el camí: la còpia hi és.
+// With keep > 0, once the new backup is done it deletes the oldest ones of this
+// database until keep are left, counting the new one. It only touches files
+// with a name like these; if two databases have the same name, each one needs
+// its own folder. If the cleanup fails, it returns the error and the path too:
+// the backup is there.
 func (db *DB) Backup(dir string, keep int) (string, error) {
-	// Sense crear la carpeta: si és en un disc que no està muntat, les còpies
-	// anirien a parar al d'aquí sense que ningú se n'adonés.
+	// Without creating the folder: if it is on a disk that is not mounted, the
+	// backups would end up on this one without anybody noticing.
 	if fi, err := os.Stat(dir); err != nil {
-		return "", fmt.Errorf("goisam: carpeta de còpies: %w", err)
+		return "", fmt.Errorf("goisam: backup folder: %w", err)
 	} else if !fi.IsDir() {
-		return "", fmt.Errorf("goisam: %s no és una carpeta", dir)
+		return "", fmt.Errorf("goisam: %s is not a folder", dir)
 	}
 	ext := filepath.Ext(db.path)
 	prefix := strings.TrimSuffix(filepath.Base(db.path), ext) + "-"
@@ -50,10 +54,10 @@ func (db *DB) Backup(dir string, keep int) (string, error) {
 		if try == 10 || !errors.Is(err, os.ErrExist) {
 			return "", err
 		}
-		at = at.Add(time.Second) // n'hi ha una altra d'aquest mateix segon
+		at = at.Add(time.Second) // there is another one from this very second
 	}
 	if err := cleanBackups(dir, prefix, ext, filepath.Base(path), keep); err != nil {
-		return path, fmt.Errorf("goisam: la còpia s'ha fet, però no s'han pogut esborrar les antigues: %w", err)
+		return path, fmt.Errorf("goisam: the backup was made, but the old ones could not be deleted: %w", err)
 	}
 	return path, nil
 }
@@ -68,14 +72,14 @@ func checkBackup(path string) error {
 		err = e
 	}
 	if err != nil {
-		return fmt.Errorf("goisam: la còpia no és correcta, i no es conserva: %w", err)
+		return fmt.Errorf("goisam: the backup is not correct, and it is not kept: %w", err)
 	}
 	return nil
 }
 
-// cleanBackups deixa les keep còpies més noves, comptant newest, que no s'esborra
-// mai encara que el rellotge hagi anat enrere. També treu els fitxers temporals que
-// hagi deixat un procés mort a mitja còpia.
+// cleanBackups leaves the keep newest backups, counting newest, which is never
+// deleted even if the clock has gone backwards. It also removes the temporary
+// files left by a process that died halfway through a backup.
 func cleanBackups(dir, prefix, ext, newest string, keep int) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

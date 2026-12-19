@@ -7,65 +7,65 @@ import (
 
 func TestPrefix(t *testing.T) {
 	db := emptyDB(t)
-	type Nom string
-	type gent struct {
-		ID     int64   `goisam:"id,key,serial"`
-		Nom    string  `goisam:"nom,index,index=inv:desc,index=text:text,index=ciutat_nom:2:desc"`
-		Ciutat string  `goisam:"ciutat,index=ciutat_nom:1"`
-		Alies  *string `goisam:"alies,index"`
+	type Name string
+	type people struct {
+		ID    int64   `goisam:"id,key,serial"`
+		Name  string  `goisam:"name,index,index=inv:desc,index=text:text,index=city_name:2:desc"`
+		City  string  `goisam:"city,index=city_name:1"`
+		Alias *string `goisam:"alias,index"`
 	}
-	s := store[gent](t, db, "gent")
+	s := store[people](t, db, "people")
 	an := "an"
 	for i, n := range []string{"Anna", "Àngels", "an", "Antoni", "Biel", "An", "A", "An\U0010FFFFz", ""} {
-		g := gent{Nom: n, Ciutat: []string{"Vic", "Olot"}[i%2]}
+		g := people{Name: n, City: []string{"Vic", "Olot"}[i%2]}
 		if i == 0 {
-			g.Alies = &an
+			g.Alias = &an
 		}
 		must(t, s.Insert(&g))
 	}
-	noms := func(q Query[gent]) string {
+	names := func(q Query[people]) string {
 		t.Helper()
 		var out []string
 		for _, g := range must2(q.Slice()) {
-			out = append(out, g.Nom)
+			out = append(out, g.Name)
 		}
 		if n := must2(q.Count()); n != len(out) {
-			t.Errorf("Count = %d, i n'hi ha %d", n, len(out))
+			t.Errorf("Count = %d, and there are %d", n, len(out))
 		}
 		return strings.Join(out, ",")
 	}
 	for _, c := range []struct {
-		q    Query[gent]
+		q    Query[people]
 		want string
 	}{
-		{s.By("nom").Prefix("An"), "An,Anna,Antoni,An\U0010FFFFz"},
-		{s.By("nom").Prefix(Nom("Ann")), "Anna"},
-		{s.By("nom").Eq(Prefix("Ann")), "Anna"},
-		{s.By("nom").Prefix("An").Reverse().Limit(2), "An\U0010FFFFz,Antoni"},
+		{s.By("name").Prefix("An"), "An,Anna,Antoni,An\U0010FFFFz"},
+		{s.By("name").Prefix(Name("Ann")), "Anna"},
+		{s.By("name").Eq(Prefix("Ann")), "Anna"},
+		{s.By("name").Prefix("An").Reverse().Limit(2), "An\U0010FFFFz,Antoni"},
 		{s.By("inv").Prefix("An"), "An\U0010FFFFz,Antoni,Anna,An"},
 		{s.By("inv").Prefix("An").Reverse(), "An,Anna,Antoni,An\U0010FFFFz"},
 		{s.By("text").Prefix("ÀN"), "an,An,Àngels,Anna,Antoni,An\U0010FFFFz"},
-		{s.By("ciutat_nom").Prefix("Olot", "An"), "An\U0010FFFFz,Antoni,An"},
-		{s.By("ciutat_nom").Prefix("Ol"), "Àngels,An\U0010FFFFz,Antoni,An"},
-		{s.By("nom").Prefix("Xa"), ""},
-		{s.By("alies").Prefix(""), "Anna"},
-		{s.By("nom").After(Prefix("An")), "Biel,an,Àngels"},
-		{s.By("nom").To(Prefix("A")), ",A,An,Anna,Antoni,An\U0010FFFFz"},
+		{s.By("city_name").Prefix("Olot", "An"), "An\U0010FFFFz,Antoni,An"},
+		{s.By("city_name").Prefix("Ol"), "Àngels,An\U0010FFFFz,Antoni,An"},
+		{s.By("name").Prefix("Xa"), ""},
+		{s.By("alias").Prefix(""), "Anna"},
+		{s.By("name").After(Prefix("An")), "Biel,an,Àngels"},
+		{s.By("name").To(Prefix("A")), ",A,An,Anna,Antoni,An\U0010FFFFz"},
 	} {
-		got := noms(c.q)
+		got := names(c.q)
 		if got != c.want {
-			t.Errorf("%q, volia %q", got, c.want)
+			t.Errorf("%q, want %q", got, c.want)
 		}
 	}
 	vals := []any{"Olot", "An", "x"}
-	s.By("ciutat_nom").Prefix(vals[:2]...)
+	s.By("city_name").Prefix(vals[:2]...)
 	if vals[1] != "An" || vals[2] != "x" {
-		t.Fatal("ha modificat el slice del cridant")
+		t.Fatal("it modified the slice of the caller")
 	}
 
-	for _, q := range []Query[gent]{
-		s.By("").Prefix("1"), s.By("").Prefix(1), s.By("nom").Prefix(nil), s.By("nom").Prefix(5),
-		s.By("ciutat_nom").Eq(Prefix("Ol"), "An"),
+	for _, q := range []Query[people]{
+		s.By("").Prefix("1"), s.By("").Prefix(1), s.By("name").Prefix(nil), s.By("name").Prefix(5),
+		s.By("city_name").Eq(Prefix("Ol"), "An"),
 	} {
 		_, err := q.Slice()
 		wantErr(t, err, ErrKeyType)
@@ -77,7 +77,7 @@ func TestPrefix(t *testing.T) {
 	wantErr(t, err, ErrKeyType)
 	wantErr(t, k.Delete(Prefix("a")), ErrKeyType)
 	must(t, db.View(func(tx *Tx) error {
-		c := must2(must2(tx.Table("gent")).Cursor("nom"))
+		c := must2(must2(tx.Table("people")).Cursor("name"))
 		n := 0
 		for ok := c.Seek(Prefix("An")); ok && c.Matches(Prefix("An")); ok = c.Next() {
 			n++
@@ -87,7 +87,7 @@ func TestPrefix(t *testing.T) {
 		}
 		return c.Err()
 	}))
-	if n := must2(s.By("nom").Prefix("An").Delete()); n != 4 {
+	if n := must2(s.By("name").Prefix("An").Delete()); n != 4 {
 		t.Fatal(n)
 	}
 }

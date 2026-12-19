@@ -6,24 +6,25 @@ import (
 	"reflect"
 )
 
-// ErrSumOverflow indica que una suma no cap al tipus dels valors.
-var ErrSumOverflow = errors.New("goisam: la suma no hi cap")
+// ErrSumOverflow means that a sum does not fit in the type of the values.
+var ErrSumOverflow = errors.New("goisam: the sum does not fit")
 
-// Number són els tipus que es poden sumar, també si se'n defineix un de nou, com
-// time.Duration.
+// Number is the types that can be added up, also when a new one is defined from
+// them, like time.Duration.
 type Number interface {
 	~int | ~int8 | ~int16 | ~int32 | ~int64 |
 		~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 |
 		~float32 | ~float64
 }
 
-// Summary resumeix els valors d'uns quants registres. Sense cap registre, tot és 0.
+// Summary summarizes the values of some records. Without any record, everything
+// is 0.
 type Summary[V Number] struct {
-	Count         int // quants registres
+	Count         int // how many records
 	Sum, Min, Max V
 }
 
-// Mean és la mitjana, o 0 si no hi ha cap registre.
+// Mean is the average, or 0 if there are no records.
 func (s Summary[V]) Mean() float64 {
 	if s.Count == 0 {
 		return 0
@@ -44,30 +45,30 @@ func (s *Summary[V]) add(v V) error {
 	return nil
 }
 
-// Group és el resum dels registres que tenen la mateixa clau.
+// Group is the summary of the records that have the same key.
 type Group[K comparable, V Number] struct {
 	Key K
 	Summary[V]
 }
 
-// KeyCount diu quants registres tenen una clau.
+// KeyCount tells how many records have a key.
 type KeyCount[K comparable] struct {
 	Key   K
 	Count int
 }
 
-// Sum suma un valor de cada registre de la consulta:
+// Sum adds up a value of each record of the query:
 //
-//	total, err := goisam.Sum(factures.By("client").Eq(7), func(f *Factura) int64 { return f.Total })
+//	total, err := goisam.Sum(invoices.By("client").Eq(7), func(i *Invoice) int64 { return i.Total })
 //
-// Si la suma no cap al tipus V, retorna ErrSumOverflow.
+// If the sum does not fit in type V, it returns ErrSumOverflow.
 func Sum[T any, V Number](q Query[T], value func(*T) V) (V, error) {
 	s, err := Summarize(q, value)
 	return s.Sum, err
 }
 
-// Summarize és com Sum, però també diu quants registres hi ha, el valor més petit, el
-// més gran i la mitjana.
+// Summarize is like Sum, but it also tells how many records there are, the
+// smallest value, the largest one and the average.
 func Summarize[T any, V Number](q Query[T], value func(*T) V) (Summary[V], error) {
 	var s Summary[V]
 	err := q.visit(func(rec *T) error { return s.add(value(rec)) })
@@ -77,23 +78,23 @@ func Summarize[T any, V Number](q Query[T], value func(*T) V) (Summary[V], error
 	return s, nil
 }
 
-// GroupBy ajunta els registres de la consulta que tenen la mateixa clau, i resumeix
-// els valors de cada grup:
+// GroupBy puts together the records of the query that have the same key, and
+// summarizes the values of each group:
 //
-//	perClient, err := goisam.GroupBy(factures.By("client"),
-//		func(f *Factura) int64 { return f.Client },
-//		func(f *Factura) int64 { return f.Total })
+//	perClient, err := goisam.GroupBy(invoices.By("client"),
+//		func(i *Invoice) int64 { return i.Client },
+//		func(i *Invoice) int64 { return i.Total })
 //	for _, g := range perClient {
 //		fmt.Println(g.Key, g.Count, g.Sum)
 //	}
 //
-// Els grups surten en l'ordre en què la consulta en troba el primer registre. Només
-// guarda els resums en memòria, no els registres. Per agrupar per més d'una cosa, la
-// clau pot ser una estructura. No pot ser un punter: dos d'iguals apuntarien a llocs
-// diferents.
+// The groups come out in the order in which the query finds the first record of
+// each. Only the summaries are kept in memory, not the records. To group by
+// more than one thing, the key can be a struct. It cannot be a pointer: two
+// equal ones would point to different places.
 func GroupBy[T any, K comparable, V Number](q Query[T], key func(*T) K, value func(*T) V) ([]Group[K, V], error) {
 	if reflect.TypeFor[K]().Kind() == reflect.Pointer {
-		return nil, fmt.Errorf("%w: no es pot agrupar per un punter (%v): cal el valor", ErrKeyType, reflect.TypeFor[K]())
+		return nil, fmt.Errorf("%w: cannot group by a pointer (%v): use the value", ErrKeyType, reflect.TypeFor[K]())
 	}
 	var groups []Group[K, V]
 	at := map[K]int{}
@@ -106,7 +107,7 @@ func GroupBy[T any, K comparable, V Number](q Query[T], key func(*T) K, value fu
 			groups = append(groups, Group[K, V]{Key: k})
 		}
 		if err := groups[i].add(value(rec)); err != nil {
-			return fmt.Errorf("grup %v: %w", k, err)
+			return fmt.Errorf("group %v: %w", k, err)
 		}
 		return nil
 	})
@@ -116,7 +117,8 @@ func GroupBy[T any, K comparable, V Number](q Query[T], key func(*T) K, value fu
 	return groups, nil
 }
 
-// CountBy compta quants registres de la consulta té cada clau. Els ordena com GroupBy.
+// CountBy counts how many records of the query have each key. It sorts them
+// like GroupBy.
 func CountBy[T any, K comparable](q Query[T], key func(*T) K) ([]KeyCount[K], error) {
 	groups, err := GroupBy(q, key, func(*T) int8 { return 0 })
 	if err != nil {
@@ -129,7 +131,7 @@ func CountBy[T any, K comparable](q Query[T], key func(*T) K) ([]KeyCount[K], er
 	return counts, nil
 }
 
-// visit crida f amb cada registre de la consulta, fins que retorna un error.
+// visit calls f with each record of the query, until it returns an error.
 func (q Query[T]) visit(f func(*T) error) error {
 	for rec, err := range q.All() {
 		if err == nil {

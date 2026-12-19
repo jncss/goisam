@@ -45,7 +45,7 @@ func fill(b []byte, v byte) {
 
 func filled(n int, v byte) []byte { return bytes.Repeat([]byte{v}, n) }
 
-// sameBody compara dues pàgines sense els bytes reservats al pager.
+// sameBody compares two pages without the bytes reserved for the pager.
 func sameBody(a, b []byte) bool { return bytes.Equal(a[PageHeader:], b[PageHeader:]) }
 
 func mustBegin(t *testing.T, p *Pager) *WriteTx {
@@ -54,7 +54,7 @@ func mustBegin(t *testing.T, p *Pager) *WriteTx {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Si el test falla amb la tx oberta, Close() esperaria per sempre.
+	// If the test fails with the tx open, Close() would wait forever.
 	t.Cleanup(func() {
 		if !tx.done {
 			tx.Rollback()
@@ -73,7 +73,7 @@ func mustAlloc(t *testing.T, tx *WriteTx, v byte) PageID {
 	return id
 }
 
-// commitOne crea una pàgina nova com a arrel i allibera l'antiga (patró COW).
+// commitOne creates a new page as the root and frees the old one (COW pattern).
 func commitOne(t *testing.T, p *Pager, v byte) PageID {
 	t.Helper()
 	tx := mustBegin(t, p)
@@ -159,7 +159,7 @@ func TestCreateOpenRoundTrip(t *testing.T) {
 	if err := p.Close(); err != nil {
 		t.Fatal(err)
 	}
-	p2 := mustOpen(t, path, nil) // la mida surt del fitxer
+	p2 := mustOpen(t, path, nil) // the size comes from the file
 	if p2.PageSize() != 1024 {
 		t.Fatalf("pageSize = %d", p2.PageSize())
 	}
@@ -173,7 +173,7 @@ func TestCreateExisting(t *testing.T) {
 	path := tmpPath(t)
 	mustCreate(t, path, nil)
 	if _, err := Create(path, nil); !errors.Is(err, os.ErrExist) {
-		t.Fatalf("esperava ErrExist, rebut %v", err)
+		t.Fatalf("expected ErrExist, got %v", err)
 	}
 }
 
@@ -190,7 +190,7 @@ func TestRollback(t *testing.T) {
 	}
 	tx = mustBegin(t, p)
 	if id := mustAlloc(t, tx, 2); id != 2 {
-		t.Fatalf("després del rollback s'esperava la pàgina 2, rebut %d", id)
+		t.Fatalf("after the rollback page 2 was expected, got %d", id)
 	}
 	tx.Rollback()
 }
@@ -208,13 +208,13 @@ func TestFreeReuseAndRollbackRestoresFree(t *testing.T) {
 	}
 	tx.Commit()
 
-	tx = mustBegin(t, p) // alliberades pel tx 2, sense lectors: reutilitzables
+	tx = mustBegin(t, p) // freed by tx 2, without readers: reusable
 	if got := mustAlloc(t, tx, 9); !slices.Contains(ids, got) {
-		t.Fatalf("s'esperava reutilitzar una de %v, rebut %d", ids, got)
+		t.Fatalf("one of %v should have been reused, got %d", ids, got)
 	}
 	tx.Rollback()
 	if st := p.Stats(); st.FreePages != 3 {
-		t.Fatalf("el rollback ha de restaurar les lliures: %+v", st)
+		t.Fatalf("the rollback must restore the free ones: %+v", st)
 	}
 }
 
@@ -225,7 +225,7 @@ func TestReaderPinsPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	commitOne(t, p, 2) // allibera a
+	commitOne(t, p, 2) // frees a
 
 	tx := mustBegin(t, p)
 	var got []PageID
@@ -233,12 +233,12 @@ func TestReaderPinsPages(t *testing.T) {
 		got = append(got, mustAlloc(t, tx, 7))
 	}
 	if slices.Contains(got, a) {
-		t.Fatalf("la pàgina %d encara la veu un lector i no es pot reutilitzar", a)
+		t.Fatalf("a reader still sees page %d and it cannot be reused", a)
 	}
 	tx.Rollback()
 
 	if b, err := r.Read(a); err != nil || !sameBody(b, filled(512, 1)) {
-		t.Fatalf("el lector ha de seguir veient l'estat antic: %v", err)
+		t.Fatalf("the reader must still see the old state: %v", err)
 	}
 	r.Close()
 
@@ -248,7 +248,7 @@ func TestReaderPinsPages(t *testing.T) {
 		got = append(got, mustAlloc(t, tx, 7))
 	}
 	if !slices.Contains(got, a) {
-		t.Fatalf("sense lectors, %d s'hauria de reutilitzar (rebut %v)", a, got)
+		t.Fatalf("without readers, %d should be reused (got %v)", a, got)
 	}
 	tx.Rollback()
 }
@@ -260,16 +260,16 @@ func TestMetaFallback(t *testing.T) {
 	commitOne(t, p, 2)
 	p.Close()
 
-	flipByte(t, path, 20) // meta-pàgina 0 = tx 2 (la més nova)
+	flipByte(t, path, 20) // meta page 0 = tx 2 (the newest)
 	p = mustOpen(t, path, nil)
 	txid, root, b := readRoot(t, p)
 	if txid != 1 || root != a || !sameBody(b, filled(1024, 1)) {
-		t.Fatalf("fallback incorrecte: txid=%d root=%d", txid, root)
+		t.Fatalf("wrong fallback: txid=%d root=%d", txid, root)
 	}
-	// i es pot seguir escrivint
+	// and writing is still possible
 	c := commitOne(t, p, 3)
 	if _, root, b := readRoot(t, p); root != c || b[PageHeader] != 3 {
-		t.Fatal("no es pot escriure després del fallback")
+		t.Fatal("cannot write after the fallback")
 	}
 }
 
@@ -281,7 +281,7 @@ func TestBothMetasCorrupt(t *testing.T) {
 	flipByte(t, path, 20)
 	flipByte(t, path, 1024+20)
 	if _, err := Open(path, nil); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("esperava ErrCorrupt, rebut %v", err)
+		t.Fatalf("expected ErrCorrupt, got %v", err)
 	}
 }
 
@@ -295,13 +295,13 @@ func TestTruncatedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Open(path, nil); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("esperava ErrCorrupt, rebut %v", err)
+		t.Fatalf("expected ErrCorrupt, got %v", err)
 	}
 }
 
 func TestFreelistMultiPageSurvivesReopen(t *testing.T) {
 	path := tmpPath(t)
-	p := mustCreate(t, path, &Options{PageSize: 512}) // 62 ids per pàgina de lliures
+	p := mustCreate(t, path, &Options{PageSize: 512}) // 62 ids per free list page
 	tx := mustBegin(t, p)
 	var ids []PageID
 	for i := 0; i < 300; i++ {
@@ -327,11 +327,11 @@ func TestFreelistMultiPageSurvivesReopen(t *testing.T) {
 	}
 	slices.Sort(got)
 	if !slices.Equal(got, ids) {
-		t.Fatal("les 300 pàgines lliures s'havien de reutilitzar totes")
+		t.Fatal("all the 300 free pages should have been reused")
 	}
 	tx.Commit()
 	if after := p.Stats(); after.NumPages > st.NumPages+1 {
-		t.Fatalf("el fitxer no hauria de créixer: abans %d, després %d", st.NumPages, after.NumPages)
+		t.Fatalf("the file should not grow: before %d, after %d", st.NumPages, after.NumPages)
 	}
 }
 
@@ -340,17 +340,17 @@ func TestFreelistPageCorruption(t *testing.T) {
 	p := mustCreate(t, path, &Options{PageSize: 512})
 	a := commitOne(t, p, 1)
 	_ = a
-	commitOne(t, p, 2) // deixa pàgines a la llista
+	commitOne(t, p, 2) // leaves pages in the list
 	r, _ := p.BeginRead()
 	fl := r.Meta().Freelist
 	r.Close()
 	if fl == 0 {
-		t.Fatal("s'esperava una llista de lliures")
+		t.Fatal("a free list was expected")
 	}
 	p.Close()
 	flipByte(t, path, int64(fl)*512+30)
 	if _, err := Open(path, nil); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("esperava ErrCorrupt, rebut %v", err)
+		t.Fatalf("expected ErrCorrupt, got %v", err)
 	}
 }
 
@@ -376,24 +376,24 @@ func TestPageChecksum(t *testing.T) {
 		defer r.Close()
 		_, err = r.Read(id)
 		if _, again := r.Read(id); (err == nil) != (again == nil) {
-			t.Fatal("una pàgina corrupta no ha d'entrar a la cache")
+			t.Fatal("a corrupt page must not get into the cache")
 		}
 		return err
 	}
 	for off := range int64(512) {
 		flipByte(t, path, int64(a)*512+off)
 		if err := read(a); !errors.Is(err, ErrCorrupt) {
-			t.Fatalf("byte %d: esperava ErrCorrupt, rebut %v", off, err)
+			t.Fatalf("byte %d: expected ErrCorrupt, got %v", off, err)
 		}
 		writeSlot(t, path, int(a), pa)
 	}
 	if err := read(a); err != nil {
 		t.Fatal(err)
 	}
-	// Una pàgina sencera però escrita al lloc d'una altra.
+	// A whole page, but written in the place of another.
 	writeSlot(t, path, int(a), pb)
 	if err := read(a); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("pàgina mal situada: %v", err)
+		t.Fatalf("misplaced page: %v", err)
 	}
 	if err := read(b); err != nil {
 		t.Fatal(err)
@@ -410,7 +410,7 @@ func TestErrors(t *testing.T) {
 	}
 	r.Close()
 	if _, err := r.Read(2); !errors.Is(err, ErrTxDone) {
-		t.Fatalf("Read després de Close: %v", err)
+		t.Fatalf("Read after Close: %v", err)
 	}
 
 	tx := mustBegin(t, p)
@@ -424,7 +424,7 @@ func TestErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := tx.Free(id); !errors.Is(err, ErrDoubleFree) {
-		t.Fatalf("esperava ErrDoubleFree, rebut %v", err)
+		t.Fatalf("expected ErrDoubleFree, got %v", err)
 	}
 	if err := tx.SetRoot(999); !errors.Is(err, ErrInvalidPage) {
 		t.Fatal(err)
@@ -438,7 +438,7 @@ func TestErrors(t *testing.T) {
 	}
 
 	if _, err := Create(filepath.Join(t.TempDir(), "x.db"), &Options{PageSize: 1000}); err == nil {
-		t.Fatal("una mida de pàgina que no és potència de 2 hauria de fallar")
+		t.Fatal("a page size that is not a power of 2 should fail")
 	}
 	p.Close()
 	if _, err := p.BeginRead(); !errors.Is(err, ErrClosed) {
@@ -453,7 +453,7 @@ func TestSecondOpenIsLocked(t *testing.T) {
 	path := tmpPath(t)
 	p := mustCreate(t, path, nil)
 	if _, err := Open(path, nil); !errors.Is(err, ErrLocked) {
-		t.Fatalf("esperava ErrLocked, rebut %v", err)
+		t.Fatalf("expected ErrLocked, got %v", err)
 	}
 	p.Close()
 	mustOpen(t, path, nil)
@@ -464,14 +464,13 @@ func TestNoChangeCommitKeepsTxID(t *testing.T) {
 	tx := mustBegin(t, p)
 	tx.Commit()
 	if st := p.Stats(); st.TxID != 0 {
-		t.Fatalf("una tx buida no ha de fer commit: %+v", st)
+		t.Fatalf("an empty tx must not commit: %+v", st)
 	}
 }
 
-// Model: totes les pàgines han d'estar en exactament un lloc (vives segons
-// el model, lliures, pendents, llista de lliures o meta-pàgines), no es pot
-// donar mai dues vegades la mateixa pàgina, i el contingut ha de sobreviure
-// a rollbacks i reobertures.
+// Model: every page must be in exactly one place (live according to the model,
+// free, pending, free list or meta pages), the same page can never be given
+// twice, and the content must survive rollbacks and reopenings.
 func TestRandomOpsAgainstModel(t *testing.T) {
 	for seed := int64(1); seed <= 4; seed++ {
 		runModel(t, seed)
@@ -492,7 +491,7 @@ func runModel(t *testing.T, seed int64) {
 		st := p.Stats()
 		got := len(live) + st.FreePages + st.PendingPages + st.FreelistPages + MetaPages
 		if uint64(got) != st.NumPages {
-			t.Fatalf("seed %d %s: comptabilitat incorrecta: vives=%d %+v", seed, where, len(live), st)
+			t.Fatalf("seed %d %s: wrong accounting: live=%d %+v", seed, where, len(live), st)
 		}
 	}
 	verify := func() {
@@ -505,7 +504,7 @@ func runModel(t *testing.T, seed int64) {
 		for id, v := range live {
 			b, err := r.Read(id)
 			if err != nil || !sameBody(b, filled(512, v)) {
-				t.Fatalf("seed %d: contingut incorrecte a la pàgina %d (%v)", seed, id, err)
+				t.Fatalf("seed %d: wrong content in page %d (%v)", seed, id, err)
 			}
 		}
 	}
@@ -521,7 +520,7 @@ func runModel(t *testing.T, seed int64) {
 				t.Fatal(err)
 			}
 			if _, dup := work[id]; dup {
-				t.Fatalf("seed %d: la pàgina %d s'ha donat dues vegades", seed, id)
+				t.Fatalf("seed %d: page %d was given twice", seed, id)
 			}
 			v := byte(rng.Intn(255) + 1)
 			fill(buf, v)
@@ -537,9 +536,9 @@ func runModel(t *testing.T, seed int64) {
 			}
 			delete(work, id)
 		case n < 90:
-			// Caiguda simulada: totes les pàgines noves i la llista de lliures
-			// han arribat al disc, però la meta-pàgina nova no. Equival a
-			// restaurar la meta-pàgina que hi havia abans del commit.
+			// Simulated crash: all the new pages and the free list have reached the disk,
+			// but the new meta page has not. It is the same as restoring the meta page from
+			// before the commit.
 			crash := rng.Intn(4) == 0
 			slot := int(tx.TxID() % 2)
 			var saved []byte
@@ -560,7 +559,7 @@ func runModel(t *testing.T, seed int64) {
 			}
 			writeSlot(t, path, slot, saved)
 			p = mustOpen(t, path, opts)
-			work = maps.Clone(live) // l'estat confirmat és l'anterior
+			work = maps.Clone(live) // the committed state is the previous one
 			account("crash")
 			verify()
 		case n < 95:
@@ -609,7 +608,7 @@ func TestConcurrentSnapshots(t *testing.T) {
 							return
 						}
 						if got := binary.LittleEndian.Uint64(b[PageHeader:]); got != r.TxID() {
-							t.Errorf("snapshot %d veu una pàgina escrita per la tx %d (pàgina reutilitzada massa aviat)", r.TxID(), got)
+							t.Errorf("snapshot %d sees a page written by tx %d (page reused too early)", r.TxID(), got)
 							r.Close()
 							return
 						}
@@ -627,7 +626,7 @@ func TestConcurrentSnapshots(t *testing.T) {
 		binary.LittleEndian.PutUint64(buf[PageHeader:], tx.TxID())
 		junk, jb, _ := tx.Alloc()
 		fill(jb, 0xEE)
-		tx.Free(junk) // exercita el camí d'alliberar dins la mateixa tx
+		tx.Free(junk) // exercises freeing within the same tx
 		tx.SetRoot(id)
 		if old != 0 {
 			tx.Free(old)

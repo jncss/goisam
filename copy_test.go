@@ -17,11 +17,11 @@ func TestCopyTo(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		must(t, os.Chmod(path, 0o400))
 	}
-	dst := filepath.Join(t.TempDir(), "copia.db")
-	// Dins d'un Update també es pot, i copia l'últim estat confirmat.
+	dst := filepath.Join(t.TempDir(), "copy.db")
+	// It is also possible within an Update, and it copies the last committed state.
 	undo := errors.New("rollback")
 	wantErr(t, db.Update(func(tx *Tx) error {
-		must(t, tx.DropTable("persones"))
+		must(t, tx.DropTable("people"))
 		must(t, db.CopyTo(dst))
 		return undo
 	}), undo)
@@ -29,7 +29,7 @@ func TestCopyTo(t *testing.T) {
 	st, err := os.Stat(dst)
 	must(t, err)
 	if was, err := os.Stat(path); err != nil || st.Mode() != was.Mode() || st.Size() >= was.Size() {
-		t.Fatalf("còpia %v %d, original %v %d", st.Mode(), st.Size(), was.Mode(), was.Size())
+		t.Fatalf("copy %v %d, original %v %d", st.Mode(), st.Size(), was.Mode(), was.Size())
 	}
 	must(t, os.Chmod(dst, 0o600))
 	c, err := Open(dst, &Options{MustExist: true})
@@ -37,7 +37,7 @@ func TestCopyTo(t *testing.T) {
 	defer c.Close()
 	must(t, c.Check())
 	if a, b := count(t, db), count(t, c); a != 300 || b != a {
-		t.Fatalf("original %d, còpia %d", a, b)
+		t.Fatalf("original %d, copy %d", a, b)
 	}
 	noTmp(t, dst)
 }
@@ -45,7 +45,7 @@ func TestCopyTo(t *testing.T) {
 func noTmp(t *testing.T, path string) {
 	t.Helper()
 	if _, err := os.Stat(path + ".tmp"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("ha quedat el fitxer temporal (%v)", err)
+		t.Fatalf("the temporary file was left behind (%v)", err)
 	}
 }
 
@@ -53,15 +53,15 @@ func TestCopyToNeverOverwrites(t *testing.T) {
 	db, path := newDB(t)
 	wantErr(t, db.CopyTo(path), os.ErrExist)
 	dst := filepath.Join(t.TempDir(), "c.db")
-	must(t, os.WriteFile(dst, []byte("meu"), 0o600))
+	must(t, os.WriteFile(dst, []byte("mine"), 0o600))
 	wantErr(t, db.CopyTo(dst), os.ErrExist)
 	noTmp(t, dst)
 
 	other := filepath.Join(t.TempDir(), "d.db")
-	must(t, os.WriteFile(other+".tmp", []byte("meu"), 0o600))
+	must(t, os.WriteFile(other+".tmp", []byte("mine"), 0o600))
 	wantErr(t, db.CopyTo(other), os.ErrExist)
 	for _, f := range []string{dst, other + ".tmp"} {
-		if b, err := os.ReadFile(f); err != nil || string(b) != "meu" {
+		if b, err := os.ReadFile(f); err != nil || string(b) != "mine" {
 			t.Fatalf("%s: %q %v", f, b, err)
 		}
 	}
@@ -76,8 +76,8 @@ func TestCopyToFromDamagedFile(t *testing.T) {
 	must(t, db.Close())
 	b, err := os.ReadFile(path)
 	must(t, err)
-	// Es malmet cada pàgina, d'una en una. O la còpia falla, o la pàgina era
-	// lliure i la còpia ha de ser completa: mai no pot perdre res en silenci.
+	// Each page is damaged, one at a time. Either the copy fails, or the page was
+	// free and the copy must be complete: it can never lose anything silently.
 	failed := 0
 	for off := 1024; off < len(b); off += 512 {
 		b[off+100] ^= 1
@@ -85,14 +85,14 @@ func TestCopyToFromDamagedFile(t *testing.T) {
 		b[off+100] ^= 1
 		d, err := Open(path, nil)
 		if err != nil {
-			continue // era de la llista de lliures
+			continue // it belonged to the free list
 		}
 		dst := filepath.Join(t.TempDir(), "c.db")
 		err = d.CopyTo(dst)
 		dir := t.TempDir()
 		_, errB := d.Backup(dir, 1)
 		if n := len(listDir(t, dir)); errors.Is(errB, ErrCorrupt) != errors.Is(err, ErrCorrupt) || (n == 0) != (errB != nil) {
-			t.Fatalf("CopyTo: %v, Backup: %v, amb %d fitxers", err, errB, n)
+			t.Fatalf("CopyTo: %v, Backup: %v, with %d files", err, errB, n)
 		}
 		d.Close()
 		noTmp(t, dst)
@@ -100,7 +100,7 @@ func TestCopyToFromDamagedFile(t *testing.T) {
 			failed++
 			wantErr(t, err, ErrCorrupt)
 			if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("no hi ha d'haver cap còpia")
+				t.Fatal("there must be no backup")
 			}
 			continue
 		}
@@ -108,11 +108,11 @@ func TestCopyToFromDamagedFile(t *testing.T) {
 		must(t, err)
 		must(t, c.Check())
 		if n := count(t, c); n != 100 {
-			t.Fatalf("pàgina %d: la còpia té %d registres de 100", off/512, n)
+			t.Fatalf("page %d: the copy has %d records out of 100", off/512, n)
 		}
 		must(t, c.Close())
 	}
 	if failed < 5 {
-		t.Fatalf("només han fallat %d còpies", failed)
+		t.Fatalf("only %d copies failed", failed)
 	}
 }

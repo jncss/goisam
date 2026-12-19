@@ -1,79 +1,80 @@
 # goisam
 
-Base de dades embeguda per a Go: taules amb índexs i transaccions en un sol
-fitxer, sense servidor ni dependències. Les taules es defineixen amb
-estructures de Go i tags.
+**English** · [Català](README.ca.md) · [Español](README.es.md)
+
+An embedded database for Go: tables with indexes and transactions in a single file,
+without a server or dependencies. Tables are defined with Go structs and tags.
 
 ```go
 type Client struct {
-	ID     int64   `goisam:"id,key,serial"`
-	Nom    string  `goisam:"nom"`
-	Ciutat string  `goisam:"ciutat,index"`
-	NIF    *string `goisam:"nif,unique"` // un punter admet nil
+	ID    int64   `goisam:"id,key,serial"`
+	Name  string  `goisam:"name"`
+	City  string  `goisam:"city,index"`
+	TaxID *string `goisam:"taxid,unique"` // a pointer allows nil
 }
 
-db, err := goisam.Open("dades.db", nil)
+db, err := goisam.Open("data.db", nil)
 defer db.Close()
 
-clients, err := goisam.OpenStore[Client](db, "clients") // crea la taula, o l'adapta
+clients, err := goisam.OpenStore[Client](db, "clients") // creates the table, or adapts it
 
-anna := Client{Nom: "Anna", Ciutat: "Girona"}
-err = clients.Insert(&anna) // anna.ID ja té el número assignat
+anna := Client{Name: "Anna", City: "Girona"}
+err = clients.Insert(&anna) // anna.ID now has the assigned number
 
 c, err := clients.Get(anna.ID)
-c.Ciutat = "Vic"
+c.City = "Vic"
 err = clients.Update(&c)
 
-for c, err := range clients.By("ciutat").Eq("Girona").All() {
-	fmt.Println(c.Nom, err)
+for c, err := range clients.By("city").Eq("Girona").All() {
+	fmt.Println(c.Name, err)
 }
 
-n, err := clients.Where(func(c *Client) bool { return c.NIF == nil }).Delete()
+n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
 ```
 
-## Què ofereix
+## What it offers
 
-- **Estructures amb tags**: claus compostes, numeració automàtica, índexs, valors
-  únics, `nil`, JSON i [referències](docs/06-relacions.md#referències) entre taules. Si canvieu l'estructura, la taula s'adapta sola.
-- **Validació**: un mètode `Validate` a l'estructura decideix què es pot desar.
-- **Consultes** per índex, per rang, amb filtres i amb qualsevol ordre, i
-  [sumes per grups](docs/04-consultes.md#sumar-i-agrupar). Els
-  [índexs de text](docs/02-estructures.md#índexs-de-text) no distingeixen majúscules ni
-  accents.
-- **Transaccions**: es fa tot o res, i els que llegeixen no esperen mai els que
-  escriuen. [`OpenAll`](docs/05-transaccions.md#sense-with-openall) hi posa totes les
-  taules juntes.
-- **Resistent als talls**: si el programa mor o se'n va la llum, hi ha tot el que
-  s'havia confirmat. Es prova amb un simulador de talls de corrent.
-- **Diversos processos** alhora sobre el mateix fitxer (només a Linux).
-- **Còpies de seguretat** comprovades, amb la base de dades en ús.
+- **Structs with tags**: composite keys, automatic numbering, indexes, unique values,
+  `nil`, JSON and [references](docs/en/06-relations.md#references) between tables. If you
+  change the struct, the table adapts itself.
+- **Validation**: a `Validate` method in the struct decides what can be saved.
+- **Queries** by index, by range, with filters and in any order, and
+  [sums by group](docs/en/04-queries.md#adding-up-and-grouping).
+  [Text indexes](docs/en/02-structs.md#text-indexes) ignore case and accents.
+- **Transactions**: all or nothing, and readers never wait for writers.
+  [`OpenAll`](docs/en/05-transactions.md#without-with-openall) puts all the tables
+  together in them.
+- **Survives crashes**: if the program dies or the power goes out, everything that was
+  committed is there. It is tested with a power cut simulator.
+- **Several processes** at once on the same file (only on Linux).
+- **Backups**, checked, while the database is in use.
 
-## Documentació
+## Documentation
 
-**[La guia](docs/README.md)** ho explica tot amb exemples. Per començar:
-[Primers passos](docs/01-primers-passos.md).
+**[The guide](docs/en/README.md)** explains everything with examples. To get started:
+[First steps](docs/en/01-first-steps.md).
 
-Per modificar goisam mateix, [DISSENY.md](DISSENY.md) explica com és per dins.
+To modify goisam itself, [DESIGN.md](DESIGN.md) explains how it works inside.
 
-A [examples/botiga](examples/botiga/README.md) hi ha un programa sencer: una web de
-clients i factures.
+In [examples/shop](examples/shop/README.md) there is a whole program: a web for clients
+and invoices.
 
-## Instal·lar-lo
+## Installing it
 
 ```
 go get github.com/jncss/goisam
 ```
 
-Cal Go 1.23 o posterior. També hi ha una [eina](docs/07-fitxer.md#leina-goisam) per
-veure les dades, comprovar, exportar, importar, compactar i copiar fitxers:
+Go 1.23 or later is required. There is also a [tool](docs/en/07-file.md#the-goisam-tool) to
+view the data and to check, export, import, compact and back up files:
 
 ```
 go install github.com/jncss/goisam/cmd/goisam@latest
 ```
 
-**És un projecte nou.** Mentre no hi hagi una versió 1.0, l'API i el format del
-fitxer poden canviar.
+**This is a new project.** Until there is a version 1.0, the API and the file format can
+change.
 
-## Llicència
+## License
 
 [MIT](LICENSE)

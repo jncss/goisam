@@ -4,7 +4,7 @@ package pager
 
 import "os"
 
-// En aquesta plataforma encara no hi ha bloqueig de fitxer: l'aplicació ha
-// de garantir que només un procés obre el fitxer.
+// This platform has no file locking yet: the application must make sure that
+// only one process opens the file.
 func lockFile(f *os.File, shared bool) error { return nil }
 func unlockFile(f *os.File)                  {}

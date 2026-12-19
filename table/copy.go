@@ -7,28 +7,28 @@ import (
 	"github.com/jncss/goisam/pager"
 )
 
-// copyBatch és quants bytes copia Copy, aproximadament, a cada transacció. Les
-// pàgines noves són en memòria fins al commit: en una de sola, hi hauria de
-// cabre tota la base de dades.
+// copyBatch is roughly how many bytes Copy copies in each transaction. The new
+// pages are in memory until the commit: with a single one, the whole database
+// would have to fit there.
 var copyBatch = 16 << 20
 
-// Copy copia totes les taules de src, que ha de ser de lectura, a dst, que ha de
-// ser buit i amb la mateixa mida de pàgina. Com que insereix les claus en ordre,
-// les pàgines queden plenes i dst no té espai lliure, tret del poc que deixa
-// cada commit.
+// Copy copies all the tables of src, which must be a read transaction, to dst,
+// which must be empty and have the same page size. As it inserts the keys in
+// order, the pages end up full and dst has no free space, except for the little
+// that each commit leaves.
 //
-// Fa diversos commits, i el catàleg es desa a l'últim: si falla a mitges, dst
-// sembla buit i s'ha de llençar.
+// It makes several commits, and the catalog is saved in the last one: if it
+// fails halfway, dst looks empty and must be thrown away.
 func Copy(src *Tx, dst *pager.Pager) error {
 	if src.w != nil {
-		return fmt.Errorf("%w: l'origen ha de ser una transacció de lectura", ErrSchema)
+		return fmt.Errorf("%w: the source must be a read transaction", ErrSchema)
 	}
 	w, err := dst.BeginWrite()
 	if err != nil {
 		return err
 	}
 	c := &copier{p: dst, w: w}
-	defer func() { c.w.Rollback() }() // després del Commit no fa res
+	defer func() { c.w.Rollback() }() // after the Commit it does nothing
 
 	var metas []tableMeta
 	cur := src.cat.Cursor()
@@ -41,15 +41,15 @@ func Copy(src *Tx, dst *pager.Pager) error {
 		if err != nil {
 			return err
 		}
-		// Es copien els registres tal com són: conserven la versió d'esquema, i
-		// la definició els camps que hi ha hagut.
+		// The records are copied as they are: they keep their schema version, and the
+		// definition keeps the fields there have been.
 		if m.Root, err = c.tree(src.tree(m.Root)); err != nil {
-			return fmt.Errorf("taula %q: %w", m.Name, err)
+			return fmt.Errorf("table %q: %w", m.Name, err)
 		}
 		for i := range m.Indexes {
 			ix := &m.Indexes[i]
 			if ix.Root, err = c.tree(src.tree(ix.Root)); err != nil {
-				return fmt.Errorf("taula %q: índex %q: %w", m.Name, ix.Name, err)
+				return fmt.Errorf("table %q: index %q: %w", m.Name, ix.Name, err)
 			}
 		}
 		metas = append(metas, m)
@@ -77,10 +77,10 @@ func Copy(src *Tx, dst *pager.Pager) error {
 type copier struct {
 	p *pager.Pager
 	w *pager.WriteTx
-	n int // bytes copiats a w
+	n int // bytes copied to w
 }
 
-// tree copia un arbre sencer i retorna l'arrel de la còpia.
+// tree copies a whole tree and returns the root of the copy.
 func (c *copier) tree(src *btree.Tree) (pager.PageID, error) {
 	dst := btree.Edit(c.w, 0)
 	cur := src.Cursor()

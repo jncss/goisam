@@ -4,8 +4,8 @@ package pager
 
 import "os"
 
-// En aquesta plataforma encara no hi ha mode compartit: com que
-// sharedSupported falla, la resta no es crida mai.
+// This platform has no shared mode yet: as sharedSupported fails, the rest is
+// never called.
 func sharedSupported() error { return ErrNoShared }
 
 func lockRange(f *os.File, off int64) error            { return ErrNoShared }

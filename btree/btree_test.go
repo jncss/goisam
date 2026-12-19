@@ -35,7 +35,7 @@ func begin(t testing.TB, p *pager.Pager) *pager.WriteTx {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { tx.Rollback() }) // si ja és acabada, no fa res
+	t.Cleanup(func() { tx.Rollback() }) // if it is already finished, it does nothing
 	return tx
 }
 
@@ -93,33 +93,33 @@ func value(t testing.TB, c *Cursor) []byte {
 
 func intKey(i int) []byte { return keyenc.AppendInt64(nil, int64(i), false) }
 
-// verify comprova que l'arbre conté exactament el model, recorrent-lo en tots
-// dos sentits i amb cerques puntuals.
+// verify checks that the tree holds exactly the model, walking it in both
+// directions and with single lookups.
 func verify(t testing.TB, tr *Tree, model map[string]string) {
 	t.Helper()
 	if st := check(t, tr); st.Entries != len(model) {
-		t.Fatalf("hi ha %d entrades i n'esperava %d", st.Entries, len(model))
+		t.Fatalf("there are %d entries, expected %d", st.Entries, len(model))
 	}
 	keys := slices.Sorted(maps.Keys(model))
 	c := tr.Cursor()
 	i := 0
 	for ok := c.First(); ok; ok = c.Next() {
 		if i >= len(keys) || string(c.Key()) != keys[i] || string(value(t, c)) != model[keys[i]] {
-			t.Fatalf("recorregut endavant incorrecte a la posició %d", i)
+			t.Fatalf("wrong forward walk at position %d", i)
 		}
 		i++
 	}
 	if c.Err() != nil || i != len(keys) {
-		t.Fatalf("endavant: %d de %d, err %v", i, len(keys), c.Err())
+		t.Fatalf("forward: %d of %d, err %v", i, len(keys), c.Err())
 	}
 	for ok := c.Last(); ok; ok = c.Prev() {
 		i--
 		if i < 0 || string(c.Key()) != keys[i] || string(value(t, c)) != model[keys[i]] {
-			t.Fatalf("recorregut enrere incorrecte a la posició %d", i)
+			t.Fatalf("wrong backward walk at position %d", i)
 		}
 	}
 	if c.Err() != nil || i != 0 {
-		t.Fatalf("enrere: en falten %d, err %v", i, c.Err())
+		t.Fatalf("backward: %d are missing, err %v", i, c.Err())
 	}
 	for _, k := range keys {
 		if v, ok, err := tr.Get([]byte(k)); err != nil || !ok || string(v) != model[k] {
@@ -128,8 +128,8 @@ func verify(t testing.TB, tr *Tree, model map[string]string) {
 	}
 }
 
-// checkNoLeaks comprova que cada pàgina del fitxer és de l'arbre, lliure, o de
-// la llista de lliures.
+// checkNoLeaks checks that each page of the file belongs to the tree, is free,
+// or belongs to the free list.
 func checkNoLeaks(t testing.TB, p *pager.Pager) {
 	t.Helper()
 	r, err := p.BeginRead()
@@ -143,7 +143,7 @@ func checkNoLeaks(t testing.TB, p *pager.Pager) {
 	}
 	st := p.Stats()
 	if got := pager.MetaPages + n + st.FreePages + st.PendingPages + st.FreelistPages; got != int(st.NumPages) {
-		t.Fatalf("pàgines perdudes: %d comptades de %d (%+v, arbre %d)", got, st.NumPages, st, n)
+		t.Fatalf("lost pages: %d counted out of %d (%+v, tree %d)", got, st.NumPages, st, n)
 	}
 }
 
@@ -156,7 +156,7 @@ func TestEmpty(t *testing.T) {
 	del(t, tr, []byte("a"), false)
 	c := tr.Cursor()
 	if c.Next() || c.Prev() || c.First() || c.Last() || c.Seek(nil) || c.SeekLT([]byte("z")) || c.Err() != nil {
-		t.Fatal("un arbre buit no té entrades")
+		t.Fatal("an empty tree has no entries")
 	}
 	if st := check(t, tr); st != (Stats{}) {
 		t.Fatalf("%+v", st)
@@ -166,8 +166,8 @@ func TestEmpty(t *testing.T) {
 func TestEmptyKeyAndValue(t *testing.T) {
 	p, _ := newPager(t, 512)
 	tr := Edit(begin(t, p), 0)
-	model := map[string]string{"": "buida", "a": ""}
-	put(t, tr, nil, []byte("buida"))
+	model := map[string]string{"": "empty", "a": ""}
+	put(t, tr, nil, []byte("empty"))
 	put(t, tr, []byte("a"), nil)
 	for i := range 200 {
 		put(t, tr, intKey(i), []byte("xxxxxxxx"))
@@ -203,8 +203,8 @@ func TestSizeLimits(t *testing.T) {
 			if err := tr.Put([]byte("k"), make([]byte, MaxValue+1)); !errors.Is(err, ErrValueTooLarge) {
 				t.Fatal(err)
 			}
-			// Els errors de mida no espatllen l'arbre. Entrades màximes amb
-			// prefix comú llarg, perquè els separadors també siguin màxims.
+			// Size errors do not damage the tree. Maximum entries with a long common
+			// prefix, so that the separators are as long as possible too.
 			model := map[string]string{}
 			rng := rand.New(rand.NewSource(1))
 			for _, i := range rng.Perm(300) {
@@ -223,7 +223,7 @@ func TestSizeLimits(t *testing.T) {
 				}
 			}
 			if tr.Root() != 0 {
-				t.Fatal("l'arbre havia de quedar buit")
+				t.Fatal("the tree should be empty")
 			}
 		})
 	}
@@ -233,15 +233,15 @@ func TestSequentialInsertFillsPages(t *testing.T) {
 	p, _ := newPager(t, 4096)
 	tr := Edit(begin(t, p), 0)
 	for i := range 50000 {
-		put(t, tr, intKey(i), []byte("valor-de-prova"))
+		put(t, tr, intKey(i), []byte("test-value-xyz"))
 	}
 	st := check(t, tr)
 	if fill := float64(st.LeafBytes) / float64(st.LeafPages*(4096-headerSize)); fill < 0.95 {
-		t.Fatalf("ocupació de les fulles amb claus creixents: %.2f (%+v)", fill, st)
+		t.Fatalf("leaf usage with increasing keys: %.2f (%+v)", fill, st)
 	}
 }
 
-// Amb claus aleatòries l'ocupació d'un B+tree ronda el 69% (ln 2).
+// With random keys the usage of a B+tree is around 69% (ln 2).
 func TestRandomInsertFill(t *testing.T) {
 	p, _ := newPager(t, 512)
 	tr := Edit(begin(t, p), 0)
@@ -250,7 +250,7 @@ func TestRandomInsertFill(t *testing.T) {
 	}
 	st := check(t, tr)
 	if fill := float64(st.LeafBytes) / float64(st.LeafPages*(512-headerSize)); fill < 0.62 {
-		t.Fatalf("ocupació de les fulles amb claus aleatòries: %.2f (%+v)", fill, st)
+		t.Fatalf("leaf usage with random keys: %.2f (%+v)", fill, st)
 	}
 }
 
@@ -259,14 +259,14 @@ func TestFillAfterDeletes(t *testing.T) {
 	tr := Edit(begin(t, p), 0)
 	const n = 20000
 	for i := range n {
-		put(t, tr, intKey(i), []byte("valor-de-prova"))
+		put(t, tr, intKey(i), []byte("test-value-xyz"))
 	}
 	before := check(t, tr)
 	for _, i := range rand.New(rand.NewSource(2)).Perm(n)[:n*95/100] {
 		del(t, tr, intKey(i), true)
 	}
 	if st := check(t, tr); st.LeafPages > before.LeafPages/4 {
-		t.Fatalf("les fulles no es fusionen: de %d a %d pàgines", before.LeafPages, st.LeafPages)
+		t.Fatalf("the leaves are not merged: from %d to %d pages", before.LeafPages, st.LeafPages)
 	}
 }
 
@@ -281,7 +281,7 @@ func TestShrinkByOverwriteMerges(t *testing.T) {
 		put(t, tr, intKey(i), nil)
 	}
 	if st := check(t, tr); st.LeafPages > before.LeafPages/4 {
-		t.Fatalf("de %d a %d pàgines", before.LeafPages, st.LeafPages)
+		t.Fatalf("from %d to %d pages", before.LeafPages, st.LeafPages)
 	}
 }
 
@@ -299,7 +299,7 @@ func TestPutAliasedValue(t *testing.T) {
 		a, b := intKey(rng.Intn(30)), intKey(rng.Intn(30))
 		v, _, _ := tr.Get(a)
 		model[string(b)] = string(v)
-		put(t, tr, b, v) // v apunta dins d'una pàgina que es modifica
+		put(t, tr, b, v) // v points into a page that gets modified
 	}
 	verify(t, tr, model)
 }
@@ -311,7 +311,7 @@ func TestCursorSeek(t *testing.T) {
 	for i := range n {
 		put(t, tr, intKey(i*2), nil)
 	}
-	// Separadors antics que ja no corresponen a cap clau.
+	// Old separators that no longer match any key.
 	for i := 100; i < 200; i++ {
 		del(t, tr, intKey(i*2), true)
 	}
@@ -341,7 +341,7 @@ func TestCursorSeek(t *testing.T) {
 func TestCursorPrefixRange(t *testing.T) {
 	p, _ := newPager(t, 512)
 	tr := Edit(begin(t, p), 0)
-	spec := keyenc.Spec{{Name: "ciutat", Kind: keyenc.String}, {Name: "id", Kind: keyenc.Int64}}
+	spec := keyenc.Spec{{Name: "city", Kind: keyenc.String}, {Name: "id", Kind: keyenc.Int64}}
 	for _, city := range []string{"Girona", "Lleida", "Reus"} {
 		for id := range 100 {
 			k, err := spec.Encode(nil, city, int64(id))
@@ -365,38 +365,38 @@ func TestCursorPrefixRange(t *testing.T) {
 		back++
 	}
 	if fwd != 100 || back != 100 {
-		t.Fatalf("endavant %d, enrere %d", fwd, back)
+		t.Fatalf("forward %d, backward %d", fwd, back)
 	}
 }
 
 func TestCursorDuringModification(t *testing.T) {
 	p, _ := newPager(t, 512)
-	for _, dir := range []string{"endavant", "enrere"} {
+	for _, dir := range []string{"forward", "backward"} {
 		tr := Edit(begin(t, p), 0)
 		const n = 1000
 		for i := range n {
-			put(t, tr, intKey(i), []byte("valor"))
+			put(t, tr, intKey(i), []byte("value"))
 		}
 		c := tr.Cursor()
 		ok, move, at := c.First(), c.Next, func(s int) int { return s }
-		if dir == "enrere" {
+		if dir == "backward" {
 			ok, move, at = c.Last(), c.Prev, func(s int) int { return n - 1 - s }
 		}
 		seen := 0
 		for ; ok; ok = move() {
 			i := at(seen)
 			if !bytes.Equal(c.Key(), intKey(i)) {
-				t.Fatalf("%s: esperava %d, rebut %x", dir, i, c.Key())
+				t.Fatalf("%s: expected %d, got %x", dir, i, c.Key())
 			}
 			seen++
 			if i%3 != 0 {
-				del(t, tr, intKey(i), true) // l'actual
+				del(t, tr, intKey(i), true) // the current one
 			} else {
-				put(t, tr, intKey(i), []byte("un valor més llarg que abans"))
+				put(t, tr, intKey(i), []byte("a value longer than before"))
 			}
 		}
 		if c.Err() != nil || seen != n {
-			t.Fatalf("%s: vistes %d, err %v", dir, seen, c.Err())
+			t.Fatalf("%s: seen %d, err %v", dir, seen, c.Err())
 		}
 		if st := check(t, tr); st.Entries != (n+2)/3 {
 			t.Fatalf("%+v", st)
@@ -405,8 +405,8 @@ func TestCursorDuringModification(t *testing.T) {
 	}
 }
 
-// TestModel fa operacions aleatòries contra un map, amb commits, rollbacks,
-// snapshots de lectura vius, reobertures i caigudes simulades.
+// TestModel runs random operations against a map, with commits, rollbacks, live
+// read snapshots, reopenings and simulated crashes.
 func TestModel(t *testing.T) {
 	for _, ps := range []int{512, 1024, 4096} {
 		for seed := int64(1); seed <= 6; seed++ {
@@ -450,8 +450,8 @@ func runModel(t *testing.T, ps int, seed int64) {
 		return b[:pager.MetaPages*ps]
 	}
 	randKey := func() []byte {
-		// Longituds molt variades i prefixos comuns llargs: així els
-		// separadors tenen mides ben diferents.
+		// Very varied lengths and long common prefixes: that way the separators have
+		// quite different sizes.
 		n := rng.Intn(1500)
 		k := fmt.Appendf(nil, "%04d", n)
 		if n%3 == 0 {
@@ -465,7 +465,7 @@ func runModel(t *testing.T, ps int, seed int64) {
 		before := metas()
 		tx := begin(t, p)
 		tr := Edit(tx, tx.Root())
-		delBias := []int{20, 50, 90}[round/5%3] // fases de creixement i de buidatge
+		delBias := []int{20, 50, 90}[round/5%3] // growing and emptying phases
 		for range rng.Intn(400) {
 			k := randKey()
 			if rng.Intn(100) < delBias {
@@ -475,7 +475,7 @@ func runModel(t *testing.T, ps int, seed int64) {
 			} else {
 				n := rng.Intn(MaxInline(ps) - len(k) + 1)
 				if rng.Intn(8) == 0 {
-					n = rng.Intn(5 * ps) // sovint, overflow
+					n = rng.Intn(5 * ps) // often, overflow
 				}
 				v := make([]byte, n)
 				rng.Read(v)
@@ -489,8 +489,8 @@ func runModel(t *testing.T, ps int, seed int64) {
 		} else {
 			commit(t, tx, tr)
 			if rng.Intn(6) == 0 {
-				// Caiguda abans d'escriure la meta-pàgina: es restauren les
-				// d'abans del commit i s'ha de veure l'estat anterior.
+				// Crash before writing the meta page: those from before the commit are restored
+				// and the previous state must be seen.
 				for len(snaps) > 0 {
 					closeSnap(0)
 				}
@@ -576,12 +576,12 @@ func TestConcurrentReaders(t *testing.T) {
 						gen, _ = c.Value()
 					}
 					if v, err := c.Value(); err != nil || !bytes.Equal(gen, v) {
-						t.Error("un snapshot barreja dues transaccions")
+						t.Error("a snapshot mixes two transactions")
 					}
 					seen++
 				}
 				if c.Err() != nil || seen != n {
-					t.Errorf("vistes %d, err %v", seen, c.Err())
+					t.Errorf("seen %d, err %v", seen, c.Err())
 				}
 				r.Close()
 			}
@@ -594,17 +594,16 @@ func TestConcurrentReaders(t *testing.T) {
 	wg.Wait()
 }
 
-// memPages és un Writer en memòria que permet espatllar pàgines i injectar
-// errors.
+// memPages is an in-memory Writer that can damage pages and inject errors.
 type memPages struct {
 	ps      int
 	pages   map[pager.PageID][]byte
 	next    pager.PageID
 	noDirty bool
-	failIn  int // falla la n-èsima operació (0 = mai)
+	failIn  int // fails the n-th operation (0 = never)
 }
 
-var errInjected = errors.New("error injectat")
+var errInjected = errors.New("injected error")
 
 func (m *memPages) tick() error {
 	if m.failIn > 0 {
@@ -659,16 +658,16 @@ func buildMem(t testing.TB, n int) (*memPages, *Tree) {
 	m := &memPages{ps: 512, pages: map[pager.PageID][]byte{}, next: 1}
 	tr := Edit(m, 0)
 	for _, i := range rand.New(rand.NewSource(4)).Perm(n) {
-		v := []byte("un valor qualsevol")
+		v := []byte("just any value")
 		if i%10 == 0 {
-			v = make([]byte, 1200) // 3 pàgines d'overflow
+			v = make([]byte, 1200) // 3 overflow pages
 		}
 		put(t, tr, intKey(i), v)
 	}
 	return m, tr
 }
 
-// Un fitxer corrupte ha de donar errors, mai un panic ni un bucle infinit.
+// A corrupt file must give errors, never a panic or an endless loop.
 func TestCorruptPagesNeverPanic(t *testing.T) {
 	base, orig := buildMem(t, 400)
 	ids := slices.Sorted(maps.Keys(base.pages))
@@ -680,7 +679,7 @@ func TestCorruptPagesNeverPanic(t *testing.T) {
 			b := m.pages[ids[rng.Intn(len(ids))]]
 			off := rng.Intn(len(b))
 			if rng.Intn(2) == 0 {
-				off = rng.Intn(64) // capçalera i primers slots
+				off = rng.Intn(64) // header and first slots
 			}
 			b[off] = byte(rng.Intn(256))
 		}
@@ -703,7 +702,7 @@ func TestCorruptPagesNeverPanic(t *testing.T) {
 		}
 	}
 	if detected < 500 {
-		t.Fatalf("Check només ha detectat %d corrupcions de 2000", detected)
+		t.Fatalf("Check only detected %d corruptions out of 2000", detected)
 	}
 }
 
@@ -713,19 +712,19 @@ func TestOverflow(t *testing.T) {
 		tx := begin(t, p)
 		tr := Edit(tx, 0)
 		inline, page := MaxInline(ps)-1, ps-overflowHeader
-		sizes := map[int]int{ // longitud del valor -> pàgines d'overflow
+		sizes := map[int]int{ // length of the value -> overflow pages
 			inline: 0, inline + 1: 1, page: 1, page + 1: 2, 3 * page: 3, 3*page + 1: 4,
 			MaxValue: (MaxValue + page - 1) / page,
 		}
 		for size, pages := range sizes {
 			v := make([]byte, size)
 			rand.New(rand.NewSource(int64(size))).Read(v)
-			put(t, tr, []byte("k"), v) // substitueix l'anterior i n'allibera les pàgines
+			put(t, tr, []byte("k"), v) // replaces the previous one and frees its pages
 			if st := check(t, tr); st.OverflowPages != pages || st.Entries != 1 {
-				t.Fatalf("valor de %d: %+v, esperava %d pàgines", size, st, pages)
+				t.Fatalf("value of %d: %+v, expected %d pages", size, st, pages)
 			}
 			if got, ok, err := tr.Get([]byte("k")); err != nil || !ok || !bytes.Equal(got, v) {
-				t.Fatalf("valor de %d: ok=%v err=%v", size, ok, err)
+				t.Fatalf("value of %d: ok=%v err=%v", size, ok, err)
 			}
 		}
 		del(t, tr, []byte("k"), true)
@@ -737,7 +736,7 @@ func TestOverflow(t *testing.T) {
 func TestOverflowAliasedValue(t *testing.T) {
 	p, _ := newPager(t, 512)
 	tr := Edit(begin(t, p), 0)
-	want := bytes.Repeat([]byte("abc"), 150) // una pàgina: Get no la copia
+	want := bytes.Repeat([]byte("abc"), 150) // one page: Get does not copy it
 	put(t, tr, []byte("a"), want)
 	for _, k := range []string{"a", "b", "a"} {
 		v, _, err := tr.Get([]byte("a"))
@@ -756,18 +755,18 @@ func TestCursorValueAfterModification(t *testing.T) {
 	put(t, tr, []byte("b"), []byte("b"))
 	c := tr.Cursor()
 	if c.First(); len(value(t, c)) != 3000 {
-		t.Fatal("valor incorrecte")
+		t.Fatal("wrong value")
 	}
-	put(t, tr, []byte("a"), []byte("nou"))
-	if string(value(t, c)) != "nou" {
-		t.Fatal("s'ha de veure el valor nou")
+	put(t, tr, []byte("a"), []byte("new"))
+	if string(value(t, c)) != "new" {
+		t.Fatal("the new value must be seen")
 	}
 	del(t, tr, []byte("a"), true)
 	if _, err := c.Value(); !errors.Is(err, ErrDeleted) {
 		t.Fatal(err)
 	}
 	if !c.Next() || string(value(t, c)) != "b" || c.Next() {
-		t.Fatal("el cursor ha de continuar")
+		t.Fatal("the cursor must go on")
 	}
 	if v, err := c.Value(); v != nil || err != nil {
 		t.Fatal(v, err)
@@ -776,12 +775,12 @@ func TestCursorValueAfterModification(t *testing.T) {
 
 func TestCheckDetectsOverflow(t *testing.T) {
 	cases := map[string]func(m *memPages, ref, first []byte){
-		"massa llarg": func(m *memPages, ref, first []byte) { le.PutUint32(ref, MaxValue+1) },
-		"zero":        func(m *memPages, ref, first []byte) { le.PutUint32(ref, 0) },
-		"curta":       func(m *memPages, ref, first []byte) { le.PutUint32(ref, 400) },
-		"llarga":      func(m *memPages, ref, first []byte) { le.PutUint32(ref, 5000) },
-		"cicle":       func(m *memPages, ref, first []byte) { copy(first[8:16], ref[4:12]) },
-		"tipus":       func(m *memPages, ref, first []byte) { first[4] = kindLeaf },
+		"too long": func(m *memPages, ref, first []byte) { le.PutUint32(ref, MaxValue+1) },
+		"zero":     func(m *memPages, ref, first []byte) { le.PutUint32(ref, 0) },
+		"short":    func(m *memPages, ref, first []byte) { le.PutUint32(ref, 400) },
+		"long":     func(m *memPages, ref, first []byte) { le.PutUint32(ref, 5000) },
+		"cycle":    func(m *memPages, ref, first []byte) { copy(first[8:16], ref[4:12]) },
+		"kind":     func(m *memPages, ref, first []byte) { first[4] = kindLeaf },
 	}
 	for name, breakIt := range cases {
 		m := &memPages{ps: 512, pages: map[pager.PageID][]byte{}, next: 1}
@@ -793,7 +792,7 @@ func TestCheckDetectsOverflow(t *testing.T) {
 		if _, err := tr.Check(nil); !errors.Is(err, ErrCorrupt) {
 			t.Errorf("Check, %s: %v", name, err)
 		}
-		if _, _, err := tr.Get([]byte("k")); name != "cicle" && !errors.Is(err, ErrCorrupt) {
+		if _, _, err := tr.Get([]byte("k")); name != "cycle" && !errors.Is(err, ErrCorrupt) {
 			t.Errorf("Get, %s: %v", name, err)
 		}
 	}
@@ -801,35 +800,35 @@ func TestCheckDetectsOverflow(t *testing.T) {
 
 func TestCheckDetects(t *testing.T) {
 	cases := map[string]func(m *memPages, root node){
-		"cicle": func(m *memPages, r node) { r.setChild(1, r.child(0)) },
-		"claus": func(m *memPages, r node) {
+		"cycle": func(m *memPages, r node) { r.setChild(1, r.child(0)) },
+		"keys": func(m *memPages, r node) {
 			n := node(m.pages[r.child(0)])
 			n[headerSize], n[headerSize+2] = n[headerSize+2], n[headerSize]
 		},
-		"rang":         func(m *memPages, r node) { a, b := r.child(0), r.child(1); r.setChild(0, b); r.setChild(1, a) },
-		"bytes vius":   func(m *memPages, r node) { r.setLive(r.live() - 1) },
-		"tipus":        func(m *memPages, r node) { m.pages[r.child(0)][4] = 9 },
-		"overflow":     func(m *memPages, r node) { n := node(m.pages[r.child(0)]); n[n.cellOffset(1)+3] |= 0x80 },
-		"fulla buida":  func(m *memPages, r node) { node(m.pages[r.child(0)]).setCount(0) },
-		"primera clau": func(m *memPages, r node) { n := r; n[n.cellOffset(0)+8] = 1 },
+		"rang":       func(m *memPages, r node) { a, b := r.child(0), r.child(1); r.setChild(0, b); r.setChild(1, a) },
+		"live bytes": func(m *memPages, r node) { r.setLive(r.live() - 1) },
+		"kind":       func(m *memPages, r node) { m.pages[r.child(0)][4] = 9 },
+		"overflow":   func(m *memPages, r node) { n := node(m.pages[r.child(0)]); n[n.cellOffset(1)+3] |= 0x80 },
+		"empty leaf": func(m *memPages, r node) { node(m.pages[r.child(0)]).setCount(0) },
+		"first key":  func(m *memPages, r node) { n := r; n[n.cellOffset(0)+8] = 1 },
 	}
 	for name, breakIt := range cases {
 		m, tr := buildMem(t, 60)
 		root := node(m.pages[tr.Root()])
 		if root.isLeaf() {
-			t.Fatal("cal un arbre amb nodes interiors")
+			t.Fatal("a tree with interior nodes is needed")
 		}
 		check(t, tr)
 		breakIt(m, root)
 		if _, err := tr.Check(nil); !errors.Is(err, ErrCorrupt) {
-			t.Errorf("%s: esperava ErrCorrupt, rebut %v", name, err)
+			t.Errorf("%s: expected ErrCorrupt, got %v", name, err)
 		}
 	}
 }
 
-// Separadors molt curts i molt llargs barrejats, amb pocs fills per node: és
-// el que fa redistribuir nodes interiors i que un separador nou més llarg faci
-// vessar el pare.
+// Very short and very long separators mixed, with few children per node: that
+// is what makes interior nodes be redistributed and a longer new separator
+// overflow the parent.
 func TestExtremeSeparators(t *testing.T) {
 	const ps = 512
 	for seed := range int64(40) {
@@ -855,7 +854,7 @@ func TestExtremeSeparators(t *testing.T) {
 			}
 			if i%10 == 0 {
 				if st := check(t, tr); st.Entries != len(model) {
-					t.Fatalf("llavor %d, pas %d: %d entrades de %d", seed, i, st.Entries, len(model))
+					t.Fatalf("seed %d, step %d: %d entries of %d", seed, i, st.Entries, len(model))
 				}
 			}
 		}
@@ -866,7 +865,7 @@ func TestExtremeSeparators(t *testing.T) {
 func TestDrop(t *testing.T) {
 	m, tr := buildMem(t, 400)
 	if st := check(t, tr); st.Depth < 3 || st.OverflowPages == 0 {
-		t.Fatalf("cal un arbre més variat: %+v", st)
+		t.Fatalf("a more varied tree is needed: %+v", st)
 	}
 	c := tr.Cursor()
 	c.First()
@@ -874,12 +873,12 @@ func TestDrop(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(m.pages) != 0 || tr.Root() != 0 {
-		t.Fatalf("han quedat %d pàgines", len(m.pages))
+		t.Fatalf("%d pages are left", len(m.pages))
 	}
 	if c.Next() || c.Err() != nil {
-		t.Fatal("el cursor s'havia d'acabar", c.Err())
+		t.Fatal("the cursor should have ended", c.Err())
 	}
-	put(t, tr, []byte("a"), nil) // es pot tornar a fer servir
+	put(t, tr, []byte("a"), nil) // it can be used again
 	verify(t, tr, map[string]string{"a": ""})
 }
 
@@ -900,11 +899,11 @@ func TestPageCycle(t *testing.T) {
 	}
 }
 
-// Si una operació falla a mitges, l'arbre s'ha de negar a continuar; si falla
-// abans de modificar res, ha de seguir sencer.
+// If an operation fails halfway, the tree must refuse to go on; if it fails
+// before modifying anything, it must still be whole.
 func TestInjectedErrors(t *testing.T) {
 	base, orig := buildMem(t, 300)
-	base.noDirty = true // obliga a copiar cada pàgina
+	base.noDirty = true // forces every page to be copied
 	broken := 0
 	for fail := 1; fail < 400; fail++ {
 		m := base.clone()
@@ -919,7 +918,7 @@ func TestInjectedErrors(t *testing.T) {
 			}
 		}
 		if !errors.Is(err, errInjected) {
-			t.Fatalf("fallada %d: %v", fail, err)
+			t.Fatalf("failure %d: %v", fail, err)
 		}
 		if tr.err == nil {
 			check(t, tr)
@@ -931,11 +930,11 @@ func TestInjectedErrors(t *testing.T) {
 		_, errCheck := tr.Check(nil)
 		c := tr.Cursor()
 		if c.First() || c.Err() == nil || errGet == nil || errDel == nil || errCheck == nil || tr.Put(nil, nil) == nil {
-			t.Fatal("un arbre a mig modificar no s'ha de poder fer servir")
+			t.Fatal("a half modified tree must not be usable")
 		}
 	}
 	if broken == 0 {
-		t.Fatal("cap fallada a mitja modificació")
+		t.Fatal("no failure in the middle of a modification")
 	}
 }
 

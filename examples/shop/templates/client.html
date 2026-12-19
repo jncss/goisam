@@ -1,0 +1,19 @@
+{{define "title"}}{{.Name}}{{end}}
+{{define "body"}}
+<h1>{{.Name}}</h1>
+{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+<p>{{with .EmailText}}{{.}}<br>{{end}}{{.City}}</p>
+<div>
+  <a href="/clients/{{.ID}}/edit">Edit</a>
+  <form class="action" method="post" action="/clients/{{.ID}}/delete"><button>Delete</button></form>
+</div>
+<h2>Invoices</h2>
+{{if .Invoices}}
+<table>
+  <tr><th>Number</th><th>Date</th><th class="num">Total</th></tr>
+  {{range .Invoices}}<tr><td><a href="/invoices/{{.ID}}">{{.ID}}</a></td><td>{{date .Date}}</td><td class="num">{{euros .Total}}</td></tr>
+  {{end}}
+</table>
+{{else}}<p>There are none.</p>{{end}}
+<p><a href="/clients/{{.ID}}/invoice">New invoice</a></p>
+{{end}}

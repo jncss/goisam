@@ -1,0 +1,165 @@
+# goisam design
+
+An embedded database for Go: tables with indexes and transactions in a single file. This
+document is for whoever modifies its code: the decisions made, what each layer expects from
+the others and how it is tested. To use it, see the [guide](docs/en/README.md).
+
+Module: `github.com/jncss/goisam`.
+
+## Goals
+
+- An **embedded** engine (like bbolt / SQLite). By default the file belongs to a single process
+  (`flock`, `pager.ErrLocked`); with `Options.Shared`, to several on the same machine.
+- **A single file** with data and indexes in the same page space.
+- **Variable-size records**, with an optional schema of typed fields.
+- An API with **explicit cursors**, without any hidden “current record” state.
+- **Very easy to program**: the main interface is Go structs with tags (`OpenStore`).
+
+## Design decisions
+
+| Topic | Decision |
+|---|---|
+| Structure | **Clustered** B+tree: the record lives in the primary B+tree. Secondary indexes point to the primary key. |
+| Writing | **Copy-on-write**: new pages are written and the meta page is switched. No WAL. |
+| Concurrency | **One writer** + many readers with a **snapshot** (simple MVCC, LMDB/bbolt style). No record locks. |
+| Disk access | `ReadAt/WriteAt` with its own LRU cache. **No** mmap for now (it can be added as an optimization). |
+| Leaf pages | *Slotted page* (slot table at the start, records from the end) with compaction. |
+| Large records | **Overflow** with a **fixed** threshold (not configurable per table): if key + value > `MaxInline` = page/4 + 32, the leaf holds key + total length + pointer to a chain of pages. Value limit: 16 MB. |
+| Integrity | CRC32C of each page (it includes the ID), computed when writing it and verified when reading it from disk, not from the cache. |
+| Keys | Limited to `keyenc.MaxKeySize` = 1024 bytes. Duplicates: the primary key is appended as an implicit suffix so that each entry is unique. |
+| Record format | Fixed fields first, then the variable ones with a table of offsets. **Schema version in the header** of each record for schema evolution. The record also includes the fields of the primary key. |
+| `NULL` | Allowed in `Nullable` fields. It sorts before any value (after, with `Desc`). It cannot be in the primary key, and does not count as a duplicate in a unique index. |
+| `Serial` | Auto-increment `Int64` field, one per table and defined when creating it. `nil` asks for the next value; a larger explicit value moves the counter forward; deleted ones are not reused; a failed insertion or a rollback uses up no numbers. |
+| References | A field with `Ref` (tag `ref=table`): the value is the (single-field) primary key of a record of another table or of the same one, or NULL. With `Cascade` (`ref=table:cascade`), deleting that record also deletes this one; otherwise, `ErrInUse`. No deferred check when inserting. A key that begins with the field is needed. |
+| Schema evolution | Adding or removing a field rewrites no record. The definition keeps all the fields there have been, with the versions in which they are valid. |
+| Name | `goisam` (package and module, lower case, no hyphen). |
+
+## Current state
+
+- [x] `keyenc/`: key encoding that sorts with `bytes.Compare` (int64, uint64, float64, string, bytes, bool; descending; composite keys; partial keys as prefixes; `PrefixEnd`).
+- [x] `pager/`: file of pages, 2 alternating meta pages (`txid%2`) with CRC32C, persistent free list with checksum, `ReadTx`/`WriteTx` transactions, LRU cache, `flock`.
+- [x] `btree/`: COW B+tree on top of `WriteTx`/`ReadTx` (slotted pages, `Get/Put/Delete`, splits, merges, cursor with `First/Last/Seek/SeekLT/Next/Prev`, `Check` of invariants).
+- [x] Overflow for large values ([btree/overflow.go](btree/overflow.go)), up to 16 MB (`MaxValue`).
+- [x] CRC32C checksum in every page (file format version 3).
+- [x] `record/`: record encoding with `NULL` (bitmap) and direct access to each field.
+- [x] `table/`: catalog, tables, secondary indexes (unique or not) in the same transaction, schema evolution (`AddField`/`DropField`), cursors by index and `Tx.Check` of the whole file.
+- [x] Mode shared between processes, only on Linux ([pager/shared.go](pager/shared.go)), tested by killing processes at random.
+- [x] `Serial` (auto-increment) fields, with the counter in the catalog.
+- [x] Public API in the root package ([goisam.go](goisam.go)): `Open`, `Update`, `View`, `Check`, `Stats`. Example in [example_test.go](example_test.go).
+- [x] The [cmd/goisam](cmd/goisam/main.go) tool: `show [options] file [table [condition...]]`, `check file`, `dump file [table]` (JSON lines), `load file [input]`, `compact file new` and `backup file folder [n]`.
+- [x] Structs with tags: `OpenStore[T]`, `Store` and `Query` ([store.go](store.go), [model.go](model.go)), and all the tables together with `OpenAll[T]` and `Tables[T]` ([tables.go](tables.go)). The user guide is in [docs/](docs/en/README.md), and the README is only its cover page.
+- [x] Example program: [examples/shop](examples/shop/README.md), a web with tests. If the API changes, it must still be the recommended way of doing things.
+
+Pending: shared mode on Windows and macOS.
+
+## Contract of the pager (the B+tree must respect it)
+
+- Pages **0 and 1 are meta pages**; ID 0 means “no page”. They are never returned to the layer above.
+- COW pattern: `Alloc()` → write → `SetRoot(new)` → `Free(old)` → `Commit()`.
+- `ReadTx.Read` returns an **immutable** `[]byte` shared with the cache: do not modify it.
+- The buffers of `WriteTx.Alloc` can be modified until `Commit` or `Spill`; after that they are immutable.
+- `WriteTx.Spill` writes the modified pages to the file if there are more than `Options.TxPages` (64 MB), so that a large transaction does not fill the memory. From then on they are treated like committed ones (`IsDirty` is false: they are copied), but when freed they are reused right away. The B+tree calls it at the start of `Put` and `Delete`, and **only there**: in the middle of a modification there are half-written buffers. Before writing, the same guarantee as at the commit is needed (`durable`). If it fails, the transaction cannot be committed.
+- When a transaction is discarded (and when one begins, in case a process had died), `trim` cuts the file back to `NumPages`: otherwise, an `Update` that fills the disk would leave it full. It is never done if the pager is in `ErrFailed`, because there may be a newer meta on disk.
+- Only a page with `WriteTx.IsDirty(id)` can be modified in place; the rest must be copied.
+- A page freed by transaction T is only reused when no reader with txid < T is alive. Exception: the chain of the old free list (key `reusable` of `pending`), which no reader reads, is reused in the next transaction; if it waited for the readers, the file would grow exponentially.
+- Each commit rewrites the whole free list: the cost is proportional to the free or pending pages (about 0.5 ms with 50,000). It must not be sorted at the commit; `loadFreelist` does that.
+- With a `WriteTx` open, `BeginWrite()` and `Close()` wait for at most `BusyTimeout` and then give `ErrBusy` (in the pager, 0 = no limit). `Stats()` never waits: it gives the counters published by the last writer, consistent with `TxID`.
+- If an `fsync` or the writing of the meta page fails, it is not known whether the commit was saved: the pager is left in `ErrFailed` and has to be closed and reopened. Other write errors discard the transaction and it is possible to go on.
+- Before reusing anything, `writeDirty` (commit and `Spill`) must know that the current meta is on disk (`durable`); otherwise, `secureMeta` **rewrites** it and calls `fsync`. The `fsync` alone is not enough: after a failed one, Linux considers the page clean.
+- `Create` fills a temporary file and puts it in place (`publish`) without ever overwriting anything: with a link, or on Windows with `MoveFileEx`, because there no name of a file that somebody has open can be deleted. Only without links (FAT, outside Windows) it creates it directly. It may leave a `.tmp` if the process dies.
+- All access to the data goes through `p.d` (the `disk` interface), not `p.f`: that way the simulator in [pager/crash_test.go](pager/crash_test.go) can intercept it.
+- The **first 4 bytes** of each page (`PageHeader`) belong to the pager: it puts the checksum there when writing the page. The layer above must not use them.
+- A page with a wrong checksum gives `pager.ErrCorrupt` when read.
+- On Windows, `Open` retries for half a second if there is a “sharing violation” (`openFile`): that is what whoever opens the file right when `publish` is renaming it gets.
+- File locking: `flock`, or `LockFileEx` on Windows ([pager/lock_windows.go](pager/lock_windows.go)) on a single byte far beyond the data, because there locks prevent reading. On other systems (`lock_other.go`) there is none.
+
+## Shared mode (`Options.Shared`)
+
+The design is in the comment of [pager/shared.go](pager/shared.go). What must not be broken:
+
+- The state in memory (`meta`, `free`, `pending`, `flPages`, cache) can be old. `refresh` brings the meta up to date and empties the cache; `free`/`pending`/`flPages` are only valid while holding the write turn and if `flTxID == meta.TxID`.
+- Each run of the free list carries the txid that freed it: another process has to know what it can reuse.
+- Reading the meta and registering (reader), and looking at who is registered (writer), are done with the readers table locked. Without that, a writer could recycle pages of a reader that is just starting.
+- The write turn has a queue (`queueLock`): without it, a process that never stops writing leaves the others waiting for seconds.
+- OFD locks (per `Open`, not per process): two `Open`s of the same process are good for testing it. Long test: `GOISAM_STRESS=60s go test -run SharedProcesses .`
+- `cmd/goisam` opens in shared mode if the `-readers` file is there.
+
+## Contract of the B+tree (the layers above must respect it)
+
+- `btree.View(tx, root)` to read, `btree.Edit(tx, root)` to modify. The `Tree` **does not store its root**: after modifying, `Root()` has to be saved (with `SetRoot` or in a catalog).
+- Unique keys. Limits: key `MaxKey` = min(1024, page/4), value `MaxValue` = 16 MB. With pages smaller than 4096 the maximum key is therefore smaller than `keyenc.MaxKeySize`.
+- If `Put`/`Delete` fails with an error that is not about sizes, a `Rollback` is needed; if it failed halfway, the `Tree` refuses to go on.
+- In an `Edit` tree, what `Get` and `Cursor.Value` return is only valid until the next modification. With `View` they are immutable.
+- The tree can be modified while it is being walked with a cursor: `Next`/`Prev` go on from the last key.
+- A range `[lo, hi)` is walked forward with `Seek(lo)` and backwards with `SeekLT(hi)` (or `Last` if `PrefixEnd` returned nil).
+- Nodes that are not very full (< 1/4) are only merged if they fit together with a sibling; otherwise they are left like that on purpose.
+- A page with an impossible structure gives `btree.ErrCorrupt`, never a panic.
+- `Cursor.Value()` returns `([]byte, error)` and reads the overflow at that moment, on each call: walking only keys does not load the large values.
+- Overflow chains are immutable: changing a large value rewrites all of it.
+
+## Contract of the tables (the public API must respect it)
+
+- The root of the file is the **catalog**: table name -> definition in JSON, with the roots of the trees. `Commit` saves there the roots that have changed.
+- A record is a **positional** `[]any`, in the order of the definition; `DropField` shifts the positions of the fields after it.
+- Index entry = indexed fields + primary key, with an empty value. The whole of it must fit in `btree.MaxKey`.
+- Foreseeable errors (duplicates, types, sizes, schema) are detected **before** modifying anything and the transaction is still valid. If a modification fails halfway, the `Tx` returns `ErrTxBroken` and `Commit` refuses.
+- References ([table/ref.go](table/ref.go)): they are only stored by the table that has the field. Who refers to whom comes from walking the catalog, once per transaction and only if something is deleted (`Tx.refs`, about 0.1 ms with 20 tables with references); every schema change must clear it. `DeleteAll` (and `Delete`, which uses it) first computes everything that must go (`closure`, in memory: only the keys) and then deletes it; the requested records can refer to each other in a circle; a reference without `Cascade` is only an error if the record that has it does not go too by some other path.
+- `ErrDuplicate`, `ErrNoRef` and `ErrInUse` are always returned inside a `*ConflictError` ([table/conflict.go](table/conflict.go)), which tells the table, the fields and the values.
+- `Default` only applies to the records from before `AddField`; in `Insert` all the values must be given.
+- `Update` cannot change the primary key: `Delete` + `Insert` is needed.
+- A `Tx` belongs to a single goroutine; to read in parallel, one `BeginRead` in each.
+- `AddIndex` sorts the entries in batches of `fillBatch` bytes before inserting them: in primary key order, each one would touch a different page.
+- If the fields of an index are modified while it is being walked, a record can show up again.
+
+## Contract of `Store`
+
+- Tags: `goisam:"name,option[=index][:position][:desc][:text]"`; an unknown option is an error (to detect typos).
+- The struct rules over the indexes (it creates, rebuilds and drops them), but **never drops fields**: those it does not know are kept in `Update`/`Upsert`, and in `Insert` they are left NULL or with the zero value. Indexes on unknown fields are not touched either.
+- References are synchronized separately (`syncRefs`), once all the tables and indexes are there. As with indexes, the struct rules over them, except for the fields it does not know.
+- Fields are matched by name with `Table.Columns()` on each operation, because the schema can change while the `Store` is open.
+- `time.Time` is stored as an `Int64` in **microseconds** (in nanoseconds the zero value would not fit) and read in UTC.
+- A serial set to zero means “assign one” in `Insert`/`Upsert`, and “keep the one there is” if it is outside the key and the record already exists.
+- `Validate() error` (`Validator`) is called in `Store.write`, for all the records and before opening the transaction, and in `Query.Update`, before looking at whether the key has changed. The error carries `ErrInvalid`. The layers below know nothing about it.
+- `Query` is immutable: each method returns a copy (beware of sharing `where`). First the limits of the index are applied, then `Where`, `OrderBy` (stable) and finally `Limit`; `Reverse` reverses the whole result, ties included. With `OrderBy`, `All` has already closed its transaction when it gives the first record.
+- `Query.Update`/`Delete` read all the records before touching any (otherwise, changing a field of the index being walked would repeat some). `Update` checks that the primary key does not change: otherwise, it would overwrite another record.
+- `Sum`, `Summarize`, `GroupBy` and `CountBy` ([group.go](group.go)) are functions and not methods because a Go method cannot have new types. They walk `Query.All`: they must respect everything the query says.
+- Each method opens its own transaction, unless the `Store` comes from `With(tx)`.
+- `OpenAll[T]` ([tables.go](tables.go)) synchronizes all the tables in a single transaction. With `Tables[T]` embedded, `Update`/`View` give a **copy** of `T` with its `Store`s bound; within a transaction they carry on in it (they open no nested one: an error of an inner function undoes nothing by itself).
+
+## Contract of the public API
+
+- The root package only adds `DB` and `Tx`; `Table`, `Cursor`, `Def`... are aliases of the types of `table`. A new error that the user has to check must be re-exported in `goisam.go`.
+- `goisam.ErrCorrupt` covers the corruption errors of all the layers, but only in the errors returned by `Open`, `Update`, `View` and `Check` (`wrap`). Within a transaction, a `Table.Get` still returns the error of its layer.
+- Calling `Update` or `Close` from within an `Update`, or using a `Store` without `With` there (also to read), gives `ErrNeedWith` right away; if it is to write, the error is also `ErrBusy`. It is detected by the goroutine number (`goroutineID`, 1.5 µs: it is only computed on each `Update` and when there is one open); from another goroutine, writing gives `ErrBusy` after `Options.BusyTimeout` (30 s by default; negative = no limit). `Stats`, `View` and `Check` can be called there, and they see the last committed state.
+- `DB.CopyTo` ([copy.go](copy.go), `table.Copy`) copies the trees key by key to a new file, in transactions of `copyBatch` bytes so as not to have everything in memory. It writes to `path.tmp` and renames it at the end; it never overwrites anything. It does not rewrite the records: the data of fields removed with `DropField` is still there.
+- `DB.Backup` ([backup.go](backup.go)) is `CopyTo` with the date in the name, `Check` of the copy before giving it its final name, and cleanup. It must never delete any backup if the new one did not go well, nor anything that does not have exactly its name format, nor the one it has just made.
+- `show` ([cmd/goisam/show.go](cmd/goisam/show.go)) is for people: its format can change, unlike that of `dump`. All text from the file (values and names) must go through `clean`, because it could carry commands for the terminal.
+- `load` ([cmd/goisam/load.go](cmd/goisam/load.go)) removes the references while loading and sets them again (and checks them) at the end, because the tables and the records can come in any order. It is the inverse of `dump`: a format change must be made on both sides. In a new file it works in batches under a temporary name; in an existing one, in a single transaction. The `dump` includes the counter (`last_serial`) and keeps neither the page size nor the dropped fields.
+
+## `keyenc` conventions
+
+- No encoded value is a prefix of another of the same type: that is why they can be concatenated without separators and descending order is the complement of the bytes.
+- `-0` and `+0` are encoded the same; so are all `NaN`s, which sort after `+Inf`.
+- Strings/bytes: `0x00` is escaped as `0x00 0xFF`; terminator `0x00 0x01`.
+- `Spec.Encode` with fewer values than fields gives a key prefix (for `Seek` and range walks).
+- `Field.Nullable` puts a marker byte before the value (`0x00` = NULL, `0x01` = value); without `Nullable`, the encoding does not change.
+- `Field.Text` encodes a `String` simplified with `Fold` ([keyenc/fold.go](keyenc/fold.go)): lower case, without accents. **`Fold` can never change** for any character, because the stored indexes depend on it; `TestFoldIsStable` checks it, also between Go versions. That is why it only lower-cases closed Unicode blocks. Text cannot be in the primary key or serve a field with `Ref`.
+- `Spec.EncodePrefix` removes the terminator of the last `String` field: it is a prefix of the keys with a string that begins that way, also if it is descending. Cursors apply it when the last value is a `table.Prefix`; `Get` and `Delete` reject it.
+- To store, `Encode` (with a size limit); to search, `EncodeSearch` and `EncodePrefix` (without it): a value that is too long is not found, and that is not an error.
+- `Spec.PrefixLen` tells where the fields end: it is used to separate the primary key from the end of an index entry.
+- There is no date type: `Store` stores `time.Time` as an `Int64` in microseconds.
+
+## How to work on it
+
+- Language of the code (names, comments, errors, messages), of this document and of the commits: **English**. The README and the guide are in **English, Catalan and Spanish** ([docs/en](docs/en/README.md), [docs/ca](docs/ca/README.md), [docs/es](docs/es/README.md)): a change in one must be made in all three. The code of the examples is the same, with the comments translated.
+- Tests: `go test ./...`. Before considering anything done: `go vet ./...` and `go test -race ./...`.
+- Speed with a real disk: `TMPDIR=$HOME go test -run xxx -bench Disk .` (`/tmp` is usually memory). Tests that make the file grow must have a page limit.
+- Volume test ([volume_test.go](volume_test.go)): `GOISAM_VOLUME=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .` (5 million records, a minute and a half, less than 1 GB of disk). With 500,000 it is 25 million, 11 minutes and 4 GB. It shows whether some operation uses memory in proportion to the file.
+- Fuzzing: `go test ./keyenc -run xxx -fuzz FuzzBytes -fuzztime 30s`.
+- Each new layer must be validated like the previous ones: unit tests + **a random model test** against a simple in-memory model + **simulated crashes** (restoring the old meta page after a commit). To check that the tests are useful, break the code on purpose (mutation) and verify that some test fails.
+- If a test can hang with a `WriteTx` open, ensure an automatic `Rollback` with `t.Cleanup`.
+- MIT license. The CI ([.github/workflows/test.yml](.github/workflows/test.yml)) tests Go 1.23 and the latest version on Linux, macOS and Windows. Locally: `GOTOOLCHAIN=go1.23.0 go test ./...` and `GOARCH=386 go test ./...`.
+- Without a Windows at hand, the tests can be run with Wine: `GOOS=windows go test -c -o pager.exe ./pager`, and run it in a Fedora container with `wine-core`. The first `wine` sets up the environment and hangs (`rundll32 ... InstallHinf` at 100%): wait for about 6 minutes, kill all the Wine processes and write `disable` to `~/.wine/.update-timestamp`. It has found two bugs that do not show up on Linux. But Wine does not prevent reading a locked range, and Windows does.
+- Any change to the commit or to the free list must go through the power cut simulator for a good while: `GOISAM_STRESS=30s go test -run PowerLoss ./pager`.
+- If the API or the behavior changes, update the guide. [docs/docs_test.go](docs/docs_test.go) compiles all the fragments (with `Client`, `Invoice` and `Line` predefined), runs the complete programs, compares their output with the `text` block that follows them, checks the links, and checks that the three languages have the same code.
+- Dependencies: only the Go standard library.

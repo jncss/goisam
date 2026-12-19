@@ -13,7 +13,7 @@ func TestCopyInBatches(t *testing.T) {
 
 	src, _ := newPager(t, 512)
 	tx := begin(t, src)
-	for _, name := range []string{"a", "b", "buida"} {
+	for _, name := range []string{"a", "b", "empty"} {
 		tb, err := tx.CreateTable(Def{
 			Name:    name,
 			Fields:  []Field{{Name: "id", Kind: keyenc.Int64, Serial: true}, {Name: "x", Kind: keyenc.Bytes}, {Name: "n", Kind: keyenc.Int64}},
@@ -22,7 +22,7 @@ func TestCopyInBatches(t *testing.T) {
 		})
 		must(t, err)
 		for i := range 1000 {
-			if name != "buida" {
+			if name != "empty" {
 				size := 20
 				if i%100 == 0 {
 					size = 3000 // overflow
@@ -34,7 +34,7 @@ func TestCopyInBatches(t *testing.T) {
 	must(t, tx.Commit())
 	tx = begin(t, src)
 	a := open(t, tx, "a")
-	for i := range 900 { // deixa espai lliure, i el serial per sobre del màxim
+	for i := range 900 { // leaves free space, and the serial above the maximum
 		must(t, a.Delete(int64(i+101)))
 	}
 	must(t, a.DropField("x"))
@@ -48,18 +48,18 @@ func TestCopyInBatches(t *testing.T) {
 
 	st := dst.Stats()
 	if st.TxID < 10 || st.TxID > 50 {
-		t.Fatalf("ha fet %d commits", st.TxID)
+		t.Fatalf("it made %d commits", st.TxID)
 	}
 	if free := st.FreePages + st.PendingPages + st.FreelistPages; free > 20 {
-		t.Fatalf("queden %d pàgines lliures de %d", free, st.NumPages)
+		t.Fatalf("%d free pages are left out of %d", free, st.NumPages)
 	}
 	if was := src.Stats().NumPages; st.NumPages > was*2/3 {
-		t.Fatalf("de %d a %d pàgines", was, st.NumPages)
+		t.Fatalf("from %d to %d pages", was, st.NumPages)
 	}
 	tx = begin(t, dst)
 	a = open(t, tx, "a")
 	must(t, a.Insert(nil, int64(5)))
-	row, err := a.Get(int64(1001)) // el comptador s'ha conservat
+	row, err := a.Get(int64(1001)) // the counter has been kept
 	must(t, err)
 	if len(row) != 2 || row[1] != int64(5) {
 		t.Fatal(row)
@@ -73,7 +73,7 @@ func TestCopyErrors(t *testing.T) {
 	dst, _ := newPager(t, 512)
 	tx := begin(t, src)
 	if err := Copy(tx, dst); err == nil {
-		t.Fatal("no s'ha de poder copiar una transacció d'escriptura")
+		t.Fatal("a write transaction must not be copied")
 	}
 	_, err := tx.CreateTable(Def{Name: "a", Fields: []Field{{Name: "k", Kind: keyenc.Int64}}, Key: []KeyField{{Name: "k"}}})
 	must(t, err)
@@ -81,5 +81,5 @@ func TestCopyErrors(t *testing.T) {
 	r := beginRead(t, src)
 	must(t, r.Rollback())
 	wantErr(t, Copy(r, dst), pager.ErrTxDone)
-	must(t, begin(t, dst).Rollback()) // no ha quedat cap escriptor obert
+	must(t, begin(t, dst).Rollback()) // no writer was left open
 }

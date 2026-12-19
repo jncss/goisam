@@ -8,18 +8,18 @@ import (
 	"github.com/jncss/goisam/pager"
 )
 
-// Stats resumeix la forma d'un arbre.
+// Stats summarizes the shape of a tree.
 type Stats struct {
-	Depth         int // nivells (0 = buit)
+	Depth         int // levels (0 = empty)
 	LeafPages     int
 	InteriorPages int
 	OverflowPages int
 	Entries       int
-	LeafBytes     int // bytes ocupats a les fulles (slots + cel·les)
+	LeafBytes     int // bytes used in the leaves (slots + cells)
 }
 
-// Check recorre tot l'arbre i en comprova els invariants. Si visit no és nil,
-// la crida un cop per pàgina (per detectar pàgines perdudes o compartides).
+// Check walks the whole tree and checks its invariants. If visit is not nil, it
+// is called once per page (to detect lost or shared pages).
 func (t *Tree) Check(visit func(pager.PageID)) (st Stats, err error) {
 	defer catch(&err)
 	if t.err != nil {
@@ -41,7 +41,7 @@ type checker struct {
 
 func (c *checker) mark(id pager.PageID) {
 	if c.seen[id] {
-		corrupt("pàgina %d referenciada més d'una vegada", id)
+		corrupt("page %d is referenced more than once", id)
 	}
 	c.seen[id] = true
 	if c.visit != nil {
@@ -49,7 +49,7 @@ func (c *checker) mark(id pager.PageID) {
 	}
 }
 
-// walk comprova el subarbre de id, amb claus a [lo, hi) (hi nil = sense límit).
+// walk checks the subtree of id, with keys in [lo, hi) (nil hi = no limit).
 func (c *checker) walk(id pager.PageID, depth int, lo, hi []byte) error {
 	if depth > maxDepth {
 		return errTooDeep()
@@ -60,23 +60,23 @@ func (c *checker) walk(id pager.PageID, depth int, lo, hi []byte) error {
 		return err
 	}
 	if err := checkLayout(n); err != nil {
-		return fmt.Errorf("%w: pàgina %d: %v", ErrCorrupt, id, err)
+		return fmt.Errorf("%w: page %d: %v", ErrCorrupt, id, err)
 	}
 	for i := range n.count() {
 		k := n.key(i)
 		switch {
 		case i > 0 && bytes.Compare(n.key(i-1), k) >= 0:
-			corrupt("pàgina %d: claus %d i %d desordenades", id, i-1, i)
+			corrupt("page %d: keys %d and %d are not sorted", id, i-1, i)
 		case (n.isLeaf() || i > 0) && bytes.Compare(k, lo) < 0,
 			hi != nil && bytes.Compare(k, hi) >= 0:
-			corrupt("pàgina %d: clau %d fora del rang del seu pare", id, i)
+			corrupt("page %d: key %d is out of its parent's range", id, i)
 		}
 	}
 	if n.isLeaf() {
 		if c.st.Depth == 0 {
 			c.st.Depth = depth
 		} else if c.st.Depth != depth {
-			corrupt("pàgina %d: fulla a profunditat %d en lloc de %d", id, depth, c.st.Depth)
+			corrupt("page %d: leaf at depth %d instead of %d", id, depth, c.st.Depth)
 		}
 		c.st.LeafPages++
 		c.st.Entries += n.count()
@@ -113,8 +113,8 @@ func (c *checker) walk(id pager.PageID, depth int, lo, hi []byte) error {
 	return nil
 }
 
-// checkLayout comprova que les cel·les no se solapin i que la capçalera hi
-// quadri.
+// checkLayout checks that the cells do not overlap and that the header matches
+// them.
 func checkLayout(n node) error {
 	type span struct{ off, end int }
 	spans := make([]span, n.count())
@@ -125,13 +125,13 @@ func checkLayout(n node) error {
 		live += size
 	}
 	if live != n.live() {
-		return fmt.Errorf("hi ha %d bytes vius i la capçalera diu %d", live, n.live())
+		return fmt.Errorf("there are %d live bytes and the header says %d", live, n.live())
 	}
 	slices.SortFunc(spans, func(a, b span) int { return a.off - b.off })
 	prev := n.cellStart()
 	for _, s := range spans {
 		if s.off < prev {
-			return fmt.Errorf("cel·les solapades a l'offset %d", s.off)
+			return fmt.Errorf("overlapping cells at offset %d", s.off)
 		}
 		prev = s.end
 	}

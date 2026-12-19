@@ -1,0 +1,17 @@
+{{define "title"}}Clients{{end}}
+{{define "body"}}
+<h1>Clients</h1>
+<form action="/">
+  <input type="search" name="search" value="{{.Search}}" placeholder="Begins with..." aria-label="Search clients">
+  <button>Search</button>
+</form>
+{{if .Clients}}
+<table>
+  <tr><th>Name</th><th>City</th></tr>
+  {{range .Clients}}<tr><td><a href="/clients/{{.ID}}">{{.Name}}</a></td><td>{{.City}}</td></tr>
+  {{end}}
+</table>
+{{if .More}}<p>There are more. Refine the search to see them.</p>{{end}}
+{{else}}<p>There are no clients{{if .Search}} beginning with “{{.Search}}”{{end}}.</p>{{end}}
+<p><a href="/clients/new">New client</a></p>
+{{end}}

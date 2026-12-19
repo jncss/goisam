@@ -1,0 +1,12 @@
+{{define "title"}}Invoices{{end}}
+{{define "body"}}
+<h1>Invoices</h1>
+{{if .Invoices}}
+<table>
+  <tr><th>Number</th><th>Date</th><th>Client</th><th class="num">Total</th></tr>
+  {{range .Invoices}}<tr><td><a href="/invoices/{{.ID}}">{{.ID}}</a></td><td>{{date .Date}}</td><td><a href="/clients/{{.ClientID}}">{{.Name}}</a></td><td class="num">{{euros .Total}}</td></tr>
+  {{end}}
+</table>
+{{if .Last}}<p><a href="/invoices?after={{.Last}}">Older</a></p>{{end}}
+{{else}}<p>There are no invoices. They are made from the page of a client.</p>{{end}}
+{{end}}

@@ -10,18 +10,18 @@ import (
 	"github.com/jncss/goisam/table"
 )
 
-// CopyTo copia la base de dades a un fitxer nou, compacte: sense l'espai lliure
-// que s'hagi acumulat i amb les pàgines plenes. Serveix per fer còpies de
-// seguretat amb la base de dades en ús, i per recuperar espai.
+// CopyTo copies the database to a new, compact file: without the free space
+// that has built up and with full pages. It is useful for making backups while
+// the database is in use, and for recovering space.
 //
-// Copia l'estat de quan es crida i no bloqueja les escriptures; mentre dura
-// compta com un View. path no ha d'existir (os.ErrExist). Les dades s'escriuen
-// primer a path + ".tmp", i path només apareix quan la còpia és completa i al
-// disc.
+// It copies the state at the time of the call and does not block writes; while
+// it lasts it counts as a View. path must not exist (os.ErrExist). The data is
+// first written to path + ".tmp", and path only appears when the copy is
+// complete and on disk.
 func (db *DB) CopyTo(path string) error { return db.copyTo(path, nil) }
 
-// copyTo és CopyTo. Si check no és nil, la crida amb el fitxer temporal acabat, i la
-// còpia només es conserva si no retorna cap error.
+// copyTo is CopyTo. If check is not nil, it is called with the finished
+// temporary file, and the copy is only kept if it returns no error.
 func (db *DB) copyTo(path string, check func(tmp string) error) (err error) {
 	absent := func() error {
 		_, err := os.Lstat(path)
@@ -48,13 +48,13 @@ func (db *DB) copyTo(path string, check func(tmp string) error) (err error) {
 	tmp := path + ".tmp"
 	p, err := pager.Create(tmp, &pager.Options{PageSize: db.p.PageSize(), FileMode: mode | 0o600})
 	if errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("goisam: hi ha una altra còpia en marxa, o en va quedar una a mitges: %w", err)
+		return fmt.Errorf("goisam: another copy is running, or one was left halfway: %w", err)
 	}
 	if err != nil {
 		return err
 	}
-	// Una altra còpia podia tenir tmp fins ara mateix i haver creat path. Mentre tmp
-	// sigui nostre, ja no en pot acabar cap més.
+	// Another copy could have had tmp until just now and have created path. While
+	// tmp is ours, no other one can finish any more.
 	if err = absent(); err == nil {
 		err = table.Copy(tx, p)
 	}
@@ -65,7 +65,7 @@ func (db *DB) copyTo(path string, check func(tmp string) error) (err error) {
 		err = check(tmp)
 	}
 	if err == nil {
-		err = os.Chmod(tmp, mode) // al final: poden ser de només lectura
+		err = os.Chmod(tmp, mode) // at the end: they can be read-only
 	}
 	if err == nil {
 		err = os.Rename(tmp, path)

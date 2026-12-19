@@ -10,10 +10,10 @@ import (
 )
 
 type Client struct {
-	ID     int64   `goisam:"id,key,serial"`
-	Nom    string  `goisam:"nom"`
-	Ciutat string  `goisam:"ciutat,index"`
-	NIF    *string `goisam:"nif,unique"` // un punter admet nil (NULL)
+	ID    int64   `goisam:"id,key,serial"`
+	Name  string  `goisam:"name"`
+	City  string  `goisam:"city,index"`
+	TaxID *string `goisam:"taxid,unique"` // a pointer allows nil (NULL)
 }
 
 func Example() {
@@ -22,39 +22,39 @@ func Example() {
 		log.Fatal(err)
 	}
 	defer os.RemoveAll(dir)
-	db, err := goisam.Open(filepath.Join(dir, "dades.db"), nil)
+	db, err := goisam.Open(filepath.Join(dir, "data.db"), nil)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer db.Close()
 
-	// Crea la taula, o l'adapta si l'estructura ha canviat.
+	// Creates the table, or adapts it if the struct has changed.
 	clients, err := goisam.OpenStore[Client](db, "clients")
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	anna := Client{Nom: "Anna", Ciutat: "Girona"}
-	if err := clients.Insert(&anna, &Client{Nom: "Bernat", Ciutat: "Reus"}, &Client{Nom: "Carla", Ciutat: "Girona"}); err != nil {
+	anna := Client{Name: "Anna", City: "Girona"}
+	if err := clients.Insert(&anna, &Client{Name: "Bernat", City: "Reus"}, &Client{Name: "Carla", City: "Girona"}); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println("l'Anna té l'identificador", anna.ID)
+	fmt.Println("Anna has identifier", anna.ID)
 
-	for c, err := range clients.By("ciutat").Eq("Girona").All() {
+	for c, err := range clients.By("city").Eq("Girona").All() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		fmt.Println(c.ID, c.Nom)
+		fmt.Println(c.ID, c.Name)
 	}
 
-	// Diverses operacions en una sola transacció.
+	// Several operations in a single transaction.
 	err = db.Update(func(tx *goisam.Tx) error {
 		clients := clients.With(tx)
 		c, err := clients.Get(2)
 		if err != nil {
 			return err
 		}
-		c.Ciutat = "Vic"
+		c.City = "Vic"
 		if err := clients.Update(&c); err != nil {
 			return err
 		}
@@ -63,10 +63,10 @@ func Example() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	n, err := clients.By("ciutat").From("G").Count()
+	n, err := clients.By("city").From("G").Count()
 	fmt.Println(n, err)
 	// Output:
-	// l'Anna té l'identificador 1
+	// Anna has identifier 1
 	// 1 Anna
 	// 3 Carla
 	// 2 <nil>

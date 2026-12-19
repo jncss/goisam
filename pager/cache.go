@@ -5,11 +5,11 @@ import (
 	"sync"
 )
 
-// cache és una cache LRU de pàgines immutables.
+// cache is an LRU cache of immutable pages.
 type cache struct {
 	mu  sync.Mutex
 	cap int
-	ll  *list.List // davant = més recent
+	ll  *list.List // front = most recent
 	m   map[PageID]*list.Element
 }
 

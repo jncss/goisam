@@ -12,26 +12,26 @@ import (
 
 func TestQueryUpdate(t *testing.T) {
 	s := clientStore(t) // C Girona 30, B Reus 50, A Girona 40, D Vic 30
-	n, err := s.By("ciutat_nom").Eq("Girona").Update(func(c *client) { c.Edat += 100 })
+	n, err := s.By("city_name").Eq("Girona").Update(func(c *client) { c.Age += 100 })
 	if must(t, err); n != 2 {
 		t.Fatal(n)
 	}
-	if got := names(t, s.Where(func(c *client) bool { return c.Edat > 100 })); got != "CA" {
+	if got := names(t, s.Where(func(c *client) bool { return c.Age > 100 })); got != "CA" {
 		t.Fatal(got)
 	}
-	// Canviar el camp que es recorre no ha de repetir ni saltar cap registre.
-	n, err = s.By("edat").Update(func(c *client) { c.Edat -= 60 })
+	// Changing the field being walked must not repeat or skip any record.
+	n, err = s.By("age").Update(func(c *client) { c.Age -= 60 })
 	if must(t, err); n != 4 {
 		t.Fatal(n)
 	}
-	n, err = s.OrderBy(Asc(nom)).Limit(2).Update(func(c *client) { c.Ciutat = "Salt" })
+	n, err = s.OrderBy(Asc(name)).Limit(2).Update(func(c *client) { c.City = "Salt" })
 	if must(t, err); n != 2 {
 		t.Fatal(n)
 	}
-	if got := names(t, s.By("ciutat_nom").Eq("Salt")); got != "AB" {
+	if got := names(t, s.By("city_name").Eq("Salt")); got != "AB" {
 		t.Fatal(got)
 	}
-	n, err = s.Where(func(*client) bool { return false }).Update(func(*client) { t.Error("no s'ha de cridar") })
+	n, err = s.Where(func(*client) bool { return false }).Update(func(*client) { t.Error("it must not be called") })
 	if must(t, err); n != 0 {
 		t.Fatal(n)
 	}
@@ -44,56 +44,56 @@ func TestQueryUpdateIsAllOrNothing(t *testing.T) {
 	same := func(what string) {
 		t.Helper()
 		after := must2(s.By("").Slice())
-		if fmt.Sprint(len(after), after[0].Edat, after[1].Edat, after[2].Edat) != fmt.Sprint(len(before), before[0].Edat, before[1].Edat, before[2].Edat) {
-			t.Fatalf("%s: ha quedat a mitges: %v", what, after)
+		if fmt.Sprint(len(after), after[0].Age, after[1].Age, after[2].Age) != fmt.Sprint(len(before), before[0].Age, before[1].Age, before[2].Age) {
+			t.Fatalf("%s: it was left half done: %v", what, after)
 		}
 	}
-	n, err := s.By("").Update(func(c *client) { c.Edat++; c.NIF = ptr("X") })
+	n, err := s.By("").Update(func(c *client) { c.Age++; c.TaxID = ptr("X") })
 	if wantErr(t, err, ErrDuplicate); n != 0 {
 		t.Fatal(n)
 	}
-	same("duplicat")
+	same("duplicate")
 	_, err = s.By("").Update(func(c *client) {
-		if c.Edat++; c.Nom == "Anna" {
-			c.ID = 2 // és d'un altre registre: no l'ha de trepitjar
+		if c.Age++; c.Name == "Anna" {
+			c.ID = 2 // it belongs to another record: it must not overwrite it
 		}
 	})
 	wantErr(t, err, ErrBadRow)
-	same("clau canviada")
-	boom := errors.New("pum")
+	same("changed key")
+	boom := errors.New("boom")
 	func() {
 		defer func() {
 			if recover() != boom {
-				t.Fatal("no ha arribat el panic")
+				t.Fatal("the panic did not arrive")
 			}
 		}()
 		s.By("").Update(func(c *client) {
-			if c.Edat++; c.Nom == "Anna" {
+			if c.Age++; c.Name == "Anna" {
 				panic(boom)
 			}
 		})
 	}()
 	same("panic")
-	_, err = s.By("res").Update(func(*client) {})
+	_, err = s.By("nothing").Update(func(*client) {})
 	wantErr(t, err, ErrNoIndex)
-	_, err = s.By("res").Delete()
+	_, err = s.By("nothing").Delete()
 	wantErr(t, err, ErrNoIndex)
 }
 
 func TestQueryDelete(t *testing.T) {
 	s := clientStore(t)
-	n, err := s.OrderBy(Desc(edat)).Limit(1).Delete()
+	n, err := s.OrderBy(Desc(age)).Limit(1).Delete()
 	if must(t, err); n != 1 {
 		t.Fatal(n)
 	}
 	if got := names(t, s.By("")); got != "CAD" {
 		t.Fatal(got)
 	}
-	undo := errors.New("desfés")
+	undo := errors.New("undo")
 	wantErr(t, s.db.Update(func(tx *Tx) error {
 		s := s.With(tx)
-		must(t, s.Insert(&client{Nom: "Eva", Edat: 1}))
-		n, err := s.Where(func(c *client) bool { return c.Edat < 40 }).Delete() // veu l'Eva
+		must(t, s.Insert(&client{Name: "Eva", Age: 1}))
+		n, err := s.Where(func(c *client) bool { return c.Age < 40 }).Delete() // it sees Eva
 		if must(t, err); n != 3 {
 			t.Fatal(n)
 		}
@@ -117,7 +117,7 @@ func TestQueryDelete(t *testing.T) {
 	must(t, s.db.Check())
 }
 
-// Claus que no es poden comparar amb ==, i camps que T no coneix.
+// Keys that cannot be compared with ==, and fields that T does not know.
 func TestQueryUpdateKeysAndUnknownFields(t *testing.T) {
 	type wide struct {
 		K []byte  `goisam:"k,key:1"`
@@ -134,7 +134,7 @@ func TestQueryUpdateKeysAndUnknownFields(t *testing.T) {
 	w := store[wide](t, db, "t")
 	must(t, w.Insert(&wide{[]byte("a"), math.NaN(), 1, "ics"}, &wide{[]byte("b"), 0, 2, "ics"}))
 	s := store[narrow](t, db, "t")
-	n, err := s.By("").Update(func(r *narrow) { r.N *= 10; r.F = math.Copysign(r.F, -1) }) // -0 és la mateixa clau
+	n, err := s.By("").Update(func(r *narrow) { r.N *= 10; r.F = math.Copysign(r.F, -1) }) // -0 is the same key
 	if must(t, err); n != 2 {
 		t.Fatal(n)
 	}
@@ -145,7 +145,7 @@ func TestQueryUpdateKeysAndUnknownFields(t *testing.T) {
 	}
 	_, err = s.By("").Update(func(r *narrow) { r.K[0]++ })
 	wantErr(t, err, ErrBadRow)
-	if r := must2(s.By("").First()); string(r.K) != "a" { // rec no comparteix memòria amb la cache
+	if r := must2(s.By("").First()); string(r.K) != "a" { // rec shares no memory with the cache
 		t.Fatalf("%q", r.K)
 	}
 	must(t, db.Check())
@@ -161,14 +161,14 @@ func TestQueryModifyModel(t *testing.T) {
 	model := map[int64]client{}
 	for range 300 {
 		for range rng.Intn(6) {
-			c := client{Nom: fmt.Sprint(rng.Intn(1000)), Ciutat: fmt.Sprint(rng.Intn(5)), Edat: rng.Intn(50)}
+			c := client{Name: fmt.Sprint(rng.Intn(1000)), City: fmt.Sprint(rng.Intn(5)), Age: rng.Intn(50)}
 			must(t, s.Insert(&c))
 			model[c.ID] = c
 		}
 		city, mod := fmt.Sprint(rng.Intn(5)), 2+rng.Intn(3)
-		match := func(c *client) bool { return c.Ciutat == city && c.Edat%mod == 0 }
-		q := []Query[client]{s.Where(match), s.By("ciutat_nom").Eq(city).Where(match), s.By("edat").Where(match)}[rng.Intn(3)]
-		change := func(c *client) { c.Edat += 7; c.Ciutat = fmt.Sprint(c.Edat % 5) }
+		match := func(c *client) bool { return c.City == city && c.Age%mod == 0 }
+		q := []Query[client]{s.Where(match), s.By("city_name").Eq(city).Where(match), s.By("age").Where(match)}[rng.Intn(3)]
+		change := func(c *client) { c.Age += 7; c.City = fmt.Sprint(c.Age % 5) }
 		del, want := rng.Intn(3) == 0, 0
 		for id, c := range maps.Clone(model) {
 			if match(&c) {
@@ -187,11 +187,11 @@ func TestQueryModifyModel(t *testing.T) {
 			n, err = q.Update(change)
 		}
 		if must(t, err); n != want {
-			t.Fatalf("%d registres, en volia %d", n, want)
+			t.Fatalf("%d records, want %d", n, want)
 		}
 		got := must2(s.By("").Slice())
 		if len(got) != len(model) || slices.ContainsFunc(got, func(c client) bool { return model[c.ID] != c }) {
-			t.Fatal("no coincideix amb el model")
+			t.Fatal("it does not match the model")
 		}
 	}
 	must(t, s.db.Check())

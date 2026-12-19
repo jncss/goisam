@@ -1,0 +1,11 @@
+{{define "title"}}Client{{end}}
+{{define "body"}}
+<h1>{{if .ID}}Edit the client{{else}}New client{{end}}</h1>
+{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+<form method="post">
+  <label>Name <input name="name" value="{{.Name}}" required autofocus></label>
+  <label>Email <input type="email" name="email" value="{{.EmailText}}"></label>
+  <label>City <input name="city" value="{{.City}}"></label>
+  <button>Save</button>
+</form>
+{{end}}

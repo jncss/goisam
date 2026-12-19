@@ -10,40 +10,42 @@ import (
 	"slices"
 )
 
-// Store és una taula vista com una col·lecció d'estructures T.
+// Store is a table seen as a collection of T structs.
 //
-// Cada mètode s'executa en una transacció pròpia. Per fer diverses operacions
-// en una de sola, dins d'un Update o un View cal fer servir With:
+// Each method runs in its own transaction. To do several operations in a single
+// one, within an Update or a View, use With:
 //
 //	err := db.Update(func(tx *goisam.Tx) error {
 //		clients := clients.With(tx)
 //		...
 //	})
 //
-// Dins d'un Update, un Store sense With retorna ErrNeedWith: escriure-hi
-// s'esperaria a si mateix, i llegir-lo no veuria els canvis de la transacció.
-// (Des d'una altra goroutine no es detecta.) OpenAll estalvia aquests With.
+// Within an Update, a Store without With returns ErrNeedWith: writing to it
+// would wait for itself, and reading it would not see the changes of the
+// transaction. (From another goroutine it is not detected.) OpenAll saves you
+// these Withs.
 type Store[T any] struct {
 	db *DB
-	tx *Tx // nil = una transacció per operació
+	tx *Tx // nil = one transaction per operation
 	m  *model
 }
 
-// Validator és una estructura que sap si es pot desar. Si T o *T ho és, Insert,
-// Update, Upsert i Query.Update criden Validate abans de desar cada registre. Si
-// retorna un error, no es desa, i l'error és també ErrInvalid.
+// Validator is a struct that knows whether it can be saved. If T or *T is one,
+// Insert, Update, Upsert and Query.Update call Validate before saving each
+// record. If it returns an error, the record is not saved, and the error is
+// also ErrInvalid.
 //
-// Amb un receptor punter, Validate també pot arreglar el registre, per exemple
-// traient espais. Un camp serial encara val zero. No ha de fer servir la base de
-// dades. En llegir no es crida.
+// With a pointer receiver, Validate can also fix the record, for example by
+// trimming spaces. A serial field is still zero. It must not use the database.
+// It is not called when reading.
 //
-// Si la signatura no és exactament aquesta, el mètode no es crida. Ho comprova el
-// compilador amb:
+// If the signature is not exactly this one, the method is not called. The
+// compiler checks it with:
 //
 //	var _ goisam.Validator = (*Client)(nil)
 type Validator interface{ Validate() error }
 
-// validate crida el Validate de rec, que és un *T, si en té.
+// validate calls the Validate of rec, which is a *T, if it has one.
 func validate(rec any) error {
 	if v, ok := rec.(Validator); ok {
 		if err := v.Validate(); err != nil {
@@ -53,37 +55,37 @@ func validate(rec any) error {
 	return nil
 }
 
-// OpenStore obre la taula name per desar-hi estructures T, i la crea si no
-// existeix.
+// OpenStore opens table name to store T structs in it, and creates it if it
+// does not exist.
 //
-// Cada camp exportat de T és un camp de la taula. El tag goisam:"nom,opcions"
-// en canvia el nom (per defecte, el de Go) i hi afegeix opcions; goisam:"-"
-// l'ignora. Les opcions són:
+// Each exported field of T is a field of the table. The tag
+// goisam:"name,options" changes its name (by default, the Go one) and adds
+// options to it; goisam:"-" ignores it. The options are:
 //
-//	key          forma part de la clau primària (com a mínim un camp)
-//	serial       si val 0 en inserir, pren el número següent (int o int64)
-//	index        té un índex
-//	index=nom    forma part de l'índex nom, que pot tenir diversos camps
-//	unique       com index, però sense valors repetits; també unique=nom
-//	json         es desa com a JSON; serveix per a qualsevol tipus
-//	ref=taula    ha de ser la clau primària d'un registre d'aquella taula; amb
-//	             ref=taula:cascade, si s'esborra aquell també s'esborra aquest
+//	key          is part of the primary key (at least one field)
+//	serial       if it is 0 when inserting, it takes the next number (int or int64)
+//	index        has an index
+//	index=name   is part of the index name, which can have several fields
+//	unique       like index, but without repeated values; also unique=name
+//	json         is stored as JSON; it works for any type
+//	ref=table    must be the primary key of a record of that table; with
+//	             ref=table:cascade, deleting that one also deletes this one
 //
-// A key, index i unique s'hi pot afegir la posició dins la clau (si no, l'ordre
-// és el de l'estructura) i :desc per a l'ordre descendent. Per exemple:
-// index=ciutat_nom:2 o key:desc. Amb :text, l'índex d'un string no distingeix
-// majúscules ni accents (vegeu Fold): index:text, unique:text, index=nom:2:text.
+// key, index and unique can be followed by the position within the key
+// (otherwise, the order is that of the struct) and by :desc for descending
+// order. For example: index=city_name:2 or key:desc. With :text, the index of a
+// string ignores case and accents (see Fold): index:text, unique:text,
+// index=name:2:text.
 //
-// S'admeten els enters, els reals, string, bool, []byte, time.Time i els tipus
-// definits a partir d'aquests. Un punter a qualsevol d'ells admet nil (NULL).
-// time.Time es desa amb precisió de microsegons i es llegeix en UTC. Un []byte
-// nil es llegeix com a buit. Els camps de les estructures incrustades compten
-// com si fossin de T.
+// Integers, floats, string, bool, []byte, time.Time and the types defined from
+// these are supported. A pointer to any of them allows nil (NULL). time.Time is
+// stored with microsecond precision and read in UTC. A nil []byte is read as
+// empty. The fields of embedded structs count as if they belonged to T.
 //
-// Si la taula ja existeix, s'adapta a T: s'hi afegeixen els camps nous (amb el
-// valor zero als registres existents) i es creen, es refan o s'esborren índexs.
-// Els camps de la taula que no són a T es conserven. Canviar la clau primària,
-// el tipus d'un camp o si és punter dona ErrSchema.
+// If the table already exists, it is adapted to T: new fields are added (with
+// the zero value in the existing records) and indexes are created, rebuilt or
+// dropped. Fields of the table that are not in T are kept. Changing the primary
+// key, the type of a field or whether it is a pointer gives ErrSchema.
 func OpenStore[T any](db *DB, name string) (*Store[T], error) {
 	m, err := newModel(name, reflect.TypeFor[T]())
 	if err != nil {
@@ -95,11 +97,11 @@ func OpenStore[T any](db *DB, name string) (*Store[T], error) {
 	return &Store[T]{db: db, m: m}, nil
 }
 
-// With retorna el mateix Store lligat a una transacció.
+// With returns the same Store bound to a transaction.
 func (s *Store[T]) With(tx *Tx) *Store[T] { return &Store[T]{db: s.db, tx: tx, m: s.m} }
 
-// errOtherDB evita llegir o escriure a un altre fitxer sense adonar-se'n.
-var errOtherDB = fmt.Errorf("%w: la transacció de With és d'un altre DB", ErrNeedWith)
+// errOtherDB prevents reading or writing another file without noticing.
+var errOtherDB = fmt.Errorf("%w: the transaction given to With belongs to another DB", ErrNeedWith)
 
 func (s *Store[T]) run(own func(func(*Tx) error) error, f func(t *Table) error) error {
 	g := func(tx *Tx) error {
@@ -118,7 +120,8 @@ func (s *Store[T]) run(own func(func(*Tx) error) error, f func(t *Table) error) 
 	return own(g)
 }
 
-// columns diu quin camp de T és cada camp de la taula; -1 si no en té.
+// columns tells which field of T each field of the table is; -1 if there is
+// none.
 func (m *model) columns(t *Table) ([]int, error) {
 	names := t.Columns()
 	cols, found := make([]int, len(names)), 0
@@ -131,7 +134,7 @@ func (m *model) columns(t *Table) ([]int, error) {
 		}
 	}
 	if found != len(m.fields) {
-		return nil, fmt.Errorf("%w: a la taula %q li falten camps de %v", ErrSchema, m.def.Name, m.typ)
+		return nil, fmt.Errorf("%w: table %q lacks fields of %v", ErrSchema, m.def.Name, m.typ)
 	}
 	return cols, nil
 }
@@ -152,8 +155,8 @@ func (m *model) toStruct(t *Table, row []any, dst reflect.Value) error {
 	return nil
 }
 
-// toRow converteix una estructura en registre. Els camps que no són a T queden
-// nil i se'n retornen les posicions.
+// toRow converts a struct to a record. The fields that are not in T are left
+// nil and their positions are returned.
 func (m *model) toRow(t *Table, v reflect.Value) (row []any, unknown []int, err error) {
 	cols, err := m.columns(t)
 	if err != nil {
@@ -173,7 +176,8 @@ func (m *model) toRow(t *Table, v reflect.Value) (row []any, unknown []int, err 
 	return row, unknown, nil
 }
 
-// serialField retorna el camp serial de v si n'hi ha i encara val zero.
+// serialField returns the serial field of v if there is one and it is still
+// zero.
 func (m *model) serialField(v reflect.Value) (reflect.Value, bool) {
 	if m.serial < 0 {
 		return v, false
@@ -231,7 +235,7 @@ func zeroValue(k Kind) any {
 	return false
 }
 
-// key retorna la clau primària de v.
+// key returns the primary key of v.
 func (m *model) key(v reflect.Value) ([]any, error) {
 	pk := make([]any, len(m.def.Key))
 	for i, k := range m.def.Key {
@@ -244,9 +248,8 @@ func (m *model) key(v reflect.Value) ([]any, error) {
 	return pk, nil
 }
 
-// replace substitueix el registre amb la mateixa clau. Els camps que T no
-// coneix conserven el valor, i un serial de fora de la clau que valgui zero,
-// també.
+// replace replaces the record with the same key. The fields that T does not
+// know keep their value, and so does a serial outside the key that is zero.
 func (m *model) replace(t *Table, v reflect.Value) error {
 	row, unknown, err := m.toRow(t, v)
 	if err != nil {
@@ -286,13 +289,13 @@ func (m *model) replace(t *Table, v reflect.Value) error {
 	return nil
 }
 
-// write valida tots els registres i després aplica f a cadascun dins d'una sola
-// transacció. Si la transacció és pròpia i falla, torna a posar a zero els serials
-// que s'havien assignat.
+// write validates all the records and then applies f to each one within a
+// single transaction. If the transaction is its own and it fails, it sets the
+// serials that had been assigned back to zero.
 func (s *Store[T]) write(recs []*T, f func(t *Table, v reflect.Value) error) error {
 	for i, r := range recs {
 		if r == nil {
-			return fmt.Errorf("%w: el registre %d és nil", ErrBadRow, i)
+			return fmt.Errorf("%w: record %d is nil", ErrBadRow, i)
 		}
 		if err := validate(r); err != nil {
 			return err
@@ -320,17 +323,17 @@ func (s *Store[T]) write(recs []*T, f func(t *Table, v reflect.Value) error) err
 	return err
 }
 
-// Insert afegeix registres, tots o cap si la transacció és pròpia. Si tenen un
-// camp serial a zero, hi escriu el número assignat. Retorna ErrDuplicate si la
-// clau primària o un valor unique ja hi són, i ErrNoRef si un camp ref diu un
-// registre que no existeix.
+// Insert adds records, all of them or none if the transaction is its own. If
+// they have a serial field set to zero, it writes the assigned number there. It
+// returns ErrDuplicate if the primary key or a unique value is already there,
+// and ErrNoRef if a ref field names a record that does not exist.
 func (s *Store[T]) Insert(recs ...*T) error { return s.write(recs, s.m.insert) }
 
-// Update substitueix els registres que tenen la mateixa clau primària. Si algun
-// no hi és, retorna ErrNotFound.
+// Update replaces the records that have the same primary key. If any is not
+// there, it returns ErrNotFound.
 func (s *Store[T]) Update(recs ...*T) error { return s.write(recs, s.m.replace) }
 
-// Upsert substitueix els registres que ja hi són i insereix els altres.
+// Upsert replaces the records that are already there and inserts the others.
 func (s *Store[T]) Upsert(recs ...*T) error {
 	return s.write(recs, func(t *Table, v reflect.Value) error {
 		err := s.m.replace(t, v)
@@ -341,9 +344,9 @@ func (s *Store[T]) Upsert(recs ...*T) error {
 	})
 }
 
-// Delete esborra el registre amb aquesta clau primària, o retorna ErrNotFound. Si
-// altres registres hi fan referència, els esborra (ref=taula:cascade) o retorna
-// ErrInUse (ref=taula).
+// Delete deletes the record with this primary key, or returns ErrNotFound. If
+// other records refer to it, it deletes them (ref=table:cascade) or returns
+// ErrInUse (ref=table).
 func (s *Store[T]) Delete(key ...any) error {
 	key, err := s.m.args("", key)
 	if err != nil {
@@ -352,7 +355,7 @@ func (s *Store[T]) Delete(key ...any) error {
 	return s.run(s.db.Update, func(t *Table) error { return t.Delete(key...) })
 }
 
-// Get retorna el registre amb aquesta clau primària, o ErrNotFound.
+// Get returns the record with this primary key, or ErrNotFound.
 func (s *Store[T]) Get(key ...any) (T, error) {
 	var rec, zero T
 	key, err := s.m.args("", key)
@@ -372,28 +375,27 @@ func (s *Store[T]) Get(key ...any) (T, error) {
 	return rec, nil
 }
 
-// All recorre tots els registres per ordre de clau primària. Vegeu Query.All.
+// All walks all the records in primary key order. See Query.All.
 func (s *Store[T]) All() iter.Seq2[T, error] { return s.By("").All() }
 
-// By comença una consulta en l'ordre d'un índex ("" = clau primària).
+// By starts a query in the order of an index ("" = primary key).
 func (s *Store[T]) By(index string) Query[T] { return Query[T]{s: s, index: index, limit: -1} }
 
-// Where comença una consulta amb els registres que compleixen f, en l'ordre de
-// la clau primària. Vegeu Query.Where.
+// Where starts a query with the records that satisfy f, in primary key order.
+// See Query.Where.
 func (s *Store[T]) Where(f func(*T) bool) Query[T] { return s.By("").Where(f) }
 
-// OrderBy comença una consulta amb tots els registres ordenats. Vegeu
-// Query.OrderBy.
+// OrderBy starts a query with all the records sorted. See Query.OrderBy.
 func (s *Store[T]) OrderBy(cmps ...func(a, b *T) int) Query[T] { return s.By("").OrderBy(cmps...) }
 
-// Query és una consulta sobre un índex. Els mètodes que l'afinen en retornen una
-// còpia, i no es llegeix res fins que es crida All, Slice, First o Count:
+// Query is a query on an index. The methods that refine it return a copy of it,
+// and nothing is read until All, Slice, First or Count is called:
 //
-//	for c, err := range clients.By("ciutat").Eq("Girona").All() { ... }
+//	for c, err := range clients.By("city").Eq("Girona").All() { ... }
 //
-// Els límits accepten només els primers camps de l'índex, i llavors inclouen (o
-// exclouen) tots els registres que hi coincideixen. Segueixen l'ordre de
-// l'índex: en un camp desc, From és el valor més gran.
+// The limits accept only the first fields of the index, and then they include
+// (or exclude) all the records that match them. They follow the order of the
+// index: in a desc field, From is the largest value.
 type Query[T any] struct {
 	s        *Store[T]
 	index    string
@@ -406,17 +408,17 @@ type Query[T any] struct {
 
 type bound struct {
 	vals []any
-	open bool // el límit queda fora
+	open bool // the limit is left out
 }
 
-// Eq tria els registres amb aquests valors.
+// Eq selects the records with these values.
 func (q Query[T]) Eq(vals ...any) Query[T] { return q.From(vals...).To(vals...) }
 
-// Prefix tria els registres que tenen un text que comença com l'últim valor de vals.
-// Els altres valors han de ser iguals, com a Eq:
+// Prefix selects the records that have a string that begins like the last value
+// of vals. The other values must be equal, as in Eq:
 //
-//	clients.By("nom").Prefix("An")
-//	clients.By("ciutat_nom").Prefix("Girona", "An")
+//	clients.By("name").Prefix("An")
+//	clients.By("city_name").Prefix("Girona", "An")
 func (q Query[T]) Prefix(vals ...any) Query[T] {
 	if n := len(vals); n > 0 {
 		vals = append(vals[:n-1:n-1], prefixOf{vals[n-1]})
@@ -424,62 +426,63 @@ func (q Query[T]) Prefix(vals ...any) Query[T] {
 	return q.Eq(vals...)
 }
 
-// From tria els registres a partir de vals, inclosos.
+// From selects the records from vals on, inclusive.
 func (q Query[T]) From(vals ...any) Query[T] { q.from = &bound{vals, false}; return q }
 
-// After tria els registres posteriors a vals.
+// After selects the records after vals.
 func (q Query[T]) After(vals ...any) Query[T] { q.from = &bound{vals, true}; return q }
 
-// To tria els registres fins a vals, inclosos.
+// To selects the records up to vals, inclusive.
 func (q Query[T]) To(vals ...any) Query[T] { q.to = &bound{vals, false}; return q }
 
-// Before tria els registres anteriors a vals.
+// Before selects the records before vals.
 func (q Query[T]) Before(vals ...any) Query[T] { q.to = &bound{vals, true}; return q }
 
-// Where tria, d'entre els registres de la consulta, els que compleixen f. Si es
-// crida més d'un cop, s'han de complir totes.
+// Where selects, among the records of the query, those that satisfy f. If it is
+// called more than once, they must satisfy all of them.
 //
-// Serveix per a qualsevol condició, també sobre camps sense índex, però llegeix
-// tots els registres que hi ha entre els límits: si n'hi ha molts, convé acotar
-// primer amb un índex. f no ha de modificar el registre ni la base de dades.
+// It works for any condition, also on fields without an index, but it reads all
+// the records between the limits: if there are many, it is better to narrow
+// them down first with an index. f must not modify the record or the database.
 func (q Query[T]) Where(f func(*T) bool) Query[T] {
 	q.where = append(q.where[:len(q.where):len(q.where)], f)
 	return q
 }
 
-// OrderBy ordena els registres amb cmps, que són com les funcions de
-// slices.SortFunc. Cada una desfà els empats de l'anterior, i els que queden
-// segueixen l'ordre de l'índex. Asc i Desc en fan a partir d'un camp:
+// OrderBy sorts the records with cmps, which are like the functions of
+// slices.SortFunc. Each one breaks the ties of the previous one, and those that
+// remain follow the order of the index. Asc and Desc make them from a field:
 //
 //	clients.OrderBy(
-//		goisam.Desc(func(c *Client) int { return c.Edat }),
-//		goisam.Asc(func(c *Client) string { return c.Nom }))
+//		goisam.Desc(func(c *Client) int { return c.Age }),
+//		goisam.Asc(func(c *Client) string { return c.Name }))
 //
-// Substitueix l'ordre que hi hagués. Abans de donar el primer registre els ha de
-// llegir tots i tenir-los en memòria; amb Limit(n), només uns 2n. Si hi ha un
-// índex amb l'ordre que cal, By no té cap d'aquests costos.
+// It replaces any previous order. Before giving the first record it has to read
+// them all and keep them in memory; with Limit(n), only about 2n. If there is
+// an index with the required order, By has none of these costs.
 func (q Query[T]) OrderBy(cmps ...func(a, b *T) int) Query[T] { q.order = cmps; return q }
 
-// Asc compara dos registres pel valor que en treu key, de petit a gran.
+// Asc compares two records by the value that key takes from them, from smallest
+// to largest.
 func Asc[T any, K cmp.Ordered](key func(*T) K) func(a, b *T) int {
 	return func(a, b *T) int { return cmp.Compare(key(a), key(b)) }
 }
 
-// Desc compara dos registres pel valor que en treu key, de gran a petit.
+// Desc compares two records by the value that key takes from them, from largest
+// to smallest.
 func Desc[T any, K cmp.Ordered](key func(*T) K) func(a, b *T) int {
 	return func(a, b *T) int { return cmp.Compare(key(b), key(a)) }
 }
 
-// Reverse inverteix l'ordre dels resultats, sigui el de l'índex o el d'OrderBy.
-// Els límits From, To, etc. no canvien.
+// Reverse reverses the order of the results, whether it is that of the index or
+// that of OrderBy. The limits From, To, etc. do not change.
 func (q Query[T]) Reverse() Query[T] { q.reverse = !q.reverse; return q }
 
-// Limit retorna com a màxim n registres, els primers després de filtrar i
-// ordenar.
+// Limit returns at most n records, the first ones after filtering and sorting.
 func (q Query[T]) Limit(n int) Query[T] { q.limit = max(n, 0); return q }
 
-// each crida f amb el cursor a cada registre entre els límits fins que retorna
-// false. No mira Where, OrderBy ni Limit.
+// each calls f with the cursor on each record between the limits until it
+// returns false. It does not look at Where, OrderBy or Limit.
 func (q Query[T]) each(f func(t *Table, c *Cursor) (bool, error)) error {
 	bounds := [2]*bound{q.from, q.to}
 	for i, b := range bounds {
@@ -496,7 +499,7 @@ func (q Query[T]) each(f func(t *Table, c *Cursor) (bool, error)) error {
 		if err != nil {
 			return err
 		}
-		// En sentit invers es comença pel límit superior i tot es gira.
+		// In reverse it starts from the upper limit and everything is turned around.
 		start, end, dir := bounds[0], bounds[1], 1
 		edge, closed, open, next := c.First, c.Seek, c.SeekGT, c.Next
 		if q.reverse {
@@ -531,11 +534,11 @@ func (q Query[T]) each(f func(t *Table, c *Cursor) (bool, error)) error {
 	})
 }
 
-// scan crida f amb cada registre que compleix Where, fins al límit o fins que f
-// retorna false. No mira OrderBy.
+// scan calls f with each record that satisfies Where, up to the limit or until
+// f returns false. It does not look at OrderBy.
 func (q Query[T]) scan(f func(*T) bool) error {
 	if q.limit == 0 {
-		return q.each(func(*Table, *Cursor) (bool, error) { return false, nil }) // només els errors
+		return q.each(func(*Table, *Cursor) (bool, error) { return false, nil }) // only the errors
 	}
 	n := 0
 	return q.each(func(t *Table, c *Cursor) (bool, error) {
@@ -557,9 +560,9 @@ func (q Query[T]) scan(f func(*T) bool) error {
 	})
 }
 
-// sorted llegeix els registres i els retorna en l'ordre d'OrderBy.
+// sorted reads the records and returns them in the order of OrderBy.
 func (q Query[T]) sorted() ([]*T, error) {
-	// En sentit invers el recorregut ja és al revés, i per tant els empats també.
+	// In reverse the walk is already backwards, and therefore so are the ties.
 	compare := func(a, b *T) int {
 		for _, f := range q.order {
 			if d := f(a, b); d != 0 {
@@ -576,16 +579,16 @@ func (q Query[T]) sorted() ([]*T, error) {
 	trim := func() {
 		slices.SortStableFunc(recs, compare)
 		if limit >= 0 && len(recs) > limit {
-			clear(recs[limit:]) // perquè es puguin alliberar
+			clear(recs[limit:]) // so that they can be released
 			recs = recs[:limit]
 		}
 	}
 	if limit != 0 {
-		q.limit = -1 // cal veure'ls tots per saber quins són els primers
+		q.limit = -1 // all of them have to be seen to know which are the first ones
 	}
 	err := q.scan(func(rec *T) bool {
 		recs = append(recs, rec)
-		// Els que ja queden fora del límit es van llençant.
+		// Those already beyond the limit are thrown away as it goes.
 		if limit > 0 && len(recs) >= 64 && len(recs)/2 >= limit {
 			trim()
 		}
@@ -595,9 +598,9 @@ func (q Query[T]) sorted() ([]*T, error) {
 	return recs, err
 }
 
-// All recorre els registres de la consulta. Si hi ha un error, el dona a l'última
-// volta. Fora d'una transacció, el recorregut veu les dades tal com eren en
-// començar, i dins del bucle es pot modificar el Store.
+// All walks the records of the query. If there is an error, it is given in the
+// last iteration. Outside a transaction, the walk sees the data as it was at
+// the start, and the Store can be modified inside the loop.
 func (q Query[T]) All() iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		var err error
@@ -620,7 +623,7 @@ func (q Query[T]) All() iter.Seq2[T, error] {
 	}
 }
 
-// Slice retorna tots els registres de la consulta.
+// Slice returns all the records of the query.
 func (q Query[T]) Slice() ([]T, error) {
 	var out []T
 	for rec, err := range q.All() {
@@ -632,10 +635,10 @@ func (q Query[T]) Slice() ([]T, error) {
 	return out, nil
 }
 
-// First retorna el primer registre de la consulta, o ErrNotFound.
+// First returns the first record of the query, or ErrNotFound.
 func (q Query[T]) First() (T, error) {
 	if q.limit != 0 {
-		q.limit = 1 // amb OrderBy, així no cal guardar els altres
+		q.limit = 1 // with OrderBy, so that the others need not be kept
 	}
 	for rec, err := range q.All() {
 		return rec, err
@@ -644,7 +647,8 @@ func (q Query[T]) First() (T, error) {
 	return zero, ErrNotFound
 }
 
-// Count compta els registres de la consulta. Només els llegeix si hi ha Where.
+// Count counts the records of the query. It only reads them if there is a
+// Where.
 func (q Query[T]) Count() (int, error) {
 	n := 0
 	if len(q.where) > 0 {
@@ -661,19 +665,20 @@ func (q Query[T]) Count() (int, error) {
 	return n, err
 }
 
-// Update crida f amb cada registre de la consulta i el desa tal com f el deixa.
-// Retorna quants n'ha modificat. Ho fa tot en una transacció: si hi ha un error,
-// no en modifica cap. (Amb With, els que ja havia modificat només es desfan si
-// la funció de l'Update retorna l'error.)
+// Update calls f with each record of the query and saves it as f leaves it. It
+// returns how many it has modified. It does everything in one transaction: if
+// there is an error, it modifies none. (With With, those already modified are
+// only undone if the function of the Update returns the error.)
 //
-//	clients.By("ciutat").Eq("Girona").Update(func(c *Client) { c.Zona = 17 })
+//	clients.By("city").Eq("Girona").Update(func(c *Client) { c.Zone = 17 })
 //
-// Primer tria els registres i després els modifica, o sigui que no en repeteix
-// cap encara que f canviï els camps de l'índex. f no pot canviar la clau
-// primària (ErrBadRow) ni fer servir la base de dades.
+// First it selects the records and then it modifies them, so it repeats none
+// even if f changes the fields of the index. f cannot change the primary key
+// (ErrBadRow) or use the database.
 //
-// Els modifica en l'ordre de la consulta, i un valor unique no pot estar repetit
-// ni un moment: per sumar 1 a un camp unique cal començar pel més gran.
+// It modifies them in the order of the query, and a unique value cannot be
+// repeated even for a moment: to add 1 to a unique field, start with the
+// largest.
 func (q Query[T]) Update(f func(*T)) (int, error) {
 	m := q.s.m
 	update := func(t *Table, rec *T) error {
@@ -684,19 +689,19 @@ func (q Query[T]) Update(f func(*T)) (int, error) {
 		}
 		for i, k := range before {
 			if b, ok := k.([]byte); ok {
-				before[i] = bytes.Clone(b) // f el podria modificar
+				before[i] = bytes.Clone(b) // f could modify it
 			}
 		}
 		f(rec)
 		if err := validate(rec); err != nil {
 			return err
 		}
-		after, err := m.key(v) // Validate també la podria haver canviat
+		after, err := m.key(v) // Validate could have changed it too
 		if err != nil {
 			return err
 		}
 		if !slices.EqualFunc(before, after, sameValue) {
-			return fmt.Errorf("%w: Update no pot canviar la clau primària (%v per %v)", ErrBadRow, before, after)
+			return fmt.Errorf("%w: Update cannot change the primary key (%v to %v)", ErrBadRow, before, after)
 		}
 		return m.replace(t, v)
 	}
@@ -710,10 +715,10 @@ func (q Query[T]) Update(f func(*T)) (int, error) {
 	})
 }
 
-// Delete esborra els registres de la consulta i retorna quants n'hi havia. O els
-// esborra tots o cap, també amb With. Poden fer referència els uns als altres, però
-// si n'hi fa algun altre registre, retorna ErrInUse. No compta els que s'esborren
-// en cascada.
+// Delete deletes the records of the query and returns how many there were. It
+// deletes all of them or none, also with With. They can refer to each other,
+// but if any other record refers to them, it returns ErrInUse. It does not
+// count those deleted in cascade.
 func (q Query[T]) Delete() (int, error) {
 	m := q.s.m
 	return q.modify(func(t *Table, recs []*T) error {
@@ -728,7 +733,7 @@ func (q Query[T]) Delete() (int, error) {
 	})
 }
 
-// modify crida f amb els registres de la consulta.
+// modify calls f with the records of the query.
 func (q Query[T]) modify(f func(t *Table, recs []*T) error) (int, error) {
 	var recs []*T
 	apply := func(tx *Tx) error {
@@ -759,7 +764,7 @@ func (q Query[T]) modify(f func(t *Table, recs []*T) error) (int, error) {
 	return len(recs), nil
 }
 
-// sameValue compara dos valors d'una clau. NaN és igual a NaN, com a l'índex.
+// sameValue compares two values of a key. NaN is equal to NaN, as in the index.
 func sameValue(a, b any) bool {
 	switch x := a.(type) {
 	case []byte:

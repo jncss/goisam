@@ -1,0 +1,235 @@
+# 7. El fitxer
+
+[English](../en/07-file.md) · **Català** · [Español](../es/07-file.md)
+
+Tota la base de dades és en un sol fitxer. El nom i l'extensió són els que vulgueu.
+
+## Obrir i tancar
+
+```go
+db, err := goisam.Open("data.db", nil)
+if err != nil {
+	return err
+}
+defer db.Close()
+```
+
+Obriu-lo un cop en començar el programa. Obrir-lo i tancar-lo per a cada operació
+és molt més lent.
+
+Si el programa acaba sense cridar `Close`, o es talla de cop, no passa res: el
+fitxer queda com a l'últim commit, i no cal cap recuperació.
+
+## Opcions
+
+```go
+db, err := goisam.Open("data.db", &goisam.Options{
+	MustExist:   true,
+	BusyTimeout: time.Minute,
+})
+```
+
+| Opció | Per defecte | Què fa |
+|---|---|---|
+| `MustExist` | `false` | Dona error si el fitxer no existeix, en lloc de crear-lo |
+| `Shared` | `false` | Permet que altres processos l'obrin alhora |
+| `BusyTimeout` | 30 s | Quant espera un `Update` que n'acabi un altre (negatiu = sense límit) |
+| `CachePages` | 2048 | Pàgines que es guarden en memòria: amb pàgines de 4 kB, 8 MB |
+| `TxPages` | 64 MB | Pàgines modificades que un `Update` té en memòria abans d'anar-les escrivint |
+| `FileMode` | `0600` | Permisos en crear-lo |
+| `PageSize` | 4096 | Mida de pàgina en crear-lo. Rarament cal tocar-la |
+| `NoSync` | `false` | No espera el disc. Només per a [tests](09-recipes.md#tests) |
+
+Amb `NoSync`, un tall de corrent pot malmetre el fitxer sencer, no només perdre els
+últims canvis.
+
+## Diversos processos
+
+Normalment, si un altre procés té el fitxer obert, `Open` dona `ErrLocked`. Perquè
+diversos processos el comparteixin, **tots** l'han d'obrir amb `Shared`:
+
+```go
+db, err := goisam.Open("data.db", &goisam.Options{Shared: true})
+```
+
+Tot funciona igual que amb diverses goroutines: hi escriu un procés alhora, i els
+que llegeixen no esperen ningú. Si un procés mor a mitja escriptura, els altres
+continuen des de l'últim commit.
+
+- De moment només és a Linux. A la resta, `Open` dona `ErrNoShared`.
+- Tots els processos han de ser a la mateixa màquina. No serveix en discos de xarxa.
+- Apareix un fitxer `data.db-readers`. No l'esborreu mentre algun procés tingui la
+  base de dades oberta.
+- Cada transacció costa uns microsegons més.
+
+## Còpies de seguretat
+
+```go
+name, err := db.Backup("backups", 30)
+if err != nil {
+	return err
+}
+fmt.Println("backup made:", name) // backups/data-20261231-235959Z.db
+```
+
+`Backup` fa una còpia a la carpeta, **la comprova sencera** i deixa només les 30 més
+noves. Amb un 0 no n'esborra cap. No atura les escriptures, i la còpia és del moment
+en què es crida. Amb un fitxer de 2 GB triga entre un i dos minuts.
+
+- La carpeta ha d'existir. No la crea perquè, si fos en un disc que no està muntat, les
+  còpies anirien a parar a un altre lloc sense avisar.
+- La data del nom és en UTC.
+- Si la còpia falla, no en queda res i les antigues no es toquen. Si l'error és
+  `ErrCorrupt`, segurament el que està malmès és l'original: no n'esborreu cap còpia.
+- Només esborra fitxers amb el nom d'aquesta base de dades. Si en teniu dues que es
+  diuen igual, poseu-les en carpetes diferents.
+- Una còpia al mateix disc no serveix de res si s'espatlla el disc.
+
+Per fer-ne una cada dia, l'[exemple de la botiga](../../examples/shop/main.go) ho fa amb
+la funció `makeBackups`. També hi ha l'ordre `goisam backup data.db backups 30`, per
+posar-la al `cron`, però **si el programa és en marxa només funciona si obre el fitxer
+amb `Shared`**.
+
+`db.CopyTo(nom)` fa només la còpia, amb el nom que vulgueu i sense comprovar-la. No
+sobreescriu mai cap fitxer.
+
+**No copieu el fitxer amb `cp` mentre un programa hi escriu**: la còpia podria sortir
+barrejada.
+
+### Restaurar
+
+Una còpia és una base de dades normal, que es pot obrir i consultar. Per tornar-hi,
+atureu tots els programes que facin servir el fitxer i, llavors:
+
+```
+mv data.db data-broken.db
+cp backups/data-20261231-235959Z.db data.db
+goisam check data.db
+```
+
+## Espai
+
+El fitxer no s'encongeix quan esborreu registres: l'espai es reutilitza. Per
+recuperar-lo, feu una còpia compacta amb `CopyTo` o amb `goisam compact`, i
+substituïu l'original amb el programa aturat.
+
+## L'eina `goisam`
+
+```
+go install github.com/jncss/goisam/cmd/goisam@latest
+```
+
+| Ordre | Què fa |
+|---|---|
+| `goisam show data.db` | Ensenya les taules: camps, índexs i quants registres |
+| `goisam show data.db clients` | Ensenya els registres d'una taula, en columnes |
+| `goisam check data.db` | Comprova tot el fitxer |
+| `goisam dump data.db` | Escriu totes les taules en JSON, un registre per línia |
+| `goisam dump data.db clients` | Només una taula |
+| `goisam load new.db data.json` | Carrega el que ha escrit `dump` |
+| `goisam compact data.db new.db` | En fa una còpia sense espai lliure |
+| `goisam backup data.db backups 30` | En fa una [còpia de seguretat](#còpies-de-seguretat) i conserva les 30 més noves |
+
+### Veure les dades
+
+```
+$ goisam show data.db clients city=Vic
+id  name         email              city
+──  ───────────  ─────────────────  ────
+ 1  Anna Puig    anna@example.com   Vic
+ 3  Marta Serra  marta@example.com  Vic
+
+2 records
+```
+
+| Per veure | |
+|---|---|
+| Les cinc últimes factures, amb la data llegible | `goisam show data.db invoices -r -n 5 -t date` |
+| Les d'un dia | `goisam show data.db invoices -t date date~2026-12-31` |
+| Un registre sencer, sense escurçar res | `goisam show data.db clients id=2` |
+| Els que contenen un text, sense mirar accents ni majúscules | `goisam show data.db clients name~puig` |
+| Els que no tenen correu | `goisam show data.db clients email=NULL` |
+| Tots, ordenats per un índex | `goisam show data.db clients -i name -n 0` |
+
+- Si no es diu res més, n'ensenya 20.
+- `camp=valor` fa servir un índex si n'hi ha cap que comenci pel camp. `camp~text` ha
+  de mirar tots els registres.
+- Si un valor té espais, poseu-ho entre cometes: `"name=Anna Puig"`.
+- Les dates es desen com a nombres, i l'eina no sap quins camps ho són: per això cal
+  `-t`. Surten en UTC.
+- Només llegeix. Com les altres ordres, si un programa té el fitxer obert només
+  funciona si l'obre amb `Shared`.
+
+Per processar les dades amb un altre programa, feu servir `dump`.
+
+### Exportar i importar
+
+`load` crea el fitxer i les taules que faltin. Si una taula ja hi és, ha de tenir la
+mateixa definició, i s'hi afegeixen els registres. Si hi ha cap error, diu a quina
+línia és i no carrega res.
+
+Per comprovar el fitxer des d'un programa hi ha `db.Check()`.
+
+## Velocitat
+
+Cada commit espera que les dades siguin de debò al disc, i això costa uns
+mil·lisegons. Tota la resta costa microsegons. Per tant, **agrupeu les
+escriptures**:
+
+| Operació | Registres per segon |
+|---|---|
+| Inserir, 1 per commit | 370 |
+| Inserir, 100 per commit | 30.000 |
+| Inserir, 200.000 en un commit | 440.000 |
+| `Get` aleatori | 180.000 |
+| Recórrer tota la taula | 2.800.000 |
+
+Mesurat amb un SSD NVMe, registres petits i un índex. Per repetir-ho al vostre disc:
+`TMPDIR=$HOME go test -run xxx -bench Disk .`
+
+Altres consells:
+
+- Per carregar milions de registres, feu un commit cada 10.000 o així: una
+  transacció molt gran deixa tothom altre esperant per escriure.
+- Moltes lectures seguides van millor dins d'un sol `View`.
+- Cada índex fa més lentes les escriptures. No poseu els que no feu servir.
+- Inserir en l'ordre de la clau primària, com passa amb `serial`, és més ràpid i
+  ocupa menys.
+
+## Fitxers grans
+
+Mesurat amb clients, factures i línies, quatre índexs i escrivint uns 10.000
+registres per commit:
+
+| | 5 milions de registres | 25 milions |
+|---|---|---|
+| Mida del fitxer | 0,4 GB | 2 GB |
+| Inserir, per registre, al final | 8 µs | 16 µs |
+| `Get` aleatori | 9 µs | 15 µs |
+| Trobar les 10 factures d'un client | 26 µs | 33 µs |
+| Canviar un registre, amb el seu commit | 5 ms | 10 ms |
+| Afegir un índex a 4 i a 20 milions de línies | 3 s | 17 s |
+| `Check` | 9 s | 65 s |
+| `CopyTo` | 4 s | 19 s |
+
+Aquestes lectures surten sobretot de la memòria del sistema operatiu. Si el fitxer
+no hi cap, s'hi ha de sumar l'accés al disc.
+
+- **La memòria no depèn del fitxer.** Amb 25 milions de registres, el programa en fa
+  servir uns 50 MB. Un `Update` molt gran no n'omple més: quan ha modificat
+  `TxPages` pàgines, les va escrivint al fitxer, i no es veuen fins que es confirma.
+  Afegir un índex a 20 milions de registres va necessitar 240 MB.
+- **Els esborrats molt grans sí que en necessiten**, perquè s'ha de saber tot el que
+  ha de caure abans de començar: 500 MB per a 2,5 milions de registres. Amb menys
+  memòria, feu-ho per trossos, per exemple amb `From` i `To`. És més lent, i si es
+  talla a mitges, els trossos fets queden esborrats.
+- Si us sobra memòria, apujar `TxPages` pot fer més ràpids els `Update` molt grans.
+- Poseu els índexs des del principi, si ja sabeu que els voldreu.
+- El fitxer no s'encongeix mai: l'espai esborrat es reutilitza. Amb molt d'espai
+  lliure, cada commit és més lent; `goisam compact` ho arregla.
+- Apujar `CachePages` gairebé no hi ajuda, perquè el sistema operatiu ja guarda el
+  fitxer en memòria.
+
+Per repetir-ho: `GOISAM_VOLUME=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .`
+
+Següent: [Errors i límits](08-errors.md).

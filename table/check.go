@@ -8,13 +8,13 @@ import (
 	"github.com/jncss/goisam/pager"
 )
 
-// Check comprova tot el fitxer: l'estructura de cada arbre, que cada registre
-// es pugui llegir i tingui la clau que li toca, que cada índex tingui
-// exactament una entrada per registre, i que les referències existeixin. Si visit
-// no és nil, la crida un cop per pàgina en ús.
+// Check checks the whole file: the structure of each tree, that each record can
+// be read and has the key it should, that each index has exactly one entry per
+// record, and that the references exist. If visit is not nil, it is called once
+// per page in use.
 func (tx *Tx) Check(visit func(pager.PageID)) error {
 	if _, err := tx.cat.Check(visit); err != nil {
-		return fmt.Errorf("catàleg: %w", err)
+		return fmt.Errorf("catalog: %w", err)
 	}
 	names, err := tx.Tables()
 	if err != nil {
@@ -26,7 +26,7 @@ func (tx *Tx) Check(visit func(pager.PageID)) error {
 			err = t.check(visit)
 		}
 		if err != nil {
-			return fmt.Errorf("taula %q: %w", name, err)
+			return fmt.Errorf("table %q: %w", name, err)
 		}
 	}
 	return nil
@@ -40,10 +40,10 @@ func (t *Table) check(visit func(pager.PageID)) error {
 	for _, ix := range t.indexes {
 		ist, err := ix.tree.Check(visit)
 		if err != nil {
-			return fmt.Errorf("índex %q: %w", ix.name, err)
+			return fmt.Errorf("index %q: %w", ix.name, err)
 		}
 		if ist.Entries != st.Entries {
-			return fmt.Errorf("%w: l'índex %q té %d entrades per a %d registres", ErrCorrupt, ix.name, ist.Entries, st.Entries)
+			return fmt.Errorf("%w: index %q has %d entries for %d records", ErrCorrupt, ix.name, ist.Entries, st.Entries)
 		}
 	}
 	for _, r := range t.refs {
@@ -66,10 +66,10 @@ func (t *Table) check(visit func(pager.PageID)) error {
 			return err
 		}
 		if !bytes.Equal(pk, c.Key()) {
-			return fmt.Errorf("%w: un registre no correspon a la seva clau primària", ErrCorrupt)
+			return fmt.Errorf("%w: a record does not match its primary key", ErrCorrupt)
 		}
 		if t.serialPos >= 0 && row[t.serialPos].(int64) > t.serial {
-			return fmt.Errorf("%w: un valor Serial és més gran que el comptador (%d)", ErrCorrupt, t.serial)
+			return fmt.Errorf("%w: a Serial value is greater than the counter (%d)", ErrCorrupt, t.serial)
 		}
 		for _, r := range t.refs {
 			if err := t.checkRef(r, row, pk); errors.Is(err, ErrNoRef) {
@@ -86,7 +86,7 @@ func (t *Table) check(visit func(pager.PageID)) error {
 			if _, ok, err := ix.tree.Get(entry); err != nil {
 				return err
 			} else if !ok {
-				return fmt.Errorf("%w: falta un registre a l'índex %q", ErrCorrupt, ix.name)
+				return fmt.Errorf("%w: a record is missing from index %q", ErrCorrupt, ix.name)
 			}
 			if err := t.checkUnique(ix, row, entry, n); err != nil {
 				return err

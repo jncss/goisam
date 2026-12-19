@@ -1,10 +1,10 @@
-// Package keyenc codifica valors en bytes que es poden comparar amb
-// bytes.Compare mantenint l'ordre natural dels valors.
+// Package keyenc encodes values into bytes that can be compared with
+// bytes.Compare while keeping the natural order of the values.
 //
-// Totes les codificacions són "prefix-free": cap valor codificat és prefix
-// d'un altre valor codificat del mateix tipus. Gràcies a això:
-//   - es poden concatenar per formar claus compostes sense separadors extra;
-//   - l'ordre descendent s'obté simplement complementant els bytes (^b).
+// All encodings are prefix-free: no encoded value is a prefix of another
+// encoded value of the same type. Because of that:
+//   - they can be concatenated into composite keys without extra separators;
+//   - descending order is just the complement of the bytes (^b).
 package keyenc
 
 import (
@@ -14,18 +14,18 @@ import (
 )
 
 var (
-	// ErrShortKey indica que la clau s'acaba abans d'hora en descodificar.
-	ErrShortKey = errors.New("keyenc: clau truncada")
-	// ErrCorrupt indica una seqüència de bytes que no pot ser vàlida.
-	ErrCorrupt = errors.New("keyenc: clau corrompuda")
+	// ErrShortKey means that the key ends too early while decoding.
+	ErrShortKey = errors.New("keyenc: truncated key")
+	// ErrCorrupt means that a sequence of bytes cannot be valid.
+	ErrCorrupt = errors.New("keyenc: corrupt key")
 )
 
 const (
 	signBit      = uint64(1) << 63
 	canonicalNaN = uint64(0x7FF8000000000000)
 
-	// Marcadors per a bytes/strings: 0x00 s'escapa com 0x00 0xFF i la
-	// cadena acaba amb 0x00 0x01. Així "a" < "a\x00" < "ab".
+	// Markers for bytes and strings: 0x00 is escaped as 0x00 0xFF, and the string
+	// ends with 0x00 0x01. That way "a" < "a\x00" < "ab".
 	escZero = 0xFF
 	termEnd = 0x01
 )
@@ -38,7 +38,7 @@ func flip(b []byte) {
 
 // ---- uint64 / int64 ----
 
-// AppendUint64 afegeix v a dst en big-endian.
+// AppendUint64 appends v to dst in big-endian order.
 func AppendUint64(dst []byte, v uint64, desc bool) []byte {
 	if desc {
 		v = ^v
@@ -46,7 +46,7 @@ func AppendUint64(dst []byte, v uint64, desc bool) []byte {
 	return binary.BigEndian.AppendUint64(dst, v)
 }
 
-// ConsumeUint64 llegeix un uint64 del principi de src.
+// ConsumeUint64 reads a uint64 from the start of src.
 func ConsumeUint64(src []byte, desc bool) (uint64, []byte, error) {
 	if len(src) < 8 {
 		return 0, src, ErrShortKey
@@ -58,12 +58,12 @@ func ConsumeUint64(src []byte, desc bool) (uint64, []byte, error) {
 	return v, src[8:], nil
 }
 
-// AppendInt64 inverteix el bit de signe perquè els negatius ordenin abans.
+// AppendInt64 flips the sign bit so that negative numbers sort first.
 func AppendInt64(dst []byte, v int64, desc bool) []byte {
 	return AppendUint64(dst, uint64(v)^signBit, desc)
 }
 
-// ConsumeInt64 llegeix un int64 del principi de src.
+// ConsumeInt64 reads an int64 from the start of src.
 func ConsumeInt64(src []byte, desc bool) (int64, []byte, error) {
 	u, rest, err := ConsumeUint64(src, desc)
 	if err != nil {
@@ -74,10 +74,9 @@ func ConsumeInt64(src []byte, desc bool) (int64, []byte, error) {
 
 // ---- float64 ----
 
-// AppendFloat64 usa la transformació IEEE habitual: si el signe és negatiu
-// s'inverteixen tots els bits; si no, només el bit de signe.
-// -0 es codifica igual que +0. Tots els NaN es codifiquen igual i ordenen
-// després de +Inf.
+// AppendFloat64 uses the usual IEEE transformation: if the sign is negative,
+// all the bits are flipped; otherwise, only the sign bit. -0 is encoded like
+// +0. All NaNs are encoded the same and sort after +Inf.
 func AppendFloat64(dst []byte, v float64, desc bool) []byte {
 	var bits uint64
 	switch {
@@ -96,7 +95,7 @@ func AppendFloat64(dst []byte, v float64, desc bool) []byte {
 	return AppendUint64(dst, bits, desc)
 }
 
-// ConsumeFloat64 llegeix un float64 del principi de src.
+// ConsumeFloat64 reads a float64 from the start of src.
 func ConsumeFloat64(src []byte, desc bool) (float64, []byte, error) {
 	bits, rest, err := ConsumeUint64(src, desc)
 	if err != nil {
@@ -112,7 +111,7 @@ func ConsumeFloat64(src []byte, desc bool) (float64, []byte, error) {
 
 // ---- bool ----
 
-// AppendBool codifica false < true.
+// AppendBool encodes false < true.
 func AppendBool(dst []byte, v bool, desc bool) []byte {
 	var b byte
 	if v {
@@ -124,7 +123,7 @@ func AppendBool(dst []byte, v bool, desc bool) []byte {
 	return append(dst, b)
 }
 
-// ConsumeBool llegeix un bool del principi de src.
+// ConsumeBool reads a bool from the start of src.
 func ConsumeBool(src []byte, desc bool) (bool, []byte, error) {
 	if len(src) < 1 {
 		return false, src, ErrShortKey
@@ -144,7 +143,7 @@ func ConsumeBool(src []byte, desc bool) (bool, []byte, error) {
 
 // ---- bytes / string ----
 
-// AppendBytes afegeix v amb escapament de zeros i terminador.
+// AppendBytes appends v with its zeros escaped and a terminator.
 func AppendBytes(dst []byte, v []byte, desc bool) []byte {
 	start := len(dst)
 	for _, c := range v {
@@ -161,7 +160,7 @@ func AppendBytes(dst []byte, v []byte, desc bool) []byte {
 	return dst
 }
 
-// AppendString és AppendBytes per a strings.
+// AppendString is AppendBytes for strings.
 func AppendString(dst []byte, v string, desc bool) []byte {
 	start := len(dst)
 	for i := 0; i < len(v); i++ {
@@ -178,8 +177,8 @@ func AppendString(dst []byte, v string, desc bool) []byte {
 	return dst
 }
 
-// ConsumeBytes llegeix un valor de bytes del principi de src. El resultat
-// és una còpia nova (no comparteix memòria amb src).
+// ConsumeBytes reads a bytes value from the start of src. The result is a new
+// copy (it shares no memory with src).
 func ConsumeBytes(src []byte, desc bool) ([]byte, []byte, error) {
 	at := func(i int) byte {
 		if desc {
@@ -213,7 +212,7 @@ func ConsumeBytes(src []byte, desc bool) ([]byte, []byte, error) {
 	}
 }
 
-// ConsumeString llegeix un string del principi de src.
+// ConsumeString reads a string from the start of src.
 func ConsumeString(src []byte, desc bool) (string, []byte, error) {
 	b, rest, err := ConsumeBytes(src, desc)
 	if err != nil {
@@ -222,10 +221,10 @@ func ConsumeString(src []byte, desc bool) (string, []byte, error) {
 	return string(b), rest, nil
 }
 
-// PrefixEnd retorna la clau més petita que és estrictament major que totes
-// les claus que comencen per prefix. Serveix com a límit superior exclusiu
-// en un recorregut per prefix. Retorna nil si no existeix (prefix buit o
-// tot 0xFF), que s'ha d'interpretar com "sense límit".
+// PrefixEnd returns the smallest key that is strictly greater than all the keys
+// starting with prefix. It is the exclusive upper bound of a scan by prefix. It
+// returns nil if there is none (an empty prefix, or all 0xFF), which means "no
+// limit".
 func PrefixEnd(prefix []byte) []byte {
 	for i := len(prefix) - 1; i >= 0; i-- {
 		if prefix[i] != 0xFF {

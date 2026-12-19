@@ -46,45 +46,45 @@ func TestSpill(t *testing.T) {
 	}
 	check(tx.Spill())
 	if !tx.IsDirty(a) || !tx.IsDirty(b) {
-		t.Fatal("encara hi cabien")
+		t.Fatal("there was still room for them")
 	}
 	c := mustAlloc(t, tx, 3)
 	check(tx.Spill())
 	if len(tx.dirty) != 0 || tx.IsDirty(a) || tx.IsDirty(b) || tx.IsDirty(c) {
-		t.Fatal("no s'han escrit totes")
+		t.Fatal("not all of them were written")
 	}
 	for id, v := range map[PageID]byte{a: 1, b: 2, c: 3} {
 		p.cache.clear()
 		got, err := tx.Read(id)
 		check(err)
 		if !bytes.Equal(got[PageHeader:], filled(len(got)-PageHeader, v)) {
-			t.Fatalf("pàgina %d incorrecta", id)
+			t.Fatalf("wrong page %d", id)
 		}
 	}
 
-	// Una pàgina ja escrita i alliberada es reutilitza dins la mateixa transacció.
+	// A page that was written and then freed is reused within the same transaction.
 	check(tx.Free(b))
 	if err := tx.Free(b); !errors.Is(err, ErrDoubleFree) {
 		t.Fatal(err)
 	}
 	if again := mustAlloc(t, tx, 4); again != b || !tx.IsDirty(b) {
-		t.Fatalf("s'ha donat la pàgina %d i no la %d", again, b)
+		t.Fatalf("got page %d instead of %d", again, b)
 	}
 	check(tx.SetRoot(a))
 	check(tx.Commit())
 	if st := p.Stats(); st.FreePages+st.PendingPages != 0 || st.NumPages != 5 {
-		t.Fatalf("pàgines perdudes: %+v", st)
+		t.Fatalf("lost pages: %+v", st)
 	}
 	p.cache.clear()
 	r, err := p.BeginRead()
 	check(err)
 	defer r.Close()
 	if got, err := r.Read(b); err != nil || got[PageHeader] != 4 {
-		t.Fatal("s'ha perdut l'última versió", err)
+		t.Fatal("the last version was lost", err)
 	}
 }
 
-// Amb només pàgines ja escrites, sense canviar l'arrel, també s'ha de confirmar.
+// With only pages already written, and the same root, it must be committed too.
 func TestSpillOnly(t *testing.T) {
 	p, _ := spillPager(t, 1)
 	tx := mustBegin(t, p)
@@ -129,12 +129,12 @@ func TestSpillRollback(t *testing.T) {
 		}
 	}
 	if after := p.Stats(); after.NumPages != before.NumPages || after.FreePages+after.PendingPages != before.FreePages+before.PendingPages {
-		t.Fatalf("el Rollback no ho ha desfet tot: %+v, abans %+v", after, before)
+		t.Fatalf("the Rollback did not undo everything: %+v, before %+v", after, before)
 	}
 	if fi, err := os.Stat(p.f.Name()); err != nil || fi.Size() != int64(before.NumPages)*512 {
-		t.Fatal("el Rollback no ha retallat el fitxer", fi.Size(), err)
+		t.Fatal("the Rollback did not trim the file", fi.Size(), err)
 	}
-	// Com si un altre procés hagués mort a mitja transacció.
+	// As if another process had died in the middle of a transaction.
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -145,9 +145,9 @@ func TestSpillRollback(t *testing.T) {
 	p.fileSize = 100 * 512
 	must(mustBegin(t, p).Rollback())
 	if fi, err := os.Stat(p.f.Name()); err != nil || fi.Size() != int64(before.NumPages)*512 {
-		t.Fatal("BeginWrite no ha retallat el fitxer", fi.Size(), err)
+		t.Fatal("BeginWrite did not trim the file", fi.Size(), err)
 	}
-	// Una pàgina que ha quedat a la cache es torna a fer servir amb un altre contingut.
+	// A page left in the cache is used again with different content.
 	tx = mustBegin(t, p)
 	id := mustAlloc(t, tx, 7)
 	if err := tx.Commit(); err != nil {
@@ -156,7 +156,7 @@ func TestSpillRollback(t *testing.T) {
 	r2, _ := p.BeginRead()
 	defer r2.Close()
 	if got, err := r2.Read(id); err != nil || got[PageHeader] != 7 {
-		t.Fatal("s'ha llegit contingut d'una transacció descartada", err)
+		t.Fatal("content of a discarded transaction was read", err)
 	}
 }
 
@@ -165,19 +165,19 @@ func TestSpillError(t *testing.T) {
 	tx := mustBegin(t, p)
 	mustAlloc(t, tx, 1)
 	mustAlloc(t, tx, 2)
-	p.durable = 0 // que no falli la meta: deixaria el Pager inservible
+	p.durable = 0 // so that the meta does not fail: it would make the Pager unusable
 	d.fail = true
 	if err := tx.Spill(); !errors.Is(err, errIO) {
 		t.Fatal(err)
 	}
 	d.fail = false
 	if err := tx.Spill(); !errors.Is(err, errIO) {
-		t.Fatal("l'error s'ha oblidat", err)
+		t.Fatal("the error was forgotten", err)
 	}
 	if err := tx.Commit(); !errors.Is(err, errIO) {
-		t.Fatal("s'ha confirmat una transacció fallida", err)
+		t.Fatal("a failed transaction was committed", err)
 	}
-	tx = mustBegin(t, p) // però es pot continuar
+	tx = mustBegin(t, p) // but it is possible to go on
 	mustAlloc(t, tx, 1)
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)

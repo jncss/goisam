@@ -1,0 +1,229 @@
+# 7. The file
+
+**English** · [Català](../ca/07-file.md) · [Español](../es/07-file.md)
+
+The whole database is in a single file. The name and the extension are up to you.
+
+## Opening and closing
+
+```go
+db, err := goisam.Open("data.db", nil)
+if err != nil {
+	return err
+}
+defer db.Close()
+```
+
+Open it once when the program starts. Opening and closing it for each operation is much
+slower.
+
+If the program ends without calling `Close`, or is cut short, nothing happens: the file
+stays as it was at the last commit, and no recovery is needed.
+
+## Options
+
+```go
+db, err := goisam.Open("data.db", &goisam.Options{
+	MustExist:   true,
+	BusyTimeout: time.Minute,
+})
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `MustExist` | `false` | Gives an error if the file does not exist, instead of creating it |
+| `Shared` | `false` | Lets other processes open it at the same time |
+| `BusyTimeout` | 30 s | How long an `Update` waits for another one to finish (negative = no limit) |
+| `CachePages` | 2048 | Pages kept in memory: with 4 kB pages, 8 MB |
+| `TxPages` | 64 MB | Modified pages that an `Update` keeps in memory before it starts writing them |
+| `FileMode` | `0600` | Permissions when creating it |
+| `PageSize` | 4096 | Page size when creating it. It rarely needs to be touched |
+| `NoSync` | `false` | Does not wait for the disk. Only for [tests](09-recipes.md#tests) |
+
+With `NoSync`, a power cut can damage the whole file, not just lose the last changes.
+
+## Several processes
+
+Normally, if another process has the file open, `Open` gives `ErrLocked`. For several
+processes to share it, **all** of them must open it with `Shared`:
+
+```go
+db, err := goisam.Open("data.db", &goisam.Options{Shared: true})
+```
+
+Everything works the same as with several goroutines: one process writes at a time, and those
+that read wait for nobody. If a process dies in the middle of a write, the others go on from
+the last commit.
+
+- For now it is only available on Linux. Elsewhere, `Open` gives `ErrNoShared`.
+- All the processes must be on the same machine. It does not work on network drives.
+- A file `data.db-readers` shows up. Do not delete it while any process has the database open.
+- Each transaction costs a few more microseconds.
+
+## Backups
+
+```go
+name, err := db.Backup("backups", 30)
+if err != nil {
+	return err
+}
+fmt.Println("backup made:", name) // backups/data-20261231-235959Z.db
+```
+
+`Backup` makes a copy in the folder, **checks all of it** and leaves only the 30 newest ones.
+With a 0 it deletes none. It does not stop writes, and the copy is from the moment of the call.
+With a 2 GB file it takes between one and two minutes.
+
+- The folder must exist. It is not created because, if it were on a disk that is not mounted,
+  the backups would end up somewhere else without warning.
+- The date in the name is in UTC.
+- If the backup fails, nothing of it is left and the old ones are not touched. If the error is
+  `ErrCorrupt`, most likely it is the original that is damaged: do not delete any backup.
+- It only deletes files with the name of this database. If you have two with the same name, put
+  them in different folders.
+- A backup on the same disk is useless if the disk breaks.
+
+To make one every day, the [shop example](../../examples/shop/main.go) does it with the
+function `makeBackups`. There is also the command `goisam backup data.db backups 30`, to put in
+`cron`, but **if the program is running it only works if it opens the file with `Shared`**.
+
+`db.CopyTo(name)` only makes the copy, with the name you want and without checking it. It never
+overwrites any file.
+
+**Do not copy the file with `cp` while a program is writing to it**: the copy could come out
+mixed up.
+
+### Restoring
+
+A backup is a normal database, which can be opened and queried. To go back to it, stop all the
+programs that use the file and then:
+
+```
+mv data.db data-broken.db
+cp backups/data-20261231-235959Z.db data.db
+goisam check data.db
+```
+
+## Space
+
+The file does not shrink when you delete records: the space is reused. To recover it, make a
+compact copy with `CopyTo` or with `goisam compact`, and replace the original with the program
+stopped.
+
+## The `goisam` tool
+
+```
+go install github.com/jncss/goisam/cmd/goisam@latest
+```
+
+| Command | What it does |
+|---|---|
+| `goisam show data.db` | Shows the tables: fields, indexes and how many records |
+| `goisam show data.db clients` | Shows the records of a table, in columns |
+| `goisam check data.db` | Checks the whole file |
+| `goisam dump data.db` | Writes all the tables as JSON, one record per line |
+| `goisam dump data.db clients` | Only one table |
+| `goisam load new.db data.json` | Loads what `dump` has written |
+| `goisam compact data.db new.db` | Makes a copy without free space |
+| `goisam backup data.db backups 30` | Makes a [backup](#backups) and keeps the 30 newest ones |
+
+### Looking at the data
+
+```
+$ goisam show data.db clients city=Vic
+id  name         email              city
+──  ───────────  ─────────────────  ────
+ 1  Anna Puig    anna@example.com   Vic
+ 3  Marta Serra  marta@example.com  Vic
+
+2 records
+```
+
+| To see | |
+|---|---|
+| The last five invoices, with a readable date | `goisam show data.db invoices -r -n 5 -t date` |
+| Those of one day | `goisam show data.db invoices -t date date~2026-12-31` |
+| A whole record, without shortening anything | `goisam show data.db clients id=2` |
+| Those that contain a text, ignoring accents and case | `goisam show data.db clients name~puig` |
+| Those without an email | `goisam show data.db clients email=NULL` |
+| All of them, sorted by an index | `goisam show data.db clients -i name -n 0` |
+
+- Unless told otherwise, it shows 20.
+- `field=value` uses an index if there is one that begins with the field. `field~text` has to
+  look at all the records.
+- If a value has spaces, put it in quotes: `"name=Anna Puig"`.
+- Dates are stored as numbers, and the tool does not know which fields are dates: that is what
+  `-t` is for. They are shown in UTC.
+- It only reads. Like the other commands, if a program has the file open it only works if it
+  opened it with `Shared`.
+
+To process the data with another program, use `dump`.
+
+### Exporting and importing
+
+`load` creates the file and the missing tables. If a table is already there, it must have the
+same definition, and the records are added to it. If there is any error, it tells the line and
+loads nothing.
+
+To check the file from a program there is `db.Check()`.
+
+## Speed
+
+Each commit waits until the data is really on disk, and that costs a few milliseconds. Everything
+else costs microseconds. Therefore, **group your writes**:
+
+| Operation | Records per second |
+|---|---|
+| Insert, 1 per commit | 370 |
+| Insert, 100 per commit | 30,000 |
+| Insert, 200,000 in one commit | 440,000 |
+| Random `Get` | 180,000 |
+| Walk the whole table | 2,800,000 |
+
+Measured with an NVMe SSD, small records and one index. To repeat it on your disk:
+`TMPDIR=$HOME go test -run xxx -bench Disk .`
+
+More advice:
+
+- To load millions of records, commit every 10,000 or so: a very large transaction leaves
+  everybody else waiting to write.
+- Many reads in a row go better within a single `View`.
+- Each index makes writes slower. Do not add those you do not use.
+- Inserting in primary key order, as happens with `serial`, is faster and takes less space.
+
+## Large files
+
+Measured with clients, invoices and lines, four indexes and writing about 10,000 records per
+commit:
+
+| | 5 million records | 25 million |
+|---|---|---|
+| File size | 0.4 GB | 2 GB |
+| Insert, per record, at the end | 8 µs | 16 µs |
+| Random `Get` | 9 µs | 15 µs |
+| Find the 10 invoices of a client | 26 µs | 33 µs |
+| Change a record, with its commit | 5 ms | 10 ms |
+| Add an index to 4 and to 20 million lines | 3 s | 17 s |
+| `Check` | 9 s | 65 s |
+| `CopyTo` | 4 s | 19 s |
+
+These reads come mostly from the memory of the operating system. If the file does not fit there,
+the disk access has to be added.
+
+- **Memory does not depend on the file.** With 25 million records, the program uses about 50 MB.
+  A very large `Update` does not use more: once it has modified `TxPages` pages, it writes them to
+  the file as it goes, and they are not seen until it is committed. Adding an index to 20 million
+  records needed 240 MB.
+- **Very large deletions do need it**, because everything that must go has to be known before
+  starting: 500 MB for 2.5 million records. With less memory, do it in chunks, for example with
+  `From` and `To`. It is slower, and if it is cut halfway, the chunks already done stay deleted.
+- If you have memory to spare, raising `TxPages` can make very large `Update` calls faster.
+- Add the indexes from the start, if you already know that you will want them.
+- The file never shrinks: deleted space is reused. With a lot of free space, each commit is
+  slower; `goisam compact` fixes it.
+- Raising `CachePages` hardly helps, because the operating system already keeps the file in
+  memory.
+
+To repeat it: `GOISAM_VOLUME=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .`
+
+Next: [Errors and limits](08-errors.md).

@@ -11,26 +11,26 @@ import (
 	"github.com/jncss/goisam/record"
 )
 
-// Table és una taula oberta dins d'una transacció. Un registre és un []any amb
-// un valor per camp, en l'ordre de la definició; NULL és nil. S'accepten els
-// mateixos tipus que a keyenc.Spec.Encode, i en llegir es retornen els canònics
-// (int64, uint64, float64, string, []byte i bool).
+// Table is a table opened within a transaction. A record is a []any with one
+// value per field, in the order of the definition; NULL is nil. The same types
+// as in keyenc.Spec.Encode are accepted, and reading returns the canonical ones
+// (int64, uint64, float64, string, []byte and bool).
 type Table struct {
 	tx      *Tx
 	meta    tableMeta
 	primary *btree.Tree
 	indexes []*index
 	dropped bool
-	serial  int64 // últim valor del camp Serial; meta.Serial és el desat
+	serial  int64 // last value of the Serial field; meta.Serial is the saved one
 
-	// Derivats de meta per setMeta. Les posicions són dins d'un registre.
-	live     []int // posició a meta.Fields de cada camp viu
+	// Derived from meta by setMeta. The positions are within a record.
+	live     []int // position in meta.Fields of each live field
 	columns  []string
 	layout   *record.Layout
 	pk       keySpec
 	decoders map[uint16]*decoder
 
-	serialPos int // -1 si no n'hi ha
+	serialPos int // -1 if there is none
 	refs      []ref
 }
 
@@ -39,10 +39,10 @@ type index struct {
 	unique bool
 	tree   *btree.Tree
 	cols   keySpec
-	full   keyenc.Spec // cols seguides de la clau primària
+	full   keyenc.Spec // cols followed by the primary key
 }
 
-// keySpec és una clau formada per camps d'un registre.
+// keySpec is a key made of fields of a record.
 type keySpec struct {
 	spec keyenc.Spec
 	pos  []int
@@ -60,20 +60,20 @@ func (k keySpec) hasNull(row []any) bool {
 	return slices.ContainsFunc(k.pos, func(p int) bool { return row[p] == nil })
 }
 
-// decoder converteix registres d'una versió antiga a l'esquema actual.
+// decoder converts records of an old version to the current schema.
 type decoder struct {
 	layout *record.Layout
-	src    []int // per cada camp actual, la posició al layout; -1 = defs
+	src    []int // for each current field, its position in the layout; -1 = defs
 	defs   []any
 }
 
-// setMeta adopta una definició vàlida. t.indexes ja ha de tenir tants elements
-// com m.Indexes.
+// setMeta adopts a valid definition. t.indexes must already have as many
+// elements as m.Indexes.
 func (t *Table) setMeta(m tableMeta) error {
 	t.meta = m
 	t.live, t.columns, t.refs = nil, nil, nil
 	t.serialPos = -1
-	pos := make([]int, len(m.Fields)) // posició dins del registre
+	pos := make([]int, len(m.Fields)) // position within the record
 	for i, f := range m.Fields {
 		if f.Dropped == 0 {
 			pos[i] = len(t.live)
@@ -115,7 +115,7 @@ func (t *Table) decoder(version uint16) (*decoder, error) {
 		return d, nil
 	}
 	if version == 0 || version > t.meta.Version {
-		return nil, fmt.Errorf("%w: registre amb la versió d'esquema %d", ErrCorrupt, version)
+		return nil, fmt.Errorf("%w: record with schema version %d", ErrCorrupt, version)
 	}
 	var types []record.Type
 	at := map[int]int{}
@@ -165,16 +165,16 @@ func (t *Table) decode(rec []byte) ([]any, error) {
 	return row, nil
 }
 
-// Columns retorna els noms dels camps en l'ordre dels registres. No s'ha de
-// modificar.
+// Columns returns the names of the fields in the order of the records. It must
+// not be modified.
 func (t *Table) Columns() []string { return t.columns }
 
-// Def retorna la definició actual.
+// Def returns the current definition.
 func (t *Table) Def() (Def, error) { return t.meta.def() }
 
 func (t *Table) usable() error {
 	if t.dropped {
-		return fmt.Errorf("%w: %q s'ha esborrat", ErrNoTable, t.meta.Name)
+		return fmt.Errorf("%w: %q has been dropped", ErrNoTable, t.meta.Name)
 	}
 	return t.tx.err
 }
@@ -186,8 +186,9 @@ func (t *Table) writable() error {
 	return t.usable()
 }
 
-// changed indica si cal tornar a desar la definició. El comptador es mira a
-// part: si l'arrel ja era d'aquesta transacció, inserir no la canvia.
+// changed tells whether the definition has to be saved again. The counter is
+// checked separately: if the root already belonged to this transaction,
+// inserting does not change it.
 func (t *Table) changed() bool {
 	if t.meta.Root != t.primary.Root() || t.meta.Serial != t.serial {
 		return true
@@ -200,7 +201,7 @@ func (t *Table) changed() bool {
 	return false
 }
 
-// save escriu la definició, amb les arrels actuals, al catàleg.
+// save writes the definition, with the current roots, to the catalog.
 func (t *Table) save() error {
 	t.meta.Root, t.meta.Serial = t.primary.Root(), t.serial
 	for i, ix := range t.indexes {
@@ -213,24 +214,24 @@ func (t *Table) save() error {
 	return t.tx.fail(err)
 }
 
-// pageKey comprova que una clau hi càpiga amb aquesta mida de pàgina.
+// pageKey checks that a key fits with this page size.
 func (t *Table) pageKey(key []byte, what string) error {
 	if m := btree.MaxKey(t.tx.r.PageSize()); len(key) > m {
-		return fmt.Errorf("%w: %s fa %d bytes (màxim %d)", btree.ErrKeyTooLarge, what, len(key), m)
+		return fmt.Errorf("%w: %s is %d bytes long (maximum %d)", btree.ErrKeyTooLarge, what, len(key), m)
 	}
 	return nil
 }
 
-// encodePK codifica la clau primària d'un registre que es busca.
+// encodePK encodes the primary key of a record being looked up.
 func (t *Table) encodePK(vals []any) ([]byte, error) {
 	if len(vals) != len(t.pk.spec) {
-		return nil, fmt.Errorf("%w: la clau primària té %d camps i s'han donat %d valors", ErrBadRow, len(t.pk.spec), len(vals))
+		return nil, fmt.Errorf("%w: the primary key has %d fields and %d values were given", ErrBadRow, len(t.pk.spec), len(vals))
 	}
 	return t.pk.spec.EncodeSearch(nil, vals...)
 }
 
-// entry retorna l'entrada d'índex d'un registre i quants bytes en són els
-// camps indexats.
+// entry returns the index entry of a record and how many of its bytes are the
+// indexed fields.
 func (t *Table) entry(ix *index, row []any, pk []byte) ([]byte, int, error) {
 	k, err := ix.cols.encode(row)
 	if err != nil {
@@ -238,10 +239,10 @@ func (t *Table) entry(ix *index, row []any, pk []byte) ([]byte, int, error) {
 	}
 	n := len(k)
 	k = append(k, pk...)
-	return k, n, t.pageKey(k, fmt.Sprintf("l'entrada de l'índex %q", ix.name))
+	return k, n, t.pageKey(k, fmt.Sprintf("the entry of index %q", ix.name))
 }
 
-// checkUnique comprova que cap altre registre tingui els mateixos valors.
+// checkUnique checks that no other record has the same values.
 func (t *Table) checkUnique(ix *index, row []any, entry []byte, n int) error {
 	if !ix.unique || ix.cols.hasNull(row) {
 		return nil
@@ -253,7 +254,7 @@ func (t *Table) checkUnique(ix *index, row []any, entry []byte, n int) error {
 	return err
 }
 
-// taken diu si hi ha alguna altra entrada amb els n primers bytes iguals.
+// taken tells whether there is some other entry with the same first n bytes.
 func (ix *index) taken(entry []byte, n int) (bool, error) {
 	c := ix.tree.Cursor()
 	for ok := c.Seek(entry[:n]); ok && bytes.HasPrefix(c.Key(), entry[:n]); ok = c.Next() {
@@ -264,7 +265,7 @@ func (ix *index) taken(entry []byte, n int) (bool, error) {
 	return false, c.Err()
 }
 
-// Get retorna el registre amb aquesta clau primària, o ErrNotFound.
+// Get returns the record with this primary key, or ErrNotFound.
 func (t *Table) Get(pk ...any) ([]any, error) {
 	if err := t.usable(); err != nil {
 		return nil, err
@@ -291,12 +292,12 @@ const (
 	modeUpsert
 )
 
-// Insert afegeix un registre. Retorna ErrDuplicate si la clau primària o la
-// d'un índex únic ja hi són.
+// Insert adds a record. It returns ErrDuplicate if its primary key or that of a
+// unique index is already there.
 func (t *Table) Insert(row ...any) error { return t.write(row, modeInsert) }
 
-// InsertSerial és com Insert i retorna el valor que ha quedat al camp Serial.
-// Si la taula no en té cap, retorna ErrNoSerial.
+// InsertSerial is like Insert and returns the value that the Serial field got.
+// If the table has none, it returns ErrNoSerial.
 func (t *Table) InsertSerial(row ...any) (int64, error) {
 	if t.serialPos < 0 {
 		return 0, ErrNoSerial
@@ -311,8 +312,8 @@ func (t *Table) InsertSerial(row ...any) (int64, error) {
 	return serialValue(row[t.serialPos]), nil
 }
 
-// assignSerial retorna row amb el valor següent al camp Serial si hi ha nil. El
-// comptador no avança fins que el registre s'ha escrit.
+// assignSerial returns row with the next value in the Serial field if it holds
+// nil. The counter does not move forward until the record has been written.
 func (t *Table) assignSerial(row []any) ([]any, error) {
 	p := t.serialPos
 	if p < 0 || p >= len(row) || row[p] != nil {
@@ -321,16 +322,16 @@ func (t *Table) assignSerial(row []any) ([]any, error) {
 	if t.serial == math.MaxInt64 {
 		return nil, ErrSerialFull
 	}
-	row = slices.Clone(row) // el slice és del cridant
+	row = slices.Clone(row) // the slice belongs to the caller
 	row[p] = t.serial + 1
 	return row, nil
 }
 
-// LastSerial retorna l'últim valor del camp Serial, o 0 si no n'hi ha cap.
+// LastSerial returns the last value of the Serial field, or 0 if there is none.
 func (t *Table) LastSerial() int64 { return t.serial }
 
-// AdvanceSerial fa que la numeració del camp Serial continuï després de n. Si ja
-// ha passat de n, no fa res: no torna mai enrere.
+// AdvanceSerial makes the numbering of the Serial field go on after n. If it is
+// already past n, it does nothing: it never goes back.
 func (t *Table) AdvanceSerial(n int64) error {
 	if err := t.writable(); err != nil {
 		return err
@@ -342,18 +343,18 @@ func (t *Table) AdvanceSerial(n int64) error {
 	return nil
 }
 
-// serialValue converteix un valor que ja s'ha comprovat que és Int64.
+// serialValue converts a value already known to be Int64.
 func serialValue(v any) int64 {
 	n, _ := keyenc.Int64.Normalize(v)
 	return n.(int64)
 }
 
-// Update substitueix el registre amb la mateixa clau primària, o retorna
-// ErrNotFound. Per canviar la clau primària cal esborrar i inserir.
+// Update replaces the record with the same primary key, or returns ErrNotFound.
+// To change the primary key, the record has to be deleted and inserted.
 func (t *Table) Update(row ...any) error { return t.write(row, modeUpdate) }
 
-// Upsert insereix el registre o substitueix el que tingui la mateixa clau
-// primària. Un nil al camp Serial demana un valor nou, com a Insert.
+// Upsert inserts the record or replaces the one with the same primary key. A
+// nil in the Serial field asks for a new value, as in Insert.
 func (t *Table) Upsert(row ...any) error { return t.write(row, modeUpsert) }
 
 func (t *Table) write(row []any, mode writeMode) error {
@@ -371,11 +372,11 @@ func (t *Table) write(row []any, mode writeMode) error {
 		return fmt.Errorf("%w: %w", ErrBadRow, err)
 	}
 	if len(rec) > btree.MaxValue {
-		return fmt.Errorf("%w: el registre fa %d bytes (màxim %d)", btree.ErrValueTooLarge, len(rec), btree.MaxValue)
+		return fmt.Errorf("%w: the record is %d bytes long (maximum %d)", btree.ErrValueTooLarge, len(rec), btree.MaxValue)
 	}
 	pk, err := t.pk.encode(row)
 	if err == nil {
-		err = t.pageKey(pk, "la clau primària")
+		err = t.pageKey(pk, "the primary key")
 	}
 	if err != nil {
 		return err
@@ -396,7 +397,7 @@ func (t *Table) write(row []any, mode writeMode) error {
 		}
 	}
 
-	// Primer es comprova tot; després es modifica.
+	// First everything is checked; then it is modified.
 	type change struct {
 		ix       *index
 		old, new []byte
@@ -449,19 +450,20 @@ func (t *Table) write(row []any, mode writeMode) error {
 func (t *Table) removeEntry(ix *index, entry []byte) error {
 	found, err := ix.tree.Delete(entry)
 	if err == nil && !found {
-		err = fmt.Errorf("%w: falta una entrada a l'índex %q", ErrCorrupt, ix.name)
+		err = fmt.Errorf("%w: an entry is missing from index %q", ErrCorrupt, ix.name)
 	}
 	return t.tx.fail(err)
 }
 
-// Delete esborra el registre amb aquesta clau primària, o retorna ErrNotFound.
-// També esborra els que hi fan referència amb Field.Cascade, i els que en fan a
-// aquests. Si n'hi fa algun altre, retorna ErrInUse i no esborra res.
+// Delete deletes the record with this primary key, or returns ErrNotFound. It
+// also deletes those that refer to it with Field.Cascade, and those that refer
+// to these. If any other one refers to it, it returns ErrInUse and deletes
+// nothing.
 func (t *Table) Delete(pk ...any) error { return t.DeleteAll(pk) }
 
-// DeleteAll esborra alhora els registres amb aquestes claus primàries, o cap si hi
-// ha un error. És com Delete amb cadascun, però poden fer referència els uns als
-// altres, en qualsevol ordre.
+// DeleteAll deletes the records with these primary keys at once, or none if
+// there is an error. It is like Delete with each of them, but they can refer to
+// each other, in any order.
 func (t *Table) DeleteAll(pks ...[]any) error {
 	if err := t.writable(); err != nil {
 		return err
@@ -478,7 +480,7 @@ func (t *Table) DeleteAll(pks ...[]any) error {
 	return nil
 }
 
-// remove esborra un registre i les seves entrades d'índex.
+// remove deletes a record and its index entries.
 func (id recordID) remove() error {
 	t, pk := id.t, []byte(id.pk)
 	if len(t.indexes) > 0 {
@@ -503,14 +505,14 @@ func (id recordID) remove() error {
 	return err
 }
 
-// ---------------------------------------------------------------- esquema
+// ---------------------------------------------------------------- schema
 
 func (t *Table) index(name string) int {
 	return slices.IndexFunc(t.indexes, func(ix *index) bool { return ix.name == name })
 }
 
-// alter valida la definició nova, l'adopta i la desa. Si no és vàlida, la
-// taula queda com estava.
+// alter validates the new definition, adopts it and saves it. If it is not
+// valid, the table stays as it was.
 func (t *Table) alter(m tableMeta) error {
 	if err := m.validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrSchema, err)
@@ -522,8 +524,9 @@ func (t *Table) alter(m tableMeta) error {
 	return t.save()
 }
 
-// AddIndex crea un índex i l'omple amb els registres existents. Si hi ha
-// duplicats en un de Unique, retorna ErrDuplicate i la taula queda igual.
+// AddIndex creates an index and fills it with the existing records. If there
+// are duplicates in a Unique one, it returns ErrDuplicate and the table stays
+// the same.
 func (t *Table) AddIndex(d Index) error {
 	if err := t.writable(); err != nil {
 		return err
@@ -547,8 +550,8 @@ func (t *Table) AddIndex(d Index) error {
 		return t.tx.fail(err)
 	}
 	if err := t.fill(ix); err != nil {
-		// Es desfà. Si l'arbre ha fallat a mitges Drop ho detecta, i llavors
-		// la transacció ja no serveix.
+		// It is undone. If the tree failed halfway Drop detects it, and then the
+		// transaction is no longer usable.
 		t.indexes = t.indexes[:len(t.indexes)-1]
 		if e := ix.tree.Drop(); e != nil {
 			t.tx.fail(e)
@@ -561,16 +564,16 @@ func (t *Table) AddIndex(d Index) error {
 	return t.save()
 }
 
-// fillBatch són els bytes d'entrades que fill ordena en memòria, aproximadament.
+// fillBatch is roughly how many bytes of entries fill sorts in memory.
 var fillBatch = 32 << 20
 
-// fill omple un índex nou. Les entrades surten en l'ordre de la clau primària, que
-// a l'índex és qualsevol: posades així, cada una aniria a parar a una altra pàgina.
-// Per això s'insereixen ordenades, a trossos.
+// fill fills a new index. The entries come out in the order of the primary key,
+// which in the index can be any order: inserted like that, each one would end
+// up in a different page. That is why they are inserted sorted, in batches.
 func (t *Table) fill(ix *index) error {
 	type item struct {
 		entry []byte
-		n     int // bytes que no es poden repetir; 0 = cap
+		n     int // bytes that cannot be repeated; 0 = none
 	}
 	var batch []item
 	size := 0
@@ -616,7 +619,7 @@ func (t *Table) fill(ix *index) error {
 			n = 0
 		}
 		batch = append(batch, item{entry, n})
-		if size += cap(entry) + 32; size >= fillBatch { // 32: l'item
+		if size += cap(entry) + 32; size >= fillBatch { // 32: the item
 			if err := flush(); err != nil {
 				return err
 			}
@@ -628,7 +631,7 @@ func (t *Table) fill(ix *index) error {
 	return flush()
 }
 
-// DropIndex esborra un índex. Si un camp amb Ref el necessita, retorna ErrSchema.
+// DropIndex drops an index. If a field with Ref needs it, it returns ErrSchema.
 func (t *Table) DropIndex(name string) error {
 	if err := t.writable(); err != nil {
 		return err
@@ -639,7 +642,7 @@ func (t *Table) DropIndex(name string) error {
 	}
 	m := t.meta.clone()
 	m.Indexes = slices.Delete(m.Indexes, i, i+1)
-	if err := m.validate(); err != nil { // abans de tocar res
+	if err := m.validate(); err != nil { // before touching anything
 		return fmt.Errorf("%w: %w", ErrSchema, err)
 	}
 	if err := t.indexes[i].tree.Drop(); err != nil {
@@ -649,8 +652,9 @@ func (t *Table) DropIndex(name string) error {
 	return t.alter(m)
 }
 
-// AddField afegeix un camp al final. No reescriu cap registre: els existents
-// prenen el valor Default, que és obligatori si el camp no és Nullable.
+// AddField adds a field at the end. It does not rewrite any record: the
+// existing ones take the Default value, which is mandatory if the field is not
+// Nullable.
 func (t *Table) AddField(f Field) error {
 	if err := t.writable(); err != nil {
 		return err
@@ -667,8 +671,8 @@ func (t *Table) AddField(f Field) error {
 	return t.alter(m)
 }
 
-// DropField treu un camp que no sigui de cap clau. No reescriu cap registre:
-// els bytes antics hi queden fins que el registre es torna a escriure.
+// DropField removes a field that is not in any key. It does not rewrite any
+// record: the old bytes stay there until the record is written again.
 func (t *Table) DropField(name string) error {
 	if err := t.writable(); err != nil {
 		return err
@@ -676,7 +680,7 @@ func (t *Table) DropField(name string) error {
 	m := t.meta.clone()
 	i := m.field(name)
 	if i < 0 {
-		return fmt.Errorf("%w: no hi ha cap camp %q", ErrSchema, name)
+		return fmt.Errorf("%w: there is no field %q", ErrSchema, name)
 	}
 	if err := m.nextVersion(); err != nil {
 		return err

@@ -5,17 +5,17 @@ import (
 	"fmt"
 )
 
-// MaxKeySize és la mida màxima d'una clau codificada. Acotar-la permet
-// tenir un fan-out alt a les pàgines interiors del B+tree.
+// MaxKeySize is the maximum size of an encoded key. The limit keeps a high
+// fan-out in the interior pages of the B+tree.
 const MaxKeySize = 1024
 
 var (
-	ErrKeyTooLarge = errors.New("keyenc: clau massa gran")
-	ErrType        = errors.New("keyenc: tipus de valor incorrecte")
-	ErrTooManyVals = errors.New("keyenc: més valors que camps a la clau")
+	ErrKeyTooLarge = errors.New("keyenc: key too large")
+	ErrType        = errors.New("keyenc: wrong value type")
+	ErrTooManyVals = errors.New("keyenc: more values than fields in the key")
 )
 
-// Kind és el tipus d'un camp de clau.
+// Kind is the type of a key field.
 type Kind uint8
 
 const (
@@ -45,36 +45,35 @@ func (k Kind) String() string {
 	return fmt.Sprintf("kind(%d)", uint8(k))
 }
 
-// Field descriu una part d'una clau composta.
+// Field describes one part of a composite key.
 type Field struct {
 	Name string
 	Kind Kind
-	Desc bool // ordre descendent
+	Desc bool // descending order
 
-	// Nullable admet el valor nil (NULL). Cada valor porta llavors un byte de
-	// marca al davant, i NULL ordena abans que qualsevol altre valor (després,
-	// si Desc).
+	// Nullable accepts the nil value (NULL). Each value then has a marker byte in
+	// front, and NULL sorts before any other value (after, if Desc).
 	Nullable bool
 
-	// Text fa que un camp String es codifiqui simplificat amb Fold, i que no
-	// distingeixi majúscules ni accents. Decode retorna el text simplificat.
+	// Text makes a String field be encoded after simplifying it with Fold, so that
+	// case and accents are ignored. Decode returns the simplified text.
 	Text bool
 }
 
-// Marques dels camps Nullable (complementades si Desc).
+// Markers of Nullable fields (complemented if Desc).
 const (
 	markNull  = 0x00
 	markValue = 0x01
 )
 
-// Spec descriu una clau composta: una llista ordenada de camps.
+// Spec describes a composite key: an ordered list of fields.
 type Spec []Field
 
-// Encode afegeix a dst la codificació de vals segons l'especificació.
-// Es poden passar menys valors que camps: el resultat és llavors un prefix
-// de clau, útil per a Seek i per a recorreguts per prefix.
+// Encode appends to dst the encoding of vals according to the spec. There can
+// be fewer values than fields: the result is then a key prefix, useful for Seek
+// and for scans by prefix.
 //
-// Tipus acceptats per cada Kind:
+// Types accepted for each Kind:
 //
 //	Int64:   int, int8..int64
 //	Uint64:  uint, uint8..uint64
@@ -83,7 +82,7 @@ type Spec []Field
 //	Bytes:   []byte
 //	Bool:    bool
 //
-// Els camps Nullable accepten també nil.
+// Nullable fields also accept nil.
 func (s Spec) Encode(dst []byte, vals ...any) ([]byte, error) {
 	out, err := s.EncodeSearch(dst, vals...)
 	if err == nil && len(out)-len(dst) > MaxKeySize {
@@ -92,8 +91,9 @@ func (s Spec) Encode(dst []byte, vals ...any) ([]byte, error) {
 	return out, err
 }
 
-// EncodeSearch és com Encode, però sense límit de mida: la clau només serveix per
-// cercar. Així, un valor massa llarg per desar-lo no és cap error: no hi és, i prou.
+// EncodeSearch is like Encode, but without a size limit: the key is only used
+// to search. So a value that is too long to be stored is not an error: it is
+// just not found.
 func (s Spec) EncodeSearch(dst []byte, vals ...any) ([]byte, error) {
 	if len(vals) > len(s) {
 		return dst, ErrTooManyVals
@@ -104,31 +104,32 @@ func (s Spec) EncodeSearch(dst []byte, vals ...any) ([]byte, error) {
 		var ok bool
 		dst, ok = appendValue(dst, f, v)
 		if !ok {
-			return dst[:start], fmt.Errorf("%w: camp %q espera %s, rebut %T",
+			return dst[:start], fmt.Errorf("%w: field %q expects %s, got %T",
 				ErrType, f.Name, f.Kind, v)
 		}
 	}
 	return dst, nil
 }
 
-// EncodePrefix és com EncodeSearch, però l'últim valor és només el començament d'un camp
-// String: el resultat és prefix de les claus que hi comencen, i només d'aquestes.
-// Amb "" ho és de totes les que no tenen NULL en aquest camp.
+// EncodePrefix is like EncodeSearch, but the last value is only the beginning
+// of a String field: the result is a prefix of the keys that start with it, and
+// only of those. With "" it is a prefix of all the keys without NULL in that
+// field.
 func (s Spec) EncodePrefix(dst []byte, vals ...any) ([]byte, error) {
 	if n := len(vals); n > len(s) {
 		return dst, ErrTooManyVals
 	} else if n == 0 || s[n-1].Kind != String || vals[n-1] == nil {
-		return dst, fmt.Errorf("%w: un prefix ha de ser el començament d'un camp string", ErrType)
+		return dst, fmt.Errorf("%w: a prefix must be the beginning of a string field", ErrType)
 	}
 	dst, err := s.EncodeSearch(dst, vals...)
 	if err != nil {
 		return dst, err
 	}
-	return dst[:len(dst)-2], nil // sense el terminador
+	return dst[:len(dst)-2], nil // without the terminator
 }
 
-// Decode descodifica una clau (completa o prefix) en els seus valors.
-// Retorna int64, uint64, float64, string, []byte o bool segons el Kind.
+// Decode decodes a key (complete or a prefix) into its values. It returns
+// int64, uint64, float64, string, []byte or bool depending on the Kind.
 func (s Spec) Decode(key []byte) ([]any, error) {
 	var out []any
 	rest := key
@@ -148,8 +149,8 @@ func (s Spec) Decode(key []byte) ([]any, error) {
 	return out, nil
 }
 
-// PrefixLen retorna quants bytes de key ocupen els camps de s. La resta pot
-// ser qualsevol cosa, com la clau primària al final d'una entrada d'índex.
+// PrefixLen returns how many bytes of key are taken by the fields of s. The
+// rest can be anything, like the primary key at the end of an index entry.
 func (s Spec) PrefixLen(key []byte) (int, error) {
 	rest := key
 	for _, f := range s {
@@ -193,15 +194,16 @@ func consumeValue(src []byte, f Field) (any, []byte, error) {
 	case Bool:
 		return wrap(ConsumeBool(src, f.Desc))
 	}
-	return nil, src, fmt.Errorf("keyenc: Kind desconegut al camp %q", f.Name)
+	return nil, src, fmt.Errorf("keyenc: unknown Kind in field %q", f.Name)
 }
 
 func wrap[T any](v T, rest []byte, err error) (any, []byte, error) {
 	return v, rest, err
 }
 
-// Normalize converteix v al tipus canònic de k (int64, uint64, float64, string,
-// []byte o bool). Retorna false si no és d'un tipus acceptat per Encode.
+// Normalize converts v to the canonical type of k (int64, uint64, float64,
+// string, []byte or bool). It returns false if the type is not one accepted by
+// Encode.
 func (k Kind) Normalize(v any) (any, bool) {
 	switch k {
 	case Int64:

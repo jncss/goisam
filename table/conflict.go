@@ -6,27 +6,27 @@ import (
 	"strings"
 )
 
-// ConflictError dona els detalls d'un ErrDuplicate, un ErrNoRef o un ErrInUse. S'obté
-// amb errors.As:
+// ConflictError gives the details of an ErrDuplicate, an ErrNoRef or an
+// ErrInUse. It is obtained with errors.As:
 //
 //	var c *ConflictError
-//	if errors.As(err, &c) && c.Index == "correu" { ... }
+//	if errors.As(err, &c) && c.Index == "email" { ... }
 type ConflictError struct {
-	Err error // ErrDuplicate, ErrNoRef o ErrInUse
+	Err error // ErrDuplicate, ErrNoRef or ErrInUse
 
-	// Table i Fields diuen quins camps hi tenen a veure, amb els noms de la taula.
-	// Amb ErrNoRef i ErrInUse, és el camp que fa la referència.
+	// Table and Fields tell which fields are involved, with the names of the table.
+	// With ErrNoRef and ErrInUse, it is the field that makes the reference.
 	Table  string
 	Fields []string
 
-	// Values són els valors d'aquests camps, tal com es desen. És nil si l'error
-	// no és de cap registre, com a DropTable.
+	// Values are the values of those fields, as they are stored. It is nil if the
+	// error is not about any record, as in DropTable.
 	Values []any
 
-	// Index és l'índex únic, amb ErrDuplicate. "" vol dir la clau primària.
+	// Index is the unique index, with ErrDuplicate. "" means the primary key.
 	Index string
 
-	// Ref és la taula a què fa referència el camp, amb ErrNoRef i ErrInUse.
+	// Ref is the table the field refers to, with ErrNoRef and ErrInUse.
 	Ref string
 }
 
@@ -37,21 +37,21 @@ func (c *ConflictError) Error() string {
 	fmt.Fprintf(&b, "%v: ", c.Err)
 	if errors.Is(c.Err, ErrDuplicate) {
 		if c.Index == "" {
-			b.WriteString("la clau primària")
+			b.WriteString("the primary key")
 		} else {
-			fmt.Fprintf(&b, "l'índex %q", c.Index)
+			fmt.Fprintf(&b, "index %q", c.Index)
 		}
-		fmt.Fprintf(&b, " de %q", c.Table)
+		fmt.Fprintf(&b, " of %q", c.Table)
 	} else {
-		fmt.Fprintf(&b, "el camp %q de %q, que fa referència a %q", strings.Join(c.Fields, ", "), c.Table, c.Ref)
+		fmt.Fprintf(&b, "field %q of %q, which refers to %q", strings.Join(c.Fields, ", "), c.Table, c.Ref)
 	}
 	if c.Values != nil {
-		b.WriteString(", amb el valor ")
+		b.WriteString(", with value ")
 		for i, v := range c.Values {
 			if i > 0 {
 				b.WriteString(", ")
 			}
-			// Un text o uns bytes poden ser molt llargs.
+			// A string or some bytes can be very long.
 			switch v := v.(type) {
 			case string:
 				fmt.Fprintf(&b, "%.100q", v)
@@ -65,7 +65,8 @@ func (c *ConflictError) Error() string {
 	return b.String()
 }
 
-// duplicate és l'ErrDuplicate de row en un índex, o a la clau primària (nil).
+// duplicate is the ErrDuplicate of row in an index, or in the primary key
+// (nil).
 func (t *Table) duplicate(ix *index, row []any) error {
 	c := &ConflictError{Err: ErrDuplicate, Table: t.meta.Name}
 	k := t.pk
@@ -79,7 +80,8 @@ func (t *Table) duplicate(ix *index, row []any) error {
 	return c
 }
 
-// conflict és l'error d'una referència de t. v no és mai nil si és d'un registre.
+// conflict is the error of a reference of t. v is never nil if it is about a
+// record.
 func (t *Table) conflict(err error, r ref, v any) error {
 	c := &ConflictError{Err: err, Table: t.meta.Name, Fields: []string{r.name}, Ref: r.to}
 	if v != nil {

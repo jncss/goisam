@@ -21,13 +21,13 @@ const (
 	errorIOPending     syscall.Errno = 997
 )
 
-// lockByte és el byte que es bloqueja. A Windows ningú més pot llegir un tros
-// bloquejat, ni per fer-ne una còpia: per això és molt més enllà de les dades.
+// lockByte is the byte that gets locked. On Windows nobody else can read a
+// locked range, not even to make a copy: that is why it is far beyond the data.
 func lockByte() *syscall.Overlapped { return &syscall.Overlapped{OffsetHigh: 1 << 30} }
 
-// lockFile bloqueja el fitxer per evitar que dos processos (o dos Open del mateix
-// procés) l'obrin alhora, tret que tots ho facin amb Shared. Si el procés mor,
-// Windows l'allibera.
+// lockFile locks the file to keep two processes (or two Opens of the same
+// process) from opening it at once, unless all of them use Shared. If the
+// process dies, Windows releases it.
 func lockFile(f *os.File, shared bool) error {
 	flags := uintptr(lockfileFailImmediately)
 	if !shared {

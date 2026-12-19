@@ -7,18 +7,19 @@ import (
 	"slices"
 )
 
-// freeRun són pàgines alliberades per la transacció txid.
+// freeRun is a set of pages freed by transaction txid.
 type freeRun struct {
 	txid uint64
 	ids  []PageID
 }
 
-const runHeader = 2 // txid i count, en paraules de 8 bytes
+const runHeader = 2 // txid and count, in 8-byte words
 
-// flCapacity són les paraules de 8 bytes que caben a una pàgina de la llista.
+// flCapacity is how many 8-byte words fit in a page of the list.
 func (p *Pager) flCapacity() int { return (p.pageSize - flHeader) / 8 }
 
-// packFreelist reparteix els trams en pàgines, i parteix els que no hi caben.
+// packFreelist distributes the runs into pages, splitting those that do not
+// fit.
 func (p *Pager) packFreelist(runs []freeRun) [][]freeRun {
 	var pages [][]freeRun
 	left := 0
@@ -55,8 +56,8 @@ func marshalFreelist(page []byte, runs []freeRun) {
 	}
 }
 
-// loadFreelist llegeix la llista de lliures de p.meta. Només ho pot fer qui té
-// el torn d'escriptura: un altre procés en podria reutilitzar les pàgines.
+// loadFreelist reads the free list of p.meta. Only the holder of the write turn
+// can do it: another process could reuse its pages.
 func (p *Pager) loadFreelist() error {
 	le := binary.LittleEndian
 	buf := make([]byte, p.pageSize)
@@ -66,32 +67,32 @@ func (p *Pager) loadFreelist() error {
 	var all []PageID
 	for id, steps := p.meta.Freelist, PageID(0); id != 0; steps++ {
 		if steps > n {
-			return fmt.Errorf("%w: cicle a la llista de lliures", ErrCorrupt)
+			return fmt.Errorf("%w: cycle in the free list", ErrCorrupt)
 		}
 		if id < MetaPages || id >= n {
-			return fmt.Errorf("%w: pàgina %d de la llista de lliures fora de rang", ErrCorrupt, id)
+			return fmt.Errorf("%w: free list page %d out of range", ErrCorrupt, id)
 		}
 		if _, err := p.d.ReadAt(buf, int64(id)*int64(p.pageSize)); err != nil {
-			return fmt.Errorf("pager: llegint llista de lliures: %w", err)
+			return fmt.Errorf("pager: reading the free list: %w", err)
 		}
 		if !pageIntact(id, buf) {
-			return fmt.Errorf("%w: checksum incorrecte a la pàgina de lliures %d", ErrCorrupt, id)
+			return fmt.Errorf("%w: wrong checksum in free list page %d", ErrCorrupt, id)
 		}
 		b := buf[flHeader:]
 		for range le.Uint32(buf[4:]) {
 			if len(b) < 8*runHeader {
-				return fmt.Errorf("%w: pàgina de lliures %d amb massa trams", ErrCorrupt, id)
+				return fmt.Errorf("%w: free list page %d with too many runs", ErrCorrupt, id)
 			}
 			txid, count := le.Uint64(b), le.Uint64(b[8:])
 			b = b[8*runHeader:]
 			if count > uint64(len(b)/8) || txid > p.meta.TxID {
-				return fmt.Errorf("%w: tram incorrecte a la pàgina de lliures %d", ErrCorrupt, id)
+				return fmt.Errorf("%w: wrong run in free list page %d", ErrCorrupt, id)
 			}
 			for range count {
 				x := PageID(le.Uint64(b))
 				b = b[8:]
 				if x < MetaPages || x >= n {
-					return fmt.Errorf("%w: pàgina lliure %d fora de rang", ErrCorrupt, x)
+					return fmt.Errorf("%w: free page %d out of range", ErrCorrupt, x)
 				}
 				all = append(all, x)
 				if txid == reusable {
@@ -109,14 +110,14 @@ func (p *Pager) loadFreelist() error {
 	slices.Sort(all)
 	for i := 1; i < len(all); i++ {
 		if all[i] == all[i-1] {
-			return fmt.Errorf("%w: pàgina %d duplicada a la llista de lliures", ErrCorrupt, all[i])
+			return fmt.Errorf("%w: page %d is twice in the free list", ErrCorrupt, all[i])
 		}
 	}
 	p.flTxID = p.meta.TxID
 	return nil
 }
 
-// minReader és el lector més antic d'aquest procés. Cal tenir p.mu.
+// minReader is the oldest reader of this process. p.mu must be held.
 func (p *Pager) minReader() uint64 {
 	m := uint64(math.MaxUint64)
 	for txid := range p.readers {

@@ -24,7 +24,7 @@ func makeFile(t *testing.T) string {
 	defer db.Close()
 	err = db.Update(func(tx *goisam.Tx) error {
 		if _, err := tx.CreateTable(goisam.Def{
-			Name:   "buida",
+			Name:   "empty",
 			Fields: []goisam.Field{{Name: "k", Kind: goisam.Bool}},
 			Key:    []goisam.KeyField{{Name: "k"}},
 		}); err != nil {
@@ -64,26 +64,26 @@ func execIn(in string, args ...string) (int, string, string) {
 
 func TestDump(t *testing.T) {
 	path := makeFile(t)
-	tableT := `{"taula":"t","definicio":{"camps":[{"nom":"z","tipus":"int64","serial":true},{"nom":"a","tipus":"string","nullable":true},{"nom":"f","tipus":"float64"},{"nom":"b","tipus":"bytes"}],"clau":[{"camp":"z","desc":true}],"indexs":[{"nom":"i","camps":[{"camp":"a"}],"unic":true}]},"ultim_serial":9223372036854775807}
+	tableT := `{"table":"t","definition":{"fields":[{"name":"z","type":"int64","serial":true},{"name":"a","type":"string","nullable":true},{"name":"f","type":"float64"},{"name":"b","type":"bytes"}],"key":[{"field":"z","desc":true}],"indexes":[{"name":"i","fields":[{"field":"a"}],"unique":true}]},"last_serial":9223372036854775807}
 {"z":9223372036854775807,"a":"\u003cé\"\n","f":1.5,"b":"AQI="}
 {"z":2,"a":null,"f":"-Inf","b":""}
 {"z":1,"a":{"base64":"/w=="},"f":"NaN","b":""}
 `
-	empty := `{"taula":"buida","definicio":{"camps":[{"nom":"k","tipus":"bool"}],"clau":[{"camp":"k"}]}}` + "\n"
+	empty := `{"table":"empty","definition":{"fields":[{"name":"k","type":"bool"}],"key":[{"field":"k"}]}}` + "\n"
 	if code, out, errOut := exec("dump", path); code != 0 || out != empty+tableT || errOut != "" {
 		t.Fatalf("%d\n%s\n%s", code, out, errOut)
 	}
 	if code, out, _ := exec("dump", path, "t"); code != 0 || out != tableT {
 		t.Fatalf("%d\n%s", code, out)
 	}
-	if code, out, errOut := exec("dump", path, "res"); code != 1 || out != "" || !strings.Contains(errOut, "no existeix") {
+	if code, out, errOut := exec("dump", path, "nothing"); code != 1 || out != "" || !strings.Contains(errOut, "does not exist") {
 		t.Fatalf("%d\n%s\n%s", code, out, errOut)
 	}
 }
 
 func TestCheck(t *testing.T) {
 	path := makeFile(t)
-	if code, out, errOut := exec("check", path); code != 0 || !strings.HasPrefix(out, "correcte: 2 taules") {
+	if code, out, errOut := exec("check", path); code != 0 || !strings.HasPrefix(out, "ok: 2 tables") {
 		t.Fatalf("%d\n%s\n%s", code, out, errOut)
 	}
 	b, err := os.ReadFile(path)
@@ -96,15 +96,15 @@ func TestCheck(t *testing.T) {
 	if err := os.WriteFile(path, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, errOut := exec("check", path); code != 1 || out != "" || !strings.Contains(errOut, "corrupte") {
+	if code, out, errOut := exec("check", path); code != 1 || out != "" || !strings.Contains(errOut, "corrupt") {
 		t.Fatalf("%d\n%s\n%s", code, out, errOut)
 	}
 }
 
 func TestCompact(t *testing.T) {
 	path := makeFile(t)
-	dst := filepath.Join(t.TempDir(), "nou.db")
-	if code, out, errOut := exec("compact", path, dst); code != 0 || !strings.HasPrefix(out, "correcte: de ") || errOut != "" {
+	dst := filepath.Join(t.TempDir(), "new.db")
+	if code, out, errOut := exec("compact", path, dst); code != 0 || !strings.HasPrefix(out, "ok: from ") || errOut != "" {
 		t.Fatalf("%d\n%s\n%s", code, out, errOut)
 	}
 	_, a, _ := exec("dump", path)
@@ -116,7 +116,7 @@ func TestCompact(t *testing.T) {
 	}
 }
 
-// Un índex que no quadra es copia tal com és: ho ha de detectar la comprovació.
+// An index that does not match is copied as it is: the check must detect it.
 func TestCompactChecksTheCopy(t *testing.T) {
 	path := makeFile(t)
 	p, err := pager.Open(path, nil)
@@ -136,20 +136,20 @@ func TestCompactChecksTheCopy(t *testing.T) {
 	if err := json.Unmarshal(def, &m); err != nil {
 		t.Fatal(err)
 	}
-	m["Indexes"].([]any)[0].(map[string]any)["Root"] = 0 // índex buit
-	m["Serial"] = json.Number("9223372036854775807")     // any el llegeix com a float64
+	m["Indexes"].([]any)[0].(map[string]any)["Root"] = 0 // empty index
+	m["Serial"] = json.Number("9223372036854775807")     // any reads it as a float64
 	if def, err = json.Marshal(m); err != nil {
 		t.Fatal(err)
 	}
 	if err := errors.Join(cat.Put([]byte("t"), def), w.SetRoot(cat.Root()), w.Commit(), p.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, errOut := exec("compact", path, filepath.Join(t.TempDir(), "n")); code != 1 || out != "" || !strings.Contains(errOut, "no és correcta") {
+	if code, out, errOut := exec("compact", path, filepath.Join(t.TempDir(), "n")); code != 1 || out != "" || !strings.Contains(errOut, "is not correct") {
 		t.Fatalf("%d\n%s\n%s", code, out, errOut)
 	}
 }
 
-// L'eina ha de poder obrir un fitxer que un programa té en mode compartit.
+// The tool must be able to open a file that a program has in shared mode.
 func TestToolOnSharedFile(t *testing.T) {
 	path := makeFile(t)
 	db, err := goisam.Open(path, &goisam.Options{Shared: true})
@@ -173,9 +173,9 @@ func TestUsage(t *testing.T) {
 		t.Fatal(code)
 	}
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("no s'ha de crear el fitxer")
+		t.Fatal("the file must not be created")
 	}
-	for _, args := range [][]string{{}, {"check"}, {"res", "x"}, {"check", "a", "b"}, {"dump", "a", "b", "c"}, {"compact", "a"}, {"load"}, {"load", "a", "b", "c"}, {"compact", "a", "b", "c"}} {
+	for _, args := range [][]string{{}, {"check"}, {"nothing", "x"}, {"check", "a", "b"}, {"dump", "a", "b", "c"}, {"compact", "a"}, {"load"}, {"load", "a", "b", "c"}, {"compact", "a", "b", "c"}} {
 		if code, _, errOut := exec(args...); code != 2 || errOut != usage {
 			t.Fatal(args, code)
 		}
@@ -186,7 +186,7 @@ func TestBackup(t *testing.T) {
 	path, dir := makeFile(t), t.TempDir()
 	for range 3 {
 		code, out, errOut := exec("backup", path, dir, "2")
-		name := strings.TrimSpace(strings.TrimPrefix(out, "correcte:"))
+		name := strings.TrimSpace(strings.TrimPrefix(out, "ok:"))
 		if code != 0 || errOut != "" || filepath.Dir(name) != dir {
 			t.Fatalf("%d\n%s\n%s", code, out, errOut)
 		}
@@ -198,7 +198,7 @@ func TestBackup(t *testing.T) {
 	if es, err := os.ReadDir(dir); err != nil || len(es) != 2 {
 		t.Fatal(es, err)
 	}
-	if code, _, _ := exec("backup", path, dir); code != 0 { // sense n, no n'esborra cap
+	if code, _, _ := exec("backup", path, dir); code != 0 { // without n, it deletes none
 		t.Fatal(code)
 	}
 	if es, _ := os.ReadDir(dir); len(es) != 3 {
@@ -220,7 +220,7 @@ func TestBackup(t *testing.T) {
 	defer db.Close()
 	if again, err := goisam.Open(path, nil); err == nil {
 		again.Close()
-		t.Skip("aquest sistema no bloqueja els fitxers")
+		t.Skip("this system does not lock files")
 	}
 	for _, args := range [][]string{{"backup", path, dir}, {"show", path}, {"check", path}, {"dump", path}, {"load", path}} {
 		if code, _, errOut := exec(args...); code != 1 || !strings.Contains(errOut, "Options.Shared") {

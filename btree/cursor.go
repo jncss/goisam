@@ -2,43 +2,44 @@ package btree
 
 import "github.com/jncss/goisam/pager"
 
-// Cursor recorre un arbre en ordre de clau. Ús habitual:
+// Cursor walks a tree in key order. Typical use:
 //
 //	c := t.Cursor()
-//	for ok := c.Seek(inici); ok; ok = c.Next() {
+//	for ok := c.Seek(start); ok; ok = c.Next() {
 //		v, err := c.Value()
 //		... c.Key(), v ...
 //	}
 //	if err := c.Err(); err != nil { ... }
 //
-// Es pot modificar l'arbre a mig recorregut (també esborrar l'entrada actual):
-// Next i Prev continuen des de l'última clau visitada.
+// The tree can be modified during the walk (even deleting the current entry):
+// Next and Prev go on from the last key visited.
 type Cursor struct {
 	t    *Tree
-	path []step // buit = sense posició
+	path []step // empty = no position
 	key  []byte
 	mods uint64
 	err  error
 }
 
-// Cursor crea un cursor sense posicionar.
+// Cursor creates a cursor without a position.
 func (t *Tree) Cursor() *Cursor { return &Cursor{t: t} }
 
-// Valid indica si el cursor és sobre una entrada.
+// Valid tells whether the cursor is on an entry.
 func (c *Cursor) Valid() bool { return len(c.path) > 0 }
 
-// Err retorna l'error de l'última operació. Arribar al final no és un error.
+// Err returns the error of the last operation. Reaching the end is not an
+// error.
 func (c *Cursor) Err() error { return c.err }
 
-// Key retorna la clau actual, o nil si no és vàlid. No s'ha de modificar, i en
-// un arbre d'Edit només val fins que el cursor es mou.
+// Key returns the current key, or nil if the cursor is not valid. It must not
+// be modified, and in an Edit tree it is only valid until the cursor moves.
 func (c *Cursor) Key() []byte { return c.key }
 
-// Value llegeix el valor actual (nil si el cursor no és vàlid). Els valors
-// grans es llegeixen de les pàgines d'overflow a cada crida; si no es crida, no
-// costen res. Si l'arbre ha canviat retorna el valor nou, o ErrDeleted si
-// l'entrada ja no hi és. No s'ha de modificar, i en un arbre d'Edit només val
-// fins a la següent modificació.
+// Value reads the current value (nil if the cursor is not valid). Large values
+// are read from the overflow pages on each call; if it is not called, they cost
+// nothing. If the tree has changed it returns the new value, or ErrDeleted if
+// the entry is gone. It must not be modified, and in an Edit tree it is only
+// valid until the next modification.
 func (c *Cursor) Value() (val []byte, err error) {
 	if !c.Valid() {
 		return nil, nil
@@ -55,17 +56,17 @@ func (c *Cursor) Value() (val []byte, err error) {
 	return c.t.value(leaf.n, leaf.idx)
 }
 
-// First va a la primera entrada.
+// First goes to the first entry.
 func (c *Cursor) First() bool {
 	return c.move(func() error { return c.descend(c.t.root, +1) })
 }
 
-// Last va a l'última entrada.
+// Last goes to the last entry.
 func (c *Cursor) Last() bool {
 	return c.move(func() error { return c.descend(c.t.root, -1) })
 }
 
-// Seek va a la primera entrada amb clau >= key.
+// Seek goes to the first entry with a key >= key.
 func (c *Cursor) Seek(key []byte) bool {
 	return c.move(func() error {
 		_, err := c.seekGE(key)
@@ -73,20 +74,20 @@ func (c *Cursor) Seek(key []byte) bool {
 	})
 }
 
-// SeekLT va a l'última entrada amb clau < key. És el punt de partida per
-// recórrer enrere un rang [inici, key).
+// SeekLT goes to the last entry with a key < key. It is the starting point to
+// walk a range [start, key) backwards.
 func (c *Cursor) SeekLT(key []byte) bool {
 	return c.move(func() error { return c.seekLT(key) })
 }
 
-// Next avança a l'entrada següent. Si el cursor no és vàlid, retorna false.
+// Next moves to the next entry. If the cursor is not valid, it returns false.
 func (c *Cursor) Next() bool {
 	if !c.Valid() {
 		return false
 	}
 	return c.move(func() error {
 		if c.mods != c.t.mods {
-			// Si la clau ja no hi és, seekGE ja ha anat a la següent.
+			// If the key is gone, seekGE has already gone to the next one.
 			if exact, err := c.seekGE(c.key); err != nil || !exact {
 				return err
 			}
@@ -95,7 +96,8 @@ func (c *Cursor) Next() bool {
 	})
 }
 
-// Prev recula a l'entrada anterior. Si el cursor no és vàlid, retorna false.
+// Prev moves to the previous entry. If the cursor is not valid, it returns
+// false.
 func (c *Cursor) Prev() bool {
 	if !c.Valid() {
 		return false
@@ -108,7 +110,7 @@ func (c *Cursor) Prev() bool {
 	})
 }
 
-// move executa un desplaçament i deixa el cursor en un estat coherent.
+// move runs a movement and leaves the cursor in a consistent state.
 func (c *Cursor) move(f func() error) bool {
 	c.err = c.t.err
 	if c.err == nil {
@@ -133,7 +135,7 @@ func (c *Cursor) try(f func() error) (err error) {
 	leaf := c.path[len(c.path)-1]
 	k := leaf.n.key(leaf.idx)
 	if c.t.w != nil {
-		// La pàgina pot canviar in-place: cal una còpia per saber on érem.
+		// The page can change in place: a copy is needed to know where we were.
 		k = append(c.key[:0], k...)
 	}
 	c.key = k
@@ -171,8 +173,8 @@ func (c *Cursor) seekLT(key []byte) error {
 	return c.advance(-1)
 }
 
-// advance mou el cursor una entrada en el sentit dir (+1 o -1). Si no n'hi ha
-// més, el camí queda buit.
+// advance moves the cursor one entry in direction dir (+1 or -1). If there are
+// no more, the path is left empty.
 func (c *Cursor) advance(dir int) error {
 	for l := len(c.path) - 1; l >= 0; l-- {
 		s := &c.path[l]
@@ -191,7 +193,7 @@ func (c *Cursor) advance(dir int) error {
 	return nil
 }
 
-// descend posiciona el cursor a la primera (+1) o l'última (-1) entrada.
+// descend places the cursor on the first (+1) or the last (-1) entry.
 func (c *Cursor) descend(root pager.PageID, dir int) error {
 	c.path = c.path[:0]
 	if root == 0 {
@@ -200,7 +202,7 @@ func (c *Cursor) descend(root pager.PageID, dir int) error {
 	return c.push(root, dir)
 }
 
-// push baixa des de id fins a una fulla per l'extrem que toca.
+// push goes down from id to a leaf along the corresponding edge.
 func (c *Cursor) push(id pager.PageID, dir int) error {
 	for len(c.path) < maxDepth {
 		n, err := c.t.load(id)
