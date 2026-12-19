@@ -52,6 +52,9 @@ n, err := clients.Where(func(c *Client) bool { return c.NIF == nil }).Delete()
 **[La guia](docs/README.md)** ho explica tot amb exemples. Per començar:
 [Primers passos](docs/01-primers-passos.md).
 
+A [examples/botiga](examples/botiga/README.md) hi ha un programa sencer: una web de
+clients i factures.
+
 ## Instal·lar-lo
 
 ```

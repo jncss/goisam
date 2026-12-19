@@ -1,0 +1,17 @@
+{{define "titol"}}Factura nova{{end}}
+{{define "cos"}}
+<h1>Factura nova per a {{.Client.Nom}}</h1>
+{{if .Avis}}<p class="avis">{{.Avis}}</p>{{end}}
+<form method="post">
+  <table>
+    <tr><th>Concepte</th><th>Quantitat</th><th>Preu (€)</th></tr>
+    {{range .Files}}<tr>
+      <td><input name="concepte" value="{{.Concepte}}" aria-label="Concepte"></td>
+      <td><input name="quantitat" value="{{.Quantitat}}" inputmode="numeric" aria-label="Quantitat"></td>
+      <td><input name="preu" value="{{.Preu}}" inputmode="decimal" aria-label="Preu"></td>
+    </tr>
+    {{end}}
+  </table>
+  <button>Desar</button>
+</form>
+{{end}}

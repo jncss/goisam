@@ -1,0 +1,19 @@
+{{define "titol"}}{{.Nom}}{{end}}
+{{define "cos"}}
+<h1>{{.Nom}}</h1>
+{{if .Avis}}<p class="avis">{{.Avis}}</p>{{end}}
+<p>{{with .TextCorreu}}{{.}}<br>{{end}}{{.Ciutat}}</p>
+<div>
+  <a href="/clients/{{.ID}}/editar">Modificar</a>
+  <form class="accio" method="post" action="/clients/{{.ID}}/esborrar"><button>Esborrar</button></form>
+</div>
+<h2>Factures</h2>
+{{if .Factures}}
+<table>
+  <tr><th>Número</th><th>Data</th><th class="num">Total</th></tr>
+  {{range .Factures}}<tr><td><a href="/factures/{{.ID}}">{{.ID}}</a></td><td>{{data .Data}}</td><td class="num">{{euros .Total}}</td></tr>
+  {{end}}
+</table>
+{{else}}<p>No en té cap.</p>{{end}}
+<p><a href="/clients/{{.ID}}/factura">Factura nova</a></p>
+{{end}}

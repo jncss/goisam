@@ -19,6 +19,9 @@ l'ordre. Cada pàgina es pot llegir sola.
 | [9. Receptes](09-receptes.md) | Paginació, cerca per prefix, tests, servidor web... |
 | [10. Taules sense estructures](10-taules-dinamiques.md) | `CreateTable`, `Table` i `Cursor` |
 
+Per veure-ho tot junt en un programa de debò, mireu
+[examples/botiga](../examples/botiga/README.md): una web de clients i factures.
+
 Als fragments de codi, `db` és una base de dades oberta, `clients` un
 `*goisam.Store[Client]`, i es dona per importat el paquet
 `github.com/jncss/goisam`. `Client` és l'estructura de la pàgina

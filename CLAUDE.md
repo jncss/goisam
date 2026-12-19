@@ -46,6 +46,7 @@ Mòdul: `github.com/jncss/goisam`.
 - [x] API pública al paquet arrel ([goisam.go](goisam.go)): `Open`, `Update`, `View`, `Check`, `Stats`. Exemple a [example_test.go](example_test.go).
 - [x] Eina [cmd/goisam](cmd/goisam/main.go): `check fitxer`, `dump fitxer [taula]` (JSON per línies), `load fitxer [entrada]` i `compact fitxer nou`.
 - [x] Estructures amb tags: `OpenStore[T]`, `Store` i `Query` ([store.go](store.go), [model.go](model.go)), i totes les taules juntes amb `OpenAll[T]` i `Tables[T]` ([tables.go](tables.go)). La guia d'ús és a [docs/](docs/README.md), i el README només n'és la portada.
+- [x] Programa d'exemple: [examples/botiga](examples/botiga/README.md), una web amb proves. Si canvia l'API, ha de continuar sent la manera recomanada de fer les coses.
 
 Pendent: mode compartit a Windows i macOS.
 
