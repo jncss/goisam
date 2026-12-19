@@ -32,6 +32,13 @@ type Field struct {
 	// Ha de ser Int64, sense Nullable ni Default, n'hi pot haver un per taula i
 	// només es pot definir en crear-la.
 	Serial bool
+
+	// Ref és el nom d'una taula, que pot ser la mateixa. El camp hi fa referència:
+	// el valor ha de ser la clau primària d'un dels seus registres, o NULL. Si no,
+	// en desar-lo hi ha ErrNoRef; i esborrar un registre a què se'n fa referència
+	// dona ErrInUse. La clau primària d'aquella taula ha de tenir un sol camp, del
+	// mateix tipus, i la primària o un índex d'aquesta ha de començar pel camp.
+	Ref string
 }
 
 // KeyField és un camp d'una clau, primària o d'índex.
@@ -74,6 +81,7 @@ type fieldMeta struct {
 	Kind     keyenc.Kind
 	Nullable bool   `json:",omitempty"`
 	Serial   bool   `json:",omitempty"`
+	Ref      string `json:",omitempty"`
 	Default  []byte `json:",omitempty"` // registre d'un sol camp, versió 0
 	Added    uint16
 	Dropped  uint16 `json:",omitempty"`
@@ -108,7 +116,7 @@ func (f fieldMeta) defaultValue() (any, error) {
 }
 
 func newFieldMeta(f Field, version uint16) (fieldMeta, error) {
-	m := fieldMeta{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable, Serial: f.Serial, Added: version}
+	m := fieldMeta{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable, Serial: f.Serial, Ref: f.Ref, Added: version}
 	if f.Default == nil {
 		return m, nil
 	}
@@ -248,6 +256,17 @@ func (m *tableMeta) validate() error {
 			return err
 		}
 	}
+	for i, f := range m.Fields {
+		if f.Ref == "" || f.Dropped != 0 {
+			continue
+		}
+		if err := checkName("taula", f.Ref); err != nil {
+			return err
+		}
+		if !m.leads(i) {
+			return fmt.Errorf("el camp %q fa referència a %q: cal un índex que comenci per aquest camp", f.Name, f.Ref)
+		}
+	}
 	return nil
 }
 
@@ -301,7 +320,7 @@ func (m *tableMeta) def() (Def, error) {
 		if err != nil {
 			return d, err
 		}
-		d.Fields = append(d.Fields, Field{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable, Default: v, Serial: f.Serial})
+		d.Fields = append(d.Fields, Field{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable, Default: v, Serial: f.Serial, Ref: f.Ref})
 	}
 	key := func(parts []partMeta) (out []KeyField) {
 		for _, p := range parts {

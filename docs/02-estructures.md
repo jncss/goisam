@@ -34,6 +34,7 @@ taula, o sigui que les errades es veuen de seguida.
 | `index=nom` | Forma part de l'índex `nom`. |
 | `unique`, `unique=nom` | Com `index`, però sense valors repetits. |
 | `json` | Es desa com a JSON, sigui del tipus que sigui. |
+| `ref=taula` | Ha de ser la clau d'un registre d'aquella taula. Vegeu [Relacionar taules](06-relacions.md#referències). |
 
 ## Clau primària
 
@@ -164,13 +165,14 @@ una sola transacció. Si alguna cosa falla, la taula queda com estava.
 | Afegir un camp | Els registres que ja hi ha hi tenen el valor zero, o `nil` si és un punter |
 | Afegir, canviar o treure un índex | Es crea, es refà o s'esborra |
 | Fer `unique` un camp amb repetits | `ErrDuplicate`: primer cal arreglar les dades |
+| Afegir, canviar o treure un `ref` | Es comprova que tots els registres el compleixin; si no, `ErrNoRef` |
 | Treure un camp | Les dades **es conserven** a la taula, i tornen si el torneu a posar |
 | Canviar el nom al tag | És com treure'n un i afegir-ne un altre: el nou surt buit |
 | Canviar el tipus, si és punter, la clau primària o `serial` | `ErrSchema` |
 
 Com que els camps que falten es conserven, un programa antic i un de nou poden
 treballar amb el mateix fitxer sense perdre's dades l'un a l'altre. Però cada un,
-en obrir la taula, hi posa els seus índexs.
+en obrir la taula, hi posa els seus índexs i les seves referències.
 
 ### Passar dades a un camp nou
 

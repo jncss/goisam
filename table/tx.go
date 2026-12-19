@@ -37,6 +37,8 @@ var (
 	ErrDuplicate   = errors.New("table: valor duplicat")
 	ErrNoSerial    = errors.New("table: la taula no té cap camp Serial")
 	ErrSerialFull  = errors.New("table: s'han exhaurit els valors del camp Serial")
+	ErrNoRef       = errors.New("table: el registre a què es fa referència no existeix")
+	ErrInUse       = errors.New("table: hi ha registres que hi fan referència")
 	ErrTxBroken    = errors.New("table: la transacció ha fallat a mitges i s'ha de descartar")
 )
 
@@ -46,7 +48,8 @@ type Tx struct {
 	w      *pager.WriteTx // nil si és de lectura
 	end    func() error   // tanca sense desar
 	cat    *btree.Tree
-	tables map[string]*Table // taules ja obertes
+	tables map[string]*Table   // taules ja obertes
+	refs   map[string][]string // de cada taula, quines hi fan referència; nil = no se sap
 	err    error
 }
 
@@ -182,14 +185,23 @@ func (tx *Tx) CreateTable(d Def) (*Table, error) {
 	} else if ok {
 		return nil, fmt.Errorf("%w: %q", ErrTableExists, d.Name)
 	}
+	for _, f := range m.Fields {
+		if f.Ref != "" {
+			if err := tx.checkTarget(&m, f); err != nil {
+				return nil, err
+			}
+		}
+	}
 	t, err := tx.open(m)
 	if err != nil {
 		return nil, err
 	}
+	tx.refs = nil
 	return t, t.save()
 }
 
-// DropTable esborra una taula amb totes les dades i els índexs.
+// DropTable esborra una taula amb totes les dades i els índexs. Si una altra hi fa
+// referència (Field.Ref), retorna ErrInUse.
 func (tx *Tx) DropTable(name string) error {
 	if err := tx.writable(); err != nil {
 		return err
@@ -197,6 +209,15 @@ func (tx *Tx) DropTable(name string) error {
 	t, err := tx.Table(name)
 	if err != nil {
 		return err
+	}
+	from, err := tx.referers(name)
+	if err != nil {
+		return err
+	}
+	for _, o := range from {
+		if o != t {
+			return fmt.Errorf("%w: la taula %q té un camp que fa referència a %q", ErrInUse, o.meta.Name, name)
+		}
 	}
 	if err := t.primary.Drop(); err != nil {
 		return tx.fail(err)
@@ -210,6 +231,7 @@ func (tx *Tx) DropTable(name string) error {
 		return tx.fail(err)
 	}
 	t.dropped = true
+	tx.refs = nil
 	delete(tx.tables, name)
 	return nil
 }

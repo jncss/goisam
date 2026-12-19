@@ -86,6 +86,8 @@ var (
 	ErrIndexExists   = table.ErrIndexExists
 	ErrNoSerial      = table.ErrNoSerial
 	ErrSerialFull    = table.ErrSerialFull
+	ErrNoRef         = table.ErrNoRef
+	ErrInUse         = table.ErrInUse
 	ErrReadOnly      = table.ErrReadOnly
 	ErrTxBroken      = table.ErrTxBroken
 	ErrKeyType       = keyenc.ErrType

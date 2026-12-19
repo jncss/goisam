@@ -31,6 +31,7 @@ type Table struct {
 	decoders map[uint16]*decoder
 
 	serialPos int // -1 si no n'hi ha
+	refs      []ref
 }
 
 type index struct {
@@ -70,7 +71,7 @@ type decoder struct {
 // com m.Indexes.
 func (t *Table) setMeta(m tableMeta) error {
 	t.meta = m
-	t.live, t.columns = nil, nil
+	t.live, t.columns, t.refs = nil, nil, nil
 	t.serialPos = -1
 	pos := make([]int, len(m.Fields)) // posició dins del registre
 	for i, f := range m.Fields {
@@ -78,6 +79,9 @@ func (t *Table) setMeta(m tableMeta) error {
 			pos[i] = len(t.live)
 			if f.Serial {
 				t.serialPos = pos[i]
+			}
+			if f.Ref != "" {
+				t.refs = append(t.refs, ref{f.Name, pos[i], f.Ref})
 			}
 			t.live = append(t.live, i)
 			t.columns = append(t.columns, f.Name)
@@ -407,6 +411,11 @@ func (t *Table) write(row []any, mode writeMode) error {
 		}
 		changes = append(changes, ch)
 	}
+	for _, r := range t.refs {
+		if err := t.checkRef(r, row, pk); err != nil {
+			return err
+		}
+	}
 
 	if err := t.primary.Put(pk, rec); err != nil {
 		return t.tx.fail(err)
@@ -461,6 +470,9 @@ func (t *Table) Delete(pk ...any) error {
 			return err
 		}
 	}
+	if err := t.checkUnused(row, key); err != nil {
+		return err
+	}
 	if _, err := t.primary.Delete(key); err != nil {
 		return t.tx.fail(err)
 	}
@@ -487,6 +499,7 @@ func (t *Table) alter(m tableMeta) error {
 	if err := t.setMeta(m); err != nil {
 		return t.tx.fail(err)
 	}
+	t.tx.refs = nil
 	return t.save()
 }
 
@@ -554,7 +567,7 @@ func (t *Table) fill(ix *index) error {
 	return c.Err()
 }
 
-// DropIndex esborra un índex.
+// DropIndex esborra un índex. Si un camp amb Ref el necessita, retorna ErrSchema.
 func (t *Table) DropIndex(name string) error {
 	if err := t.writable(); err != nil {
 		return err
@@ -563,11 +576,14 @@ func (t *Table) DropIndex(name string) error {
 	if i < 0 {
 		return fmt.Errorf("%w: %q", ErrNoIndex, name)
 	}
+	m := t.meta.clone()
+	m.Indexes = slices.Delete(m.Indexes, i, i+1)
+	if err := m.validate(); err != nil { // abans de tocar res
+		return fmt.Errorf("%w: %w", ErrSchema, err)
+	}
 	if err := t.indexes[i].tree.Drop(); err != nil {
 		return t.tx.fail(err)
 	}
-	m := t.meta.clone()
-	m.Indexes = slices.Delete(m.Indexes, i, i+1)
 	t.indexes = slices.Delete(t.indexes, i, i+1)
 	return t.alter(m)
 }

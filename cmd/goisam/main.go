@@ -165,6 +165,7 @@ type (
 		Tipus    string `json:"tipus"`
 		Nullable bool   `json:"nullable,omitempty"`
 		Serial   bool   `json:"serial,omitempty"`
+		Ref      string `json:"ref,omitempty"`
 		Default  any    `json:"default,omitempty"`
 	}
 	jsonKey struct {
@@ -187,7 +188,7 @@ func newHeader(d goisam.Def) jsonHeader {
 	}
 	h := jsonHeader{Taula: d.Name, Definicio: jsonDef{Clau: keys(d.Key)}}
 	for _, f := range d.Fields {
-		h.Definicio.Camps = append(h.Definicio.Camps, jsonField{f.Name, f.Kind.String(), f.Nullable, f.Serial, jsonValue(f.Default)})
+		h.Definicio.Camps = append(h.Definicio.Camps, jsonField{f.Name, f.Kind.String(), f.Nullable, f.Serial, f.Ref, jsonValue(f.Default)})
 	}
 	for _, ix := range d.Indexes {
 		h.Definicio.Indexs = append(h.Definicio.Indexs, jsonIndex{ix.Name, keys(ix.Fields), ix.Unique})

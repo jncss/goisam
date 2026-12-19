@@ -136,7 +136,12 @@ func OpenAll[T any](db *DB) (*T, error) {
 	}
 	err := db.Update(func(tx *Tx) error {
 		for _, m := range models {
-			if err := m.sync(tx); err != nil {
+			if err := m.syncTable(tx); err != nil {
+				return err
+			}
+		}
+		for _, m := range models {
+			if err := m.syncRefs(tx); err != nil {
 				return err
 			}
 		}

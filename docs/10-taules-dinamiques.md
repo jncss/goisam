@@ -131,7 +131,8 @@ microsegons des de 1970, i els camps `json` com a `String`.
 ## Taules
 
 `tx.Table(nom)` obre una taula i `tx.CreateTable(def)` la crea. Només valen dins de
-la transacció. `tx.DropTable(nom)` l'esborra amb totes les dades.
+la transacció. `tx.DropTable(nom)` l'esborra amb totes les dades,
+tret que una altra hi faci referència.
 
 | Mètode de `Table` | |
 |---|---|
@@ -141,6 +142,7 @@ la transacció. `tx.DropTable(nom)` l'esborra amb totes les dades.
 | `Columns`, `Def` | Els noms dels camps, o la definició sencera |
 | `AddField`, `DropField` | Afegir o treure un camp |
 | `AddIndex`, `DropIndex` | Crear o esborrar un índex |
+| `AddRef`, `DropRef` | Posar o treure una [referència](06-relacions.md#referències) |
 | `LastSerial`, `AdvanceSerial` | Consultar o fer avançar la numeració |
 
 `DropField` és l'única manera d'esborrar de debò un camp, perquè `OpenStore` no ho
@@ -148,6 +150,10 @@ fa mai. Fa córrer la posició dels camps que van darrere.
 
 Per afegir un camp que no sigui `Nullable` cal donar-li un `Default`, que és el que
 tindran els registres que ja hi ha.
+
+Una referència es pot definir amb `Field.Ref` en crear la taula, si l'altra ja
+existeix. Si es refereixen l'una a l'altra, creeu-les totes dues i feu `AddRef`
+després.
 
 ## Cursors
 

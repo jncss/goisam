@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"slices"
@@ -79,6 +80,10 @@ type loader struct {
 	name   string // taula actual
 	fields []goisam.Field
 
+	// refs són les taules amb referències, que es posen al final: la taula a què
+	// es refereixen, o el registre, pot venir després.
+	refs map[string][]goisam.Field
+
 	tables, rows int
 }
 
@@ -106,7 +111,23 @@ func (l *loader) batch(tx *goisam.Tx) error {
 			}
 		}
 		if l.eof {
-			break
+			return l.addRefs(tx)
+		}
+	}
+	return nil
+}
+
+// addRefs posa les referències, i comprova que tots els registres les compleixin.
+func (l *loader) addRefs(tx *goisam.Tx) error {
+	for _, name := range slices.Sorted(maps.Keys(l.refs)) {
+		t, err := tx.Table(name)
+		if err != nil {
+			return err
+		}
+		for _, f := range l.refs[name] {
+			if err := t.AddRef(f.Name, f.Ref); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -170,12 +191,20 @@ func (l *loader) startTable(tx *goisam.Tx, line []byte) (*goisam.Table, error) {
 	}
 	t, err := tx.Table(d.Name)
 	if errors.Is(err, goisam.ErrNoTable) {
-		t, err = tx.CreateTable(d)
+		t, err = tx.CreateTable(withoutRefs(d))
 	} else if err == nil {
-		err = sameDef(t, d)
+		err = l.adopt(t, d)
 	}
 	if err != nil {
 		return nil, err
+	}
+	for _, f := range d.Fields {
+		if f.Ref != "" && l.refs[d.Name] == nil {
+			if l.refs == nil {
+				l.refs = map[string][]goisam.Field{}
+			}
+			l.refs[d.Name] = slices.DeleteFunc(slices.Clone(d.Fields), func(f goisam.Field) bool { return f.Ref == "" })
+		}
 	}
 	if h.UltimSerial != 0 {
 		if err := t.AdvanceSerial(h.UltimSerial); err != nil {
@@ -187,10 +216,23 @@ func (l *loader) startTable(tx *goisam.Tx, line []byte) (*goisam.Table, error) {
 	return t, nil
 }
 
-func sameDef(t *goisam.Table, d goisam.Def) error {
+func withoutRefs(d goisam.Def) goisam.Def {
+	d.Fields = slices.Clone(d.Fields)
+	for i := range d.Fields {
+		d.Fields[i].Ref = ""
+	}
+	return d
+}
+
+// adopt comprova que una taula que ja existeix sigui com d, i en treu les
+// referències fins al final.
+func (l *loader) adopt(t *goisam.Table, d goisam.Def) error {
 	old, err := t.Def()
 	if err != nil {
 		return err
+	}
+	if l.refs[d.Name] != nil { // ja havia sortit: no les té
+		old, d = withoutRefs(old), withoutRefs(d)
 	}
 	// Es comparen en JSON perquè NaN no és igual a si mateix.
 	a, err := json.Marshal(newHeader(old))
@@ -201,7 +243,17 @@ func sameDef(t *goisam.Table, d goisam.Def) error {
 	if err == nil && !bytes.Equal(a, b) {
 		err = fmt.Errorf("la taula %q ja existeix amb una altra definició", d.Name)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	for _, f := range old.Fields {
+		if f.Ref != "" {
+			if err := t.DropRef(f.Name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (h *jsonHeader) def() (goisam.Def, error) {
@@ -213,7 +265,7 @@ func (h *jsonHeader) def() (goisam.Def, error) {
 	}
 	d := goisam.Def{Name: h.Taula, Key: keys(h.Definicio.Clau)}
 	for _, c := range h.Definicio.Camps {
-		f := goisam.Field{Name: c.Nom, Nullable: c.Nullable, Serial: c.Serial}
+		f := goisam.Field{Name: c.Nom, Nullable: c.Nullable, Serial: c.Serial, Ref: c.Ref}
 		i := slices.IndexFunc(kinds, func(k goisam.Kind) bool { return k.String() == c.Tipus })
 		if i < 0 {
 			return d, fmt.Errorf("camp %q: tipus desconegut %q", c.Nom, c.Tipus)

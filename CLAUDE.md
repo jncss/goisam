@@ -28,6 +28,7 @@ Mòdul: `github.com/jncss/goisam`.
 | Format de registre | Camps fixos primer, després els variables amb taula d'offsets. **Versió d'esquema a la capçalera** de cada registre per a l'evolució d'esquema. El registre inclou també els camps de la clau primària. |
 | `NULL` | Admès als camps `Nullable`. Ordena abans que qualsevol valor (després, si `Desc`). No pot ser a la clau primària, i no compta com a duplicat en un índex únic. |
 | `Serial` | Camp `Int64` autoincremental, un per taula i definit en crear-la. `nil` demana el valor següent; un valor explícit més gran fa avançar el comptador; els esborrats no es reutilitzen; una inserció fallida o un rollback no gasta números. |
+| Referències | Camp amb `Ref` (tag `ref=taula`): el valor és la clau primària (d'un sol camp) d'un registre d'una altra taula o de la mateixa, o NULL. Sense cascada ni comprovació diferida. Cal una clau que comenci pel camp. |
 | Evolució d'esquema | Afegir o treure un camp no reescriu cap registre. La definició conserva tots els camps que hi ha hagut, amb les versions on són vàlids. |
 | Nom | `goisam` (paquet i mòdul, minúscules, sense guió). |
 
@@ -96,6 +97,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - Un registre és un `[]any` **posicional**, en l'ordre de la definició; `DropField` fa córrer les posicions dels camps de darrere.
 - Entrada d'índex = camps indexats + clau primària, amb valor buit. Tota sencera ha de cabre en `btree.MaxKey`.
 - Els errors previsibles (duplicats, tipus, mides, esquema) es detecten **abans** de modificar res i la transacció continua sent vàlida. Si una modificació falla a mitges, la `Tx` retorna `ErrTxBroken` i `Commit` s'hi nega.
+- Referències ([table/ref.go](table/ref.go)): només les desa la taula que té el camp. Qui fa referència a qui surt de recórrer el catàleg, un cop per transacció i només si s'esborra alguna cosa (`Tx.refs`, uns 0,1 ms amb 20 taules amb referències); tot canvi d'esquema l'ha de buidar.
 - `Default` només s'aplica als registres anteriors a `AddField`; a `Insert` s'han de donar tots els valors.
 - `Update` no pot canviar la clau primària: cal `Delete` + `Insert`.
 - Una `Tx` és d'una sola goroutine; per llegir en paral·lel, una `BeginRead` a cadascuna.
@@ -105,6 +107,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 
 - Tags: `goisam:"nom,opció[=índex][:posició][:desc]"`; una opció desconeguda és un error (per detectar errades).
 - L'estructura mana sobre els índexs (en crea, en refà i n'esborra), però **mai esborra camps**: els que no coneix es conserven en `Update`/`Upsert`, i en `Insert` queden a NULL o al valor zero. Els índexs sobre camps desconeguts tampoc es toquen.
+- Les referències se sincronitzen a part (`syncRefs`), quan ja hi ha totes les taules i els índexs. Com els índexs, l'estructura hi mana, tret dels camps que no coneix.
 - Els camps es relacionen per nom amb `Table.Columns()` a cada operació, perquè l'esquema pot canviar amb el `Store` obert.
 - `time.Time` es desa com a `Int64` en **microsegons** (en nanosegons el valor zero no hi cabria) i es llegeix en UTC.
 - Un serial a zero vol dir "assigna'n un" a `Insert`/`Upsert`, i "conserva el que hi ha" si és fora de la clau i el registre ja existeix.
@@ -119,7 +122,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - `goisam.ErrCorrupt` cobreix els errors de corrupció de totes les capes, però només en els errors que tornen `Open`, `Update`, `View` i `Check` (`wrap`). Dins d'una transacció, un `Table.Get` torna encara l'error de la seva capa.
 - Cridar `Update` o `Close` des de dins d'un `Update`, o fer-hi servir un `Store` sense `With` (també per llegir), dona `ErrNeedWith` de seguida; si és per escriure, l'error també és `ErrBusy`. Es detecta pel número de goroutine (`goroutineID`, 1,5 µs: només es calcula a cada `Update` i quan n'hi ha un d'obert); des d'una altra goroutine, escriure dona `ErrBusy` quan passa `Options.BusyTimeout` (per defecte 30 s; negatiu = sense límit). `Stats`, `View` i `Check` sí que s'hi poden cridar, i veuen l'últim estat confirmat.
 - `DB.CopyTo` ([copy.go](copy.go), `table.Copy`) copia els arbres clau a clau a un fitxer nou, en transaccions de `copyBatch` bytes per no tenir-ho tot en memòria. Escriu a `path.tmp` i el canvia de nom al final; mai sobreescriu res. No reescriu els registres: les dades dels camps trets amb `DropField` hi continuen.
-- `load` ([cmd/goisam/load.go](cmd/goisam/load.go)) és la inversa de `dump`: un canvi de format s'ha de fer als dos costats. En un fitxer nou treballa per trossos amb un nom temporal; en un que ja existeix, en una sola transacció (tot en memòria). El `dump` inclou el comptador (`ultim_serial`) i no conserva la mida de pàgina ni els camps esborrats.
+- `load` ([cmd/goisam/load.go](cmd/goisam/load.go)) treu les referències mentre carrega i les torna a posar (i les comprova) al final, perquè les taules i els registres poden venir en qualsevol ordre. És la inversa de `dump`: un canvi de format s'ha de fer als dos costats. En un fitxer nou treballa per trossos amb un nom temporal; en un que ja existeix, en una sola transacció (tot en memòria). El `dump` inclou el comptador (`ultim_serial`) i no conserva la mida de pàgina ni els camps esborrats.
 
 ## Convenció de `keyenc`
 

@@ -122,6 +122,11 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 					m.serial = len(m.fields)
 				case "json":
 					f.json = true
+				case "ref":
+					if col.Ref != "" {
+						return fail("té més d'un ref")
+					}
+					col.Ref = o.arg
 				}
 			}
 			if f.json {
@@ -155,6 +160,12 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 		ix.Fields = sortParts(ix.parts)
 		m.def.Indexes = append(m.def.Indexes, ix.Index)
 	}
+	for _, f := range m.def.Fields {
+		if f.Ref != "" && m.def.Key[0].Name != f.Name &&
+			!slices.ContainsFunc(m.def.Indexes, func(ix Index) bool { return ix.Fields[0].Name == f.Name }) {
+			return nil, fmt.Errorf("%w: %v: el camp %q té ref i li cal un índex: afegeix-hi index", ErrSchema, typ, f.Name)
+		}
+	}
 	return m, nil
 }
 
@@ -175,7 +186,7 @@ type option struct {
 	desc      bool
 }
 
-// parseOption llegeix nom[=arg][:posició][:desc].
+// parseOption llegeix nom[=arg][:posició][:desc] o ref=taula.
 func parseOption(s string) (option, error) {
 	parts := strings.Split(s, ":")
 	var o option
@@ -183,6 +194,11 @@ func parseOption(s string) (option, error) {
 	o.name, o.arg, hasArg = strings.Cut(parts[0], "=")
 	isIndex := o.name == "index" || o.name == "unique"
 	switch {
+	case o.name == "ref":
+		if o.arg == "" || len(parts) > 1 {
+			return o, fmt.Errorf("opció mal escrita %q: ha de ser ref=taula", s)
+		}
+		return o, nil
 	case !isIndex && !slices.Contains([]string{"key", "serial", "json"}, o.name):
 		return o, fmt.Errorf("opció desconeguda %q", s)
 	case hasArg && (!isIndex || o.arg == ""), len(parts) > 1 && !isIndex && o.name != "key":
@@ -386,12 +402,50 @@ func (m *model) args(index string, vals []any) ([]any, error) {
 
 // sync crea la taula o la posa d'acord amb l'estructura.
 func (m *model) sync(tx *Tx) error {
+	if err := m.syncTable(tx); err != nil {
+		return err
+	}
+	return m.syncRefs(tx)
+}
+
+// syncRefs afegeix les referències que falten. Va a part perquè, en obrir
+// diverses taules alhora, primer hi han de ser totes.
+func (m *model) syncRefs(tx *Tx) error {
+	if !slices.ContainsFunc(m.def.Fields, func(f Field) bool { return f.Ref != "" }) {
+		return nil
+	}
+	t, err := tx.Table(m.def.Name)
+	if err != nil {
+		return err
+	}
+	have, err := t.Def()
+	if err != nil {
+		return err
+	}
+	for _, f := range m.def.Fields {
+		at := slices.IndexFunc(have.Fields, func(h Field) bool { return h.Name == f.Name })
+		if f.Ref != "" && have.Fields[at].Ref == "" {
+			if err := t.AddRef(f.Name, f.Ref); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// syncTable fa tot el que no són referències noves.
+func (m *model) syncTable(tx *Tx) error {
 	names, err := tx.Tables()
 	if err != nil {
 		return err
 	}
 	if !slices.Contains(names, m.def.Name) {
-		_, err := tx.CreateTable(m.def)
+		def := m.def
+		def.Fields = slices.Clone(def.Fields)
+		for i := range def.Fields {
+			def.Fields[i].Ref = ""
+		}
+		_, err := tx.CreateTable(def)
 		return err
 	}
 	t, err := tx.Table(m.def.Name)
@@ -409,6 +463,8 @@ func (m *model) sync(tx *Tx) error {
 		return fail("la clau primària és diferent")
 	}
 	for i, f := range m.def.Fields {
+		ref := f.Ref
+		f.Ref = "" // ho fa syncRefs
 		at := slices.IndexFunc(have.Fields, func(h Field) bool { return h.Name == f.Name })
 		if at < 0 {
 			if f.Serial {
@@ -432,6 +488,11 @@ func (m *model) sync(tx *Tx) error {
 			return fail("el camp %q no coincideix en si admet NULL (punter)", f.Name)
 		case h.Serial != f.Serial:
 			return fail("el camp %q no coincideix en si és serial", f.Name)
+		case h.Ref != "" && h.Ref != ref:
+			if err := t.DropRef(f.Name); err != nil {
+				return err
+			}
+			have.Fields[at].Ref = ""
 		}
 	}
 	// Els índexs que sobren s'esborren, tret que siguin de camps que aquesta
@@ -441,6 +502,15 @@ func (m *model) sync(tx *Tx) error {
 		same := slices.ContainsFunc(m.def.Indexes, func(ix Index) bool { return equalIndex(ix, h) })
 		replaced := slices.ContainsFunc(m.def.Indexes, func(ix Index) bool { return ix.Name == h.Name })
 		if !same && (known || replaced) {
+			// Si el primer camp té una referència, potser necessita aquest índex.
+			// syncRefs la tornarà a posar.
+			at := slices.IndexFunc(have.Fields, func(f Field) bool { return f.Name == h.Fields[0].Name })
+			if _, ok := m.byName[h.Fields[0].Name]; ok && have.Fields[at].Ref != "" {
+				if err := t.DropRef(h.Fields[0].Name); err != nil {
+					return err
+				}
+				have.Fields[at].Ref = ""
+			}
 			if err := t.DropIndex(h.Name); err != nil {
 				return err
 			}

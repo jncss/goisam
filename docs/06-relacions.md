@@ -1,15 +1,56 @@
 # 6. Relacionar taules
 
-goisam no té `JOIN` ni claus foranes: una relació és un camp amb la clau de l'altra
-taula, i un índex per trobar-los. Com que tot passa dins del mateix procés, fer una
-cerca per cada registre costa microsegons, i un bucle és la manera normal de
-relacionar taules.
+Una relació és un camp amb la clau de l'altra taula, i un índex per trobar-los. No hi
+ha `JOIN`: com que tot passa dins del mateix procés, fer una cerca per cada registre
+costa microsegons, i un bucle és la manera normal de relacionar taules.
 
 | Relació | Com es fa |
 |---|---|
-| Un client té moltes factures | `Factura.ClientID` amb `index` |
+| Un client té moltes factures | `Factura.ClientID` amb `index` i `ref=clients` |
 | Una factura té moltes línies | `Linia` amb clau `(FacturaID, Num)`: no cal índex |
 | Molts amb molts | Una taula a part amb els dos identificadors a la clau |
+
+## Referències
+
+Amb `ref=taula`, goisam comprova que l'altre registre existeixi:
+
+```go
+type Comanda struct {
+	ID       int64  `goisam:"id,key,serial"`
+	ClientID int64  `goisam:"client,index,ref=clients"`
+	Agent    *int64 `goisam:"agent,index,ref=clients"` // pot ser nil
+}
+
+comandes, err := goisam.OpenStore[Comanda](db, "comandes")
+if err != nil {
+	return err
+}
+err = comandes.Insert(&Comanda{ClientID: 99})
+if errors.Is(err, goisam.ErrNoRef) {
+	fmt.Println("no hi ha cap client 99")
+}
+err = clients.Delete(7)
+if errors.Is(err, goisam.ErrInUse) {
+	fmt.Println("el client 7 té comandes")
+}
+```
+
+- **El camp** ha de tenir `index` o `unique`, o ser el primer de la clau primària. Si
+  no, esborrar un client obligaria a mirar totes les comandes.
+- **L'altra taula** ha de tenir una clau primària d'un sol camp, del mateix tipus. Pot
+  ser la mateixa taula: `Cap *int64` amb `ref=empleats`.
+- **Si pot faltar**, feu servir un punter. El `0` no vol dir «cap»: es buscaria el
+  registre 0.
+- **L'ordre compta.** Primer s'insereix el client i després la comanda, i s'esborren
+  al revés. `Delete` d'una consulta ja ho té en compte si els registres que esborra
+  es refereixen els uns als altres.
+- **En obrir les taules**, `OpenStore` necessita que l'altra ja existeixi. `OpenAll`
+  accepta qualsevol ordre.
+- **En una taula amb dades**, afegir `ref` les comprova totes. Si alguna no ho
+  compleix, dona `ErrNoRef` i no canvia res.
+
+No esborra mai en cascada: si en esborrar una factura se n'han d'esborrar les línies,
+feu-ho a la mateixa transacció, com a l'exemple.
 
 ## Un exemple complet
 
@@ -36,12 +77,12 @@ type Client struct {
 
 type Factura struct {
 	ID       int64 `goisam:"id,key,serial"`
-	ClientID int64 `goisam:"client,index"`
+	ClientID int64 `goisam:"client,index,ref=clients"`
 	Total    int64 `goisam:"total"` // en cèntims
 }
 
 type Linia struct {
-	FacturaID int64  `goisam:"factura,key:1"`
+	FacturaID int64  `goisam:"factura,key:1,ref=factures"`
 	Num       int    `goisam:"num,key:2"`
 	Concepte  string `goisam:"concepte"`
 	Import    int64  `goisam:"import"`
@@ -55,13 +96,11 @@ type Botiga struct {
 	Linies   *goisam.Store[Linia]   `goisam:"linies"`
 }
 
-// Facturar desa la factura i les línies, o res.
+// Facturar desa la factura i les línies, o res. Si el client no existeix, la
+// referència fa fallar l'Insert.
 func (b *Botiga) Facturar(clientID int64, linies ...Linia) (Factura, error) {
 	f := Factura{ClientID: clientID}
 	err := b.Update(func(b *Botiga) error {
-		if _, err := b.Clients.Get(clientID); err != nil {
-			return fmt.Errorf("client %d: %w", clientID, err)
-		}
 		for _, l := range linies {
 			f.Total += l.Import
 		}
@@ -79,23 +118,7 @@ func (b *Botiga) Facturar(clientID int64, linies ...Linia) (Factura, error) {
 	return f, err
 }
 
-var ErrTeFactures = errors.New("el client té factures")
-
-// EsborrarClient no deixa factures sense client.
-func (b *Botiga) EsborrarClient(id int64) error {
-	return b.Update(func(b *Botiga) error {
-		n, err := b.Factures.By("client").Eq(id).Limit(1).Count()
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			return ErrTeFactures
-		}
-		return b.Clients.Delete(id)
-	})
-}
-
-// EsborrarFactura n'esborra també les línies.
+// EsborrarFactura n'esborra també les línies, que van primer.
 func (b *Botiga) EsborrarFactura(id int64) error {
 	return b.Update(func(b *Botiga) error {
 		if _, err := b.Linies.By("").Eq(id).Delete(); err != nil {
@@ -105,8 +128,8 @@ func (b *Botiga) EsborrarFactura(id int64) error {
 	})
 }
 
-// Baixa esborra el client i tot el que té. Com que EsborrarFactura i
-// EsborrarClient continuen aquesta transacció, es fa tot o res.
+// Baixa esborra el client i tot el que té. Com que EsborrarFactura continua
+// aquesta transacció, es fa tot o res.
 func (b *Botiga) Baixa(id int64) error {
 	return b.Update(func(b *Botiga) error {
 		factures, err := b.Factures.By("client").Eq(id).Slice()
@@ -118,7 +141,7 @@ func (b *Botiga) Baixa(id int64) error {
 				return err
 			}
 		}
-		return b.EsborrarClient(id)
+		return b.Clients.Delete(id)
 	})
 }
 
@@ -183,10 +206,11 @@ func run() error {
 	}
 
 	_, err = b.Facturar(99, Linia{Concepte: "Res", Import: 1})
-	fmt.Println("client que no existeix:", errors.Is(err, goisam.ErrNotFound))
-	fmt.Println("esborrar l'Anna:", b.EsborrarClient(anna.ID))
+	fmt.Println("client que no existeix:", errors.Is(err, goisam.ErrNoRef))
+	err = b.Clients.Delete(anna.ID)
+	fmt.Println("l'Anna té factures:", errors.Is(err, goisam.ErrInUse))
 	fmt.Println("esborrar la factura del Biel:", b.EsborrarFactura(f.ID))
-	fmt.Println("esborrar el Biel:", b.EsborrarClient(biel.ID))
+	fmt.Println("esborrar el Biel:", b.Clients.Delete(biel.ID))
 	fmt.Println("donar de baixa l'Anna:", b.Baixa(anna.ID))
 	n, err := b.Linies.By("").Count()
 	fmt.Println("línies que queden:", n)
@@ -203,7 +227,7 @@ Factura 1, Anna: 169.50 €
 Factura 2, Biel: 25.00 €
   1. Llum: 25.00 €
 client que no existeix: true
-esborrar l'Anna: el client té factures
+l'Anna té factures: true
 esborrar la factura del Biel: <nil>
 esborrar el Biel: <nil>
 donar de baixa l'Anna: <nil>
@@ -215,10 +239,11 @@ El que val la pena copiar-ne:
 - **Una estructura amb totes les taules.** `OpenAll` les obre, i `b.Update` i `b.View`
   les donen dins d'una transacció. Vegeu
   [Transaccions](05-transaccions.md#sense-with-openall).
-- **Funcions fetes d'altres funcions.** `Baixa` crida `EsborrarFactura` i
-  `EsborrarClient`, que també es poden cridar soles.
-- **Les regles a les vostres funcions.** goisam no comprova que el client d'una
-  factura existeixi; ho fa `Facturar`, dins de la mateixa transacció.
+- **Funcions fetes d'altres funcions.** `Baixa` crida `EsborrarFactura`, que
+  també es pot cridar sola.
+- **Les referències als tags.** Així no hi ha manera de deixar una factura sense
+  client, ni una línia sense factura, encara que el programa s'equivoqui.
+- **La resta de regles, a les vostres funcions**, dins d'una transacció.
 - **El total desat a la factura.** Es calcula un sol cop, quan es crea.
 
 ## Molts amb molts
@@ -227,8 +252,8 @@ Un alumne va a molts cursos, i un curs té molts alumnes:
 
 ```go
 type Matricula struct {
-	AlumneID int64 `goisam:"alumne,key:1"`
-	CursID   int64 `goisam:"curs,key:2,index"`
+	AlumneID int64 `goisam:"alumne,key:1,ref=alumnes"`
+	CursID   int64 `goisam:"curs,key:2,index,ref=cursos"`
 }
 
 matricules, err := goisam.OpenStore[Matricula](db, "matricules")

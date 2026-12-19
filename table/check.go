@@ -2,6 +2,7 @@ package table
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 
 	"github.com/jncss/goisam/pager"
@@ -9,7 +10,7 @@ import (
 
 // Check comprova tot el fitxer: l'estructura de cada arbre, que cada registre
 // es pugui llegir i tingui la clau que li toca, i que cada índex tingui
-// exactament una entrada per registre. Si visit no és nil, la crida un cop per
+// exactament una entrada per registre, i que les referències existeixin. Si visit no és nil, la crida un cop per
 // pàgina en ús.
 func (tx *Tx) Check(visit func(pager.PageID)) error {
 	if _, err := tx.cat.Check(visit); err != nil {
@@ -45,6 +46,11 @@ func (t *Table) check(visit func(pager.PageID)) error {
 			return fmt.Errorf("%w: l'índex %q té %d entrades per a %d registres", ErrCorrupt, ix.name, ist.Entries, st.Entries)
 		}
 	}
+	for _, r := range t.refs {
+		if err := t.tx.checkTarget(&t.meta, t.meta.Fields[t.live[r.pos]]); err != nil {
+			return fmt.Errorf("%w: %w", ErrCorrupt, err)
+		}
+	}
 	c := t.primary.Cursor()
 	for ok := c.First(); ok; ok = c.Next() {
 		rec, err := c.Value()
@@ -64,6 +70,13 @@ func (t *Table) check(visit func(pager.PageID)) error {
 		}
 		if t.serialPos >= 0 && row[t.serialPos].(int64) > t.serial {
 			return fmt.Errorf("%w: un valor Serial és més gran que el comptador (%d)", ErrCorrupt, t.serial)
+		}
+		for _, r := range t.refs {
+			if err := t.checkRef(r, row, pk); errors.Is(err, ErrNoRef) {
+				return fmt.Errorf("%w: %w", ErrCorrupt, err)
+			} else if err != nil {
+				return err
+			}
 		}
 		for _, ix := range t.indexes {
 			entry, n, err := t.entry(ix, row, pk)

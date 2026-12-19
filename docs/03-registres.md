@@ -5,7 +5,7 @@
 | `Insert` | `ErrDuplicate` | L'afegeix |
 | `Update` | El substitueix | `ErrNotFound` |
 | `Upsert` | El substitueix | L'afegeix |
-| `Delete` | L'esborra | `ErrNotFound` |
+| `Delete` | L'esborra | `ErrNotFound`, o `ErrInUse` si un altre hi fa [referència](06-relacions.md#referències) |
 | `Get` | El retorna | `ErrNotFound` |
 
 «Existeix» vol dir que hi ha un registre amb la mateixa clau primària.

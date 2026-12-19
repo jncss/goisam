@@ -256,3 +256,63 @@ func TestLoadRowThatLooksLikeAHeader(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestLoadRefs(t *testing.T) {
+	type Node struct {
+		ID   int64  `goisam:"id,key"`
+		Pare *int64 `goisam:"pare,index,ref=nodes"`
+		Z    string `goisam:"z,index,ref=zones"` // va després per ordre alfabètic
+	}
+	type Zona struct {
+		ID string `goisam:"id,key"`
+	}
+	type arbre struct {
+		goisam.Tables[arbre]
+		Nodes *goisam.Store[Node] `goisam:"nodes"`
+		Zones *goisam.Store[Zona] `goisam:"zones"`
+	}
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "a.db"), filepath.Join(dir, "b.db")
+	db, err := goisam.Open(src, nil)
+	must(t, err)
+	a, err := goisam.OpenAll[arbre](db)
+	must(t, err)
+	must(t, a.Zones.Insert(&Zona{"n"}))
+	two := int64(2)
+	must(t, a.Nodes.Insert(&Node{ID: 2, Z: "n"}))
+	must(t, a.Nodes.Insert(&Node{ID: 1, Pare: &two, Z: "n"})) // el pare ve després
+	must(t, db.Close())
+
+	want := dumpOf(t, src)
+	if !strings.Contains(want, `"ref":"zones"`) {
+		t.Fatal(want)
+	}
+	defer func(n int) { loadBatch = n }(loadBatch)
+	loadBatch = 1
+	mustLoad(t, want, dst)
+	if got := dumpOf(t, dst); got != want {
+		t.Fatalf("%s\n%s", got, want)
+	}
+	// A un fitxer que ja té les taules, també si surten dos cops.
+	header, _, _ := strings.Cut(want, "\n")
+	more := header + "\n" + `{"id":8,"pare":9,"z":"s"}` + "\n" + header + "\n" + `{"id":9,"z":"s"}` + "\n"
+	zones := want[strings.Index(want, `{"taula":"zones"`):]
+	zones, _, _ = strings.Cut(zones, "\n")
+	if code, _, errOut := execIn(more, "load", dst); code == 0 || !strings.Contains(errOut, "no existeix") {
+		t.Fatal(errOut)
+	}
+	if got := dumpOf(t, dst); got != want {
+		t.Fatal("ha quedat a mitges")
+	}
+	mustLoad(t, more+zones+"\n"+`{"id":"s"}`, dst)
+	if got := dumpOf(t, dst); strings.Count(got, `"ref"`) != 2 || strings.Count(got, "\n") != 8 {
+		t.Fatal(got)
+	}
+	// Una taula sola no es pot carregar sense l'altra.
+	_, nodes, _ := exec("dump", src, "nodes")
+	other := filepath.Join(dir, "c.db")
+	if code, _, _ := execIn(nodes, "load", other); code == 0 {
+		t.Fatal("falta la taula zones")
+	}
+	noFile(t, other)
+}

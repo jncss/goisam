@@ -42,6 +42,7 @@ type Store[T any] struct {
 //	index=nom    forma part de l'índex nom, que pot tenir diversos camps
 //	unique       com index, però sense valors repetits; també unique=nom
 //	json         es desa com a JSON; serveix per a qualsevol tipus
+//	ref=taula    ha de ser la clau primària d'un registre d'aquella taula
 //
 // A key, index i unique s'hi pot afegir la posició dins la clau (si no, l'ordre
 // és el de l'estructura) i :desc per a l'ordre descendent. Per exemple:
@@ -283,7 +284,8 @@ func (s *Store[T]) write(recs []*T, f func(t *Table, v reflect.Value) error) err
 
 // Insert afegeix registres, tots o cap si la transacció és pròpia. Si tenen un
 // camp serial a zero, hi escriu el número assignat. Retorna ErrDuplicate si la
-// clau primària o un valor unique ja hi són.
+// clau primària o un valor unique ja hi són, i ErrNoRef si un camp ref diu un
+// registre que no existeix.
 func (s *Store[T]) Insert(recs ...*T) error { return s.write(recs, s.m.insert) }
 
 // Update substitueix els registres que tenen la mateixa clau primària. Si algun
@@ -301,7 +303,8 @@ func (s *Store[T]) Upsert(recs ...*T) error {
 	})
 }
 
-// Delete esborra el registre amb aquesta clau primària, o retorna ErrNotFound.
+// Delete esborra el registre amb aquesta clau primària, o retorna ErrNotFound. Si
+// altres registres hi fan referència (ref), retorna ErrInUse.
 func (s *Store[T]) Delete(key ...any) error {
 	key, err := s.m.args("", key)
 	if err != nil {
@@ -622,7 +625,7 @@ func (q Query[T]) Count() (int, error) {
 // ni un moment: per sumar 1 a un camp unique cal començar pel més gran.
 func (q Query[T]) Update(f func(*T)) (int, error) {
 	m := q.s.m
-	return q.modify(func(t *Table, rec *T) error {
+	update := func(t *Table, rec *T) error {
 		v := reflect.ValueOf(rec).Elem()
 		before, err := m.key(v)
 		if err != nil {
@@ -642,25 +645,50 @@ func (q Query[T]) Update(f func(*T)) (int, error) {
 			return fmt.Errorf("%w: Update no pot canviar la clau primària (%v per %v)", ErrRow, before, after)
 		}
 		return m.replace(t, v)
+	}
+	return q.modify(func(t *Table, recs []*T) error {
+		for _, rec := range recs {
+			if err := update(t, rec); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
 // Delete esborra els registres de la consulta i retorna quants n'hi havia. Com a
-// Update, o els esborra tots o cap.
+// Update, o els esborra tots o cap. Poden fer referència els uns als altres, però
+// si n'hi fa algun altre registre, retorna ErrInUse.
 func (q Query[T]) Delete() (int, error) {
 	m := q.s.m
-	return q.modify(func(t *Table, rec *T) error {
-		pk, err := m.key(reflect.ValueOf(rec).Elem())
-		if err != nil {
-			return err
+	return q.modify(func(t *Table, recs []*T) error {
+		for {
+			var inUse []*T
+			var last error
+			for _, rec := range recs {
+				pk, err := m.key(reflect.ValueOf(rec).Elem())
+				if err == nil {
+					err = t.Delete(pk...)
+				}
+				if errors.Is(err, ErrInUse) {
+					inUse, last = append(inUse, rec), err
+				} else if err != nil {
+					return err
+				}
+			}
+			// Potser els que hi feien referència ja s'han esborrat. En una llista
+			// de pares a fills, a l'inrevés surten tots a la segona volta.
+			if len(inUse) == 0 || len(inUse) == len(recs) {
+				return last
+			}
+			slices.Reverse(inUse)
+			recs = inUse
 		}
-		return t.Delete(pk...)
 	})
 }
 
-// modify crida f amb cada registre de la consulta, després d'haver-los llegit
-// tots.
-func (q Query[T]) modify(f func(t *Table, rec *T) error) (int, error) {
+// modify crida f amb els registres de la consulta.
+func (q Query[T]) modify(f func(t *Table, recs []*T) error) (int, error) {
 	var recs []*T
 	apply := func(tx *Tx) error {
 		q.s = q.s.With(tx)
@@ -673,10 +701,10 @@ func (q Query[T]) modify(f func(t *Table, rec *T) error) (int, error) {
 		} else {
 			err = q.scan(func(rec *T) bool { recs = append(recs, rec); return true })
 		}
-		for i := 0; i < len(recs) && err == nil; i++ {
-			err = f(t, recs[i])
+		if err != nil {
+			return err
 		}
-		return err
+		return f(t, recs)
 	}
 	var err error
 	if q.s.tx != nil {
