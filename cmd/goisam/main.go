@@ -1,7 +1,8 @@
-// L'ordre goisam comprova i bolca fitxers goisam.
+// L'ordre goisam comprova, bolca i compacta fitxers goisam.
 //
 //	goisam check fitxer           comprova que el fitxer sigui correcte
 //	goisam dump fitxer [taula]    bolca les taules en JSON, un objecte per línia
+//	goisam compact fitxer nou     copia el fitxer a un de nou sense espai lliure
 package main
 
 import (
@@ -20,10 +21,13 @@ import (
 const usage = `Ús:
   goisam check fitxer           comprova que el fitxer sigui correcte
   goisam dump fitxer [taula]    bolca les taules en JSON, un objecte per línia
+  goisam compact fitxer nou     copia el fitxer a un de nou sense espai lliure
 
 dump escriu, per a cada taula, una línia {"taula": ..., "definicio": ...} i
 després una línia per registre. Els camps bytes van en base64. Els textos que no
 són UTF-8 es bolquen com a {"base64": ...}, i NaN i els infinits com a text.
+
+compact no toca el fitxer original, i comprova el nou abans d'acabar.
 `
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -36,6 +40,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		f = func(db *goisam.DB) error { return check(db, out) }
 	case (len(args) == 2 || len(args) == 3) && args[0] == "dump":
 		f = func(db *goisam.DB) error { return dump(db, out, args[2:]) }
+	case len(args) == 3 && args[0] == "compact":
+		f = func(db *goisam.DB) error { return compact(db, out, args[2]) }
 	default:
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -53,6 +59,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func compact(db *goisam.DB, out io.Writer, path string) error {
+	if err := db.CopyTo(path); err != nil {
+		return err
+	}
+	// Si l'original tenia un índex que no quadra, la còpia també.
+	dst, err := goisam.Open(path, &goisam.Options{MustExist: true})
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	if err := dst.Check(); err != nil {
+		return fmt.Errorf("la còpia %s no és correcta: %w", path, err)
+	}
+	a, b := db.Stats(), dst.Stats()
+	fmt.Fprintf(out, "correcte: de %d a %d pàgines de %d bytes\n", a.NumPages, b.NumPages, b.PageSize)
+	return nil
 }
 
 func check(db *goisam.DB, out io.Writer) error {

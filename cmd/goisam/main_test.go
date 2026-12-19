@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/jncss/goisam"
+	"github.com/jncss/goisam/btree"
+	"github.com/jncss/goisam/pager"
 )
 
 func makeFile(t *testing.T) string {
@@ -96,6 +99,54 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+func TestCompact(t *testing.T) {
+	path := makeFile(t)
+	dst := filepath.Join(t.TempDir(), "nou.db")
+	if code, out, errOut := exec("compact", path, dst); code != 0 || !strings.HasPrefix(out, "correcte: de ") || errOut != "" {
+		t.Fatalf("%d\n%s\n%s", code, out, errOut)
+	}
+	_, a, _ := exec("dump", path)
+	if code, b, _ := exec("dump", dst); code != 0 || a != b {
+		t.Fatalf("%d\n%s\n%s", code, a, b)
+	}
+	if code, out, errOut := exec("compact", path, dst); code != 1 || out != "" || errOut == "" {
+		t.Fatalf("%d\n%s\n%s", code, out, errOut)
+	}
+}
+
+// Un índex que no quadra es copia tal com és: ho ha de detectar la comprovació.
+func TestCompactChecksTheCopy(t *testing.T) {
+	path := makeFile(t)
+	p, err := pager.Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := p.BeginWrite()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := btree.Edit(w, w.Root())
+	def, _, err := cat.Get([]byte("t"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(def, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["Indexes"].([]any)[0].(map[string]any)["Root"] = 0 // índex buit
+	m["Serial"] = json.Number("9223372036854775807")     // any el llegeix com a float64
+	if def, err = json.Marshal(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(cat.Put([]byte("t"), def), w.SetRoot(cat.Root()), w.Commit(), p.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := exec("compact", path, filepath.Join(t.TempDir(), "n")); code != 1 || out != "" || !strings.Contains(errOut, "no és correcta") {
+		t.Fatalf("%d\n%s\n%s", code, out, errOut)
+	}
+}
+
 func TestUsage(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "no")
 	if code, _, _ := exec("check", missing); code != 1 {
@@ -104,7 +155,7 @@ func TestUsage(t *testing.T) {
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("no s'ha de crear el fitxer")
 	}
-	for _, args := range [][]string{{}, {"check"}, {"res", "x"}, {"check", "a", "b"}, {"dump", "a", "b", "c"}} {
+	for _, args := range [][]string{{}, {"check"}, {"res", "x"}, {"check", "a", "b"}, {"dump", "a", "b", "c"}, {"compact", "a"}, {"compact", "a", "b", "c"}} {
 		if code, _, errOut := exec(args...); code != 2 || errOut != usage {
 			t.Fatal(args, code)
 		}

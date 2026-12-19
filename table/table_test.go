@@ -769,6 +769,8 @@ func TestModel(t *testing.T) {
 }
 
 func runModel(t *testing.T, seed int64) {
+	defer func(n int) { copyBatch = n }(copyBatch)
+	copyBatch = 3000 // perquè Copy faci diversos commits
 	rng := rand.New(rand.NewSource(seed))
 	p, path := newPager(t, 512)
 	committed := model{
@@ -929,6 +931,16 @@ func runModel(t *testing.T, seed int64) {
 		checkFile(t, p)
 		r := beginRead(t, p)
 		committed.verify(t, open(t, r, "t"))
+		if rng.Intn(5) == 0 { // es continua treballant amb una còpia compacta
+			q, qpath := newPager(t, 512)
+			must(t, Copy(r, q))
+			must(t, r.Rollback())
+			must(t, p.Close())
+			p, path = q, qpath
+			checkFile(t, p)
+			r = beginRead(t, p)
+			committed.verify(t, open(t, r, "t"))
+		}
 		must(t, r.Rollback())
 	}
 }

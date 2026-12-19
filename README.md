@@ -118,6 +118,12 @@ i afegir-ne un de nou. Canviar-ne el tipus, o la clau primària, dona `ErrSchema
 go install github.com/jncss/goisam/cmd/goisam@latest
 goisam check dades.db            # comprova el fitxer
 goisam dump dades.db [taula]     # el bolca en JSON
+goisam compact dades.db nou.db   # en fa una còpia sense espai lliure
 ```
+
+El fitxer no s'encongeix mai sol: l'espai dels registres esborrats es reutilitza.
+Per recuperar-lo, `compact` escriu un fitxer nou sense tocar l'original. Des d'un
+programa, `db.CopyTo("copia.db")` fa el mateix amb la base de dades en ús, i
+serveix de còpia de seguretat.
 
 Per treballar sense estructures hi ha `Tx.CreateTable`, `Table` i `Cursor`.

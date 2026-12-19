@@ -314,7 +314,7 @@ func Create(path string, opts *Options) (*Pager, error) {
 		if err := f.Sync(); err != nil {
 			return fail(err)
 		}
-		syncDir(path)
+		SyncDir(path)
 	}
 	return newPager(f, o, m, int64(len(buf))), nil
 }
@@ -377,7 +377,9 @@ func (p *Pager) lockWriter() error {
 
 func (p *Pager) unlockWriter() { <-p.writer }
 
-func syncDir(path string) {
+// SyncDir fa durable la creació o el canvi de nom de path, si el sistema ho
+// permet.
+func SyncDir(path string) {
 	if d, err := os.Open(filepath.Dir(path)); err == nil {
 		d.Sync()
 		d.Close()
@@ -430,6 +432,15 @@ func (p *Pager) loadFreelist() error {
 
 // PageSize retorna la mida de pàgina en bytes.
 func (p *Pager) PageSize() int { return p.pageSize }
+
+// FileMode retorna els permisos del fitxer.
+func (p *Pager) FileMode() (os.FileMode, error) {
+	st, err := p.f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	return st.Mode().Perm(), nil
+}
 
 // Close tanca el fitxer. Espera que acabi l'escriptor actual; si triga més de
 // BusyTimeout, retorna ErrBusy i el fitxer continua obert. Els lectors han

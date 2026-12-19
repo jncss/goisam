@@ -42,7 +42,7 @@ Mòdul: `github.com/jncss/goisam`.
 - [x] `table/`: catàleg, taules, índexs secundaris (únics o no) dins la mateixa transacció, evolució d'esquema (`AddField`/`DropField`), cursors per índex i `Tx.Check` de tot el fitxer.
 - [x] Camps `Serial` (autoincrementals), amb el comptador al catàleg.
 - [x] API pública al paquet arrel ([goisam.go](goisam.go)): `Open`, `Update`, `View`, `Check`, `Stats`. Exemple a [example_test.go](example_test.go).
-- [x] Eina [cmd/goisam](cmd/goisam/main.go): `check fitxer` i `dump fitxer [taula]` (JSON per línies).
+- [x] Eina [cmd/goisam](cmd/goisam/main.go): `check fitxer`, `dump fitxer [taula]` (JSON per línies) i `compact fitxer nou`.
 - [x] Estructures amb tags: `OpenStore[T]`, `Store` i `Query` ([store.go](store.go), [model.go](model.go)). Documentació d'ús al [README.md](README.md).
 
 Cap pas pendent decidit.
@@ -100,6 +100,7 @@ Cap pas pendent decidit.
 - El paquet arrel només hi posa `DB` i `Tx`; `Table`, `Cursor`, `Def`... són àlies dels tipus de `table`. Un error nou que l'usuari hagi de comprovar s'ha de reexportar a `goisam.go`.
 - `goisam.ErrCorrupt` cobreix els errors de corrupció de totes les capes, però només en els errors que tornen `Open`, `Update`, `View` i `Check` (`wrap`). Dins d'una transacció, un `Table.Get` torna encara l'error de la seva capa.
 - Cridar `Update` o `Close` (o un `Store` sense `With`) des de dins d'un `Update` dona `ErrBusy` quan passa `Options.BusyTimeout` (per defecte 30 s; negatiu = sense límit). `Stats`, `View` i `Check` sí que s'hi poden cridar, i veuen l'últim estat confirmat.
+- `DB.CopyTo` ([copy.go](copy.go), `table.Copy`) copia els arbres clau a clau a un fitxer nou, en transaccions de `copyBatch` bytes per no tenir-ho tot en memòria. Escriu a `path.tmp` i el canvia de nom al final; mai sobreescriu res. No reescriu els registres: les dades dels camps trets amb `DropField` hi continuen.
 - El `dump` és per inspeccionar o exportar; no hi ha cap ordre per tornar-lo a carregar.
 
 ## Convenció de `keyenc`

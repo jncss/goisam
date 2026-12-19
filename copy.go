@@ -1,0 +1,57 @@
+package goisam
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+
+	"github.com/jncss/goisam/pager"
+	"github.com/jncss/goisam/table"
+)
+
+// CopyTo copia la base de dades a un fitxer nou, compacte: sense l'espai lliure
+// que s'hagi acumulat i amb les pàgines plenes. Serveix per fer còpies de
+// seguretat amb la base de dades en ús, i per recuperar espai.
+//
+// Copia l'estat de quan es crida i no bloqueja les escriptures; mentre dura
+// compta com un View. path no ha d'existir (os.ErrExist). Les dades s'escriuen
+// primer a path + ".tmp", i path només apareix quan la còpia és completa i al
+// disc.
+func (db *DB) CopyTo(path string) (err error) {
+	if _, err := os.Lstat(path); err == nil {
+		return &fs.PathError{Op: "copy", Path: path, Err: os.ErrExist}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	tx, err := table.BeginRead(db.p)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	mode, err := db.p.FileMode()
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	p, err := pager.Create(tmp, &pager.Options{PageSize: db.p.PageSize(), FileMode: mode})
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("goisam: hi ha una altra còpia en marxa, o en va quedar una a mitges: %w", err)
+	}
+	if err != nil {
+		return err
+	}
+	err = table.Copy(tx, p)
+	if e := p.Close(); err == nil {
+		err = e
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return wrap(err)
+	}
+	pager.SyncDir(path)
+	return nil
+}

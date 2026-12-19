@@ -1,0 +1,113 @@
+package goisam
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func TestCopyTo(t *testing.T) {
+	db, path := newDB(t)
+	for i := range 300 {
+		must(t, insert(db, fmt.Sprint("n", i)))
+	}
+	if runtime.GOOS != "windows" {
+		must(t, os.Chmod(path, 0o400))
+	}
+	dst := filepath.Join(t.TempDir(), "copia.db")
+	// Dins d'un Update també es pot, i copia l'últim estat confirmat.
+	undo := errors.New("rollback")
+	wantErr(t, db.Update(func(tx *Tx) error {
+		must(t, tx.DropTable("persones"))
+		must(t, db.CopyTo(dst))
+		return undo
+	}), undo)
+
+	st, err := os.Stat(dst)
+	must(t, err)
+	if was, err := os.Stat(path); err != nil || st.Mode() != was.Mode() || st.Size() >= was.Size() {
+		t.Fatalf("còpia %v %d, original %v %d", st.Mode(), st.Size(), was.Mode(), was.Size())
+	}
+	must(t, os.Chmod(dst, 0o600))
+	c, err := Open(dst, &Options{MustExist: true})
+	must(t, err)
+	defer c.Close()
+	must(t, c.Check())
+	if a, b := count(t, db), count(t, c); a != 300 || b != a {
+		t.Fatalf("original %d, còpia %d", a, b)
+	}
+	noTmp(t, dst)
+}
+
+func noTmp(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path + ".tmp"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ha quedat el fitxer temporal (%v)", err)
+	}
+}
+
+func TestCopyToNeverOverwrites(t *testing.T) {
+	db, path := newDB(t)
+	wantErr(t, db.CopyTo(path), os.ErrExist)
+	dst := filepath.Join(t.TempDir(), "c.db")
+	must(t, os.WriteFile(dst, []byte("meu"), 0o600))
+	wantErr(t, db.CopyTo(dst), os.ErrExist)
+	noTmp(t, dst)
+
+	other := filepath.Join(t.TempDir(), "d.db")
+	must(t, os.WriteFile(other+".tmp", []byte("meu"), 0o600))
+	wantErr(t, db.CopyTo(other), os.ErrExist)
+	for _, f := range []string{dst, other + ".tmp"} {
+		if b, err := os.ReadFile(f); err != nil || string(b) != "meu" {
+			t.Fatalf("%s: %q %v", f, b, err)
+		}
+	}
+	must(t, db.Check())
+}
+
+func TestCopyToFromDamagedFile(t *testing.T) {
+	db, path := newDB(t)
+	for i := range 100 {
+		must(t, insert(db, fmt.Sprint("n", i)))
+	}
+	must(t, db.Close())
+	b, err := os.ReadFile(path)
+	must(t, err)
+	// Es malmet cada pàgina, d'una en una. O la còpia falla, o la pàgina era
+	// lliure i la còpia ha de ser completa: mai no pot perdre res en silenci.
+	failed := 0
+	for off := 1024; off < len(b); off += 512 {
+		b[off+100] ^= 1
+		must(t, os.WriteFile(path, b, 0o600))
+		b[off+100] ^= 1
+		d, err := Open(path, nil)
+		if err != nil {
+			continue // era de la llista de lliures
+		}
+		dst := filepath.Join(t.TempDir(), "c.db")
+		err = d.CopyTo(dst)
+		d.Close()
+		noTmp(t, dst)
+		if err != nil {
+			failed++
+			wantErr(t, err, ErrCorrupt)
+			if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("no hi ha d'haver cap còpia")
+			}
+			continue
+		}
+		c, err := Open(dst, nil)
+		must(t, err)
+		must(t, c.Check())
+		if n := count(t, c); n != 100 {
+			t.Fatalf("pàgina %d: la còpia té %d registres de 100", off/512, n)
+		}
+		must(t, c.Close())
+	}
+	if failed < 5 {
+		t.Fatalf("només han fallat %d còpies", failed)
+	}
+}
