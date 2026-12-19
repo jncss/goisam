@@ -152,6 +152,50 @@ registre. Amb `Limit` en guarda molts menys.
 ultims, err := clients.By("").Reverse().Limit(5).Slice() // els cinc últims
 ```
 
+## Sumar i agrupar
+
+`goisam.Sum` suma un valor de cada registre de la consulta:
+
+```go
+total, err := goisam.Sum(factures.By("client").Eq(7),
+	func(f *Factura) int64 { return f.Total })
+```
+
+`goisam.GroupBy` ho fa per grups. Li heu de dir què tenen en comú els registres d'un
+grup i quin valor s'ha de sumar:
+
+```go
+perClient, err := goisam.GroupBy(factures.By("client"),
+	func(f *Factura) int64 { return f.ClientID },
+	func(f *Factura) int64 { return f.Total })
+for _, g := range perClient {
+	fmt.Println(g.Key, g.Count, g.Sum, g.Min, g.Max, g.Mean())
+}
+```
+
+Per comptar, `goisam.CountBy`:
+
+```go
+perCiutat, err := goisam.CountBy(clients.By(""), func(c *Client) string { return c.Ciutat })
+for _, g := range perCiutat {
+	fmt.Println(g.Key, g.Count)
+}
+```
+
+I `goisam.Summarize` és com `Sum`, però dona també `Count`, `Min`, `Max` i `Mean()`.
+
+- Serveixen amb qualsevol consulta, també amb `Where`, `Limit` o dins d'una
+  transacció. Per a tota la taula, `By("")`.
+- Els grups surten en l'ordre en què la consulta els troba: amb `By("client")`, per
+  client. Per a un altre ordre, com de més a menys, feu servir `slices.SortFunc`.
+- Per agrupar per mesos, la clau pot ser `f.Data.Format("2006-01")`. Per més d'una cosa
+  alhora, una estructura.
+- La clau no pot ser un punter: retorneu el valor, i decidiu què feu amb els `nil`.
+- Han de llegir tots els registres de la consulta, però en memòria només hi tenen un
+  resum per grup. Comptar-los tots és més ràpid amb `Count()`.
+- Si la suma no cap al tipus, dona `ErrSumOverflow`. Amb diners, sumeu cèntims en un
+  `int64`: els `float64` no sumen exactament els decimals.
+
 ## Modificar i esborrar en bloc
 
 Una consulta també pot modificar o esborrar els registres que tria. Retornen

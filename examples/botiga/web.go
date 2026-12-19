@@ -29,7 +29,7 @@ var plantilles = func() map[string]*template.Template {
 		"data":  func(t time.Time) string { return t.Local().Format("02/01/2006") },
 	}
 	m := map[string]*template.Template{}
-	for _, nom := range []string{"clients", "client", "clientform", "factures", "factura", "facturaform", "error"} {
+	for _, nom := range []string{"clients", "client", "clientform", "factures", "factura", "facturaform", "resum", "error"} {
 		m[nom] = template.Must(template.New("base.html").Funcs(funcs).
 			ParseFS(fitxers, "plantilles/base.html", "plantilles/"+nom+".html"))
 	}
@@ -59,6 +59,7 @@ func novaWeb(b *Botiga) http.Handler {
 	handle("GET /clients/{id}/factura", s.facturaNova)
 	handle("POST /clients/{id}/factura", s.facturaNova)
 	handle("GET /factures", s.factures)
+	handle("GET /resum", s.resum)
 	handle("GET /factures/{id}", s.factura)
 	handle("POST /factures/{id}/esborrar", s.facturaEsborrar)
 	return mateixOrigen(mux)
@@ -260,6 +261,14 @@ func (s *web) factures(w http.ResponseWriter, r *http.Request) error {
 		ultima = llista[len(llista)-1].ID
 	}
 	return mostra(w, http.StatusOK, "factures", map[string]any{"Factures": llista, "Ultima": ultima})
+}
+
+func (s *web) resum(w http.ResponseWriter, r *http.Request) error {
+	millors, total, err := s.b.MillorsClients(10)
+	if err != nil {
+		return err
+	}
+	return mostra(w, http.StatusOK, "resum", map[string]any{"Millors": millors, "Total": total})
 }
 
 func (s *web) factura(w http.ResponseWriter, r *http.Request) error {

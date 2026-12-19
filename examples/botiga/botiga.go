@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -141,4 +143,38 @@ func (b *Botiga) UltimesFactures(n int, despres int64) (out []FacturaClient, mes
 		return nil
 	})
 	return out, mes, err
+}
+
+// Facturat és el que s'ha facturat a un client.
+type Facturat struct {
+	Client   Client
+	Factures int
+	Total    int64
+}
+
+// MillorsClients retorna els n clients a qui s'ha facturat més, del primer a
+// l'últim, i el total de tots.
+func (b *Botiga) MillorsClients(n int) (out []Facturat, total int64, err error) {
+	err = b.View(func(b *Botiga) error {
+		grups, err := goisam.GroupBy(b.Factures.By(""),
+			func(f *Factura) int64 { return f.ClientID },
+			func(f *Factura) int64 { return f.Total })
+		if err != nil {
+			return err
+		}
+		slices.SortStableFunc(grups, func(x, y goisam.Group[int64, int64]) int { return cmp.Compare(y.Sum, x.Sum) })
+		for i, g := range grups {
+			total += g.Sum
+			if i >= n {
+				continue
+			}
+			c, err := b.Clients.Get(g.Key)
+			if err != nil {
+				return err
+			}
+			out = append(out, Facturat{c, g.Count, g.Sum})
+		}
+		return nil
+	})
+	return out, total, err
 }

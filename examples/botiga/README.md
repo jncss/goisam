@@ -34,4 +34,5 @@ carpeta ha d'existir.
 | Esborrar les línies amb la factura | `ref=factures:cascade` | `Linia` |
 | Les factures d'un client, de més nova a més antiga | Un índex de dos camps | `client_data` |
 | Fer còpies de seguretat amb la web en marxa | `Backup` | `ferCopies` |
+| Els clients amb més facturació | `GroupBy` | `MillorsClients` |
 | Passar pàgines | `After` amb la data i l'ID | `UltimesFactures` |

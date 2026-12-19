@@ -119,6 +119,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - `Validate() error` (`Validator`) es crida a `Store.write`, per a tots els registres i abans d'obrir la transacció, i a `Query.Update`, abans de mirar si ha canviat la clau. L'error porta `ErrInvalid`. Les capes de sota no en saben res.
 - `Query` és immutable: cada mètode en retorna una còpia (compte amb compartir `where`). Primer s'apliquen els límits de l'índex, després `Where`, `OrderBy` (estable) i al final `Limit`; `Reverse` inverteix el resultat sencer, empats inclosos. Amb `OrderBy`, `All` ja ha tancat la seva transacció quan dona el primer registre.
 - `Query.Update`/`Delete` llegeixen tots els registres abans de tocar-ne cap (si no, canviar un camp de l'índex que es recorre en repetiria). `Update` comprova que no canviï la clau primària: si no, trepitjaria un altre registre.
+- `Sum`, `Summarize`, `GroupBy` i `CountBy` ([group.go](group.go)) són funcions i no mètodes perquè un mètode de Go no pot tenir tipus nous. Recorren `Query.All`: han de respectar tot el que digui la consulta.
 - Cada mètode obre la seva transacció, tret que el `Store` vingui de `With(tx)`.
 - `OpenAll[T]` ([tables.go](tables.go)) sincronitza totes les taules en una sola transacció. Amb `Tables[T]` incrustat, `Update`/`View` donen una **còpia** de `T` amb els `Store` lligats; dins d'una transacció hi continuen (no n'obren cap de niada: un error d'una funció interna no desfà res per si sol).
 

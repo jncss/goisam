@@ -113,10 +113,12 @@ func TestWeb(t *testing.T) {
 	n.post("/clients/1/factura", factura("Taula", "1", "1", "", "1", "10"), 422, "Falta el concepte de la línia 2")
 	n.post("/clients/99/factura", factura("Taula", "1", "10"), 404)
 	n.get("/factures", 200, "No hi ha cap factura")
+	n.get("/resum", 200, "Encara no hi ha cap factura")
 	n.post("/clients/1/factura", factura("Cadira", "4", "49,50", "", "", "", "Taula", "1", "1200"), 200,
 		"Cadira", "198,00 €", "1.200,00 €", "1.398,00 €")
 	n.get("/factures", 200, "Àngels Pla", "1.398,00 €")
 	n.get("/clients/1", 200, "1.398,00 €")
+	n.get("/resum", 200, "Àngels Pla", "1.398,00 €")
 
 	n.post("/clients/1/esborrar", nil, 409, "té factures")
 	n.post("/factures/1/esborrar", nil, 200, "No hi ha cap factura")
@@ -212,5 +214,33 @@ func TestFerCopies(t *testing.T) {
 	<-acabat
 	if fetes < 3 {
 		t.Fatalf("només ha fet %d còpies", fetes)
+	}
+}
+
+func TestMillorsClients(t *testing.T) {
+	b := novaBotiga(t)
+	for i, preus := range [][]int64{{100}, {300, 50}, {}, {200, 10, 5}} {
+		c := Client{Nom: fmt.Sprint("client ", i+1)}
+		if err := b.Clients.Insert(&c); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range preus {
+			if _, err := b.Facturar(c.ID, time.Now(), []Linia{{Concepte: "x", Quantitat: 1, Preu: p}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for n, vol := range map[int]string{0: "", 2: "2:2:350 4:3:215 ", 9: "2:2:350 4:3:215 1:1:100 "} {
+		millors, total, err := b.MillorsClients(n)
+		if err != nil || total != 665 {
+			t.Fatal(total, err)
+		}
+		s := ""
+		for _, m := range millors {
+			s += fmt.Sprintf("%d:%d:%d ", m.Client.ID, m.Factures, m.Total)
+		}
+		if s != vol {
+			t.Errorf("%d: %q, volia %q", n, s, vol)
+		}
 	}
 }
