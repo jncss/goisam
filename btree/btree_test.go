@@ -436,7 +436,7 @@ func runModel(t *testing.T, ps int, seed int64) {
 		}
 		p.Close()
 		var err error
-		if p, err = pager.Open(path, &pager.Options{NoSync: true, CachePages: 16}); err != nil {
+		if p, err = pager.Open(path, &pager.Options{NoSync: true, CachePages: 16, TxPages: 5}); err != nil {
 			t.Fatal(err)
 		}
 		q := p
@@ -633,6 +633,8 @@ func (m *memPages) Alloc() (pager.PageID, []byte, error) {
 	m.pages[m.next] = make([]byte, m.ps)
 	return m.next, m.pages[m.next], nil
 }
+
+func (m *memPages) Spill() error { return m.tick() }
 
 func (m *memPages) Free(id pager.PageID) error {
 	if _, ok := m.pages[id]; !ok {

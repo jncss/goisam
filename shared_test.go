@@ -33,7 +33,7 @@ const (
 )
 
 func sharedOptions() *Options {
-	return &Options{PageSize: 512, CachePages: 40, NoSync: true, Shared: true}
+	return &Options{PageSize: 512, CachePages: 40, TxPages: 10, NoSync: true, Shared: true}
 }
 
 // TestMain fa de procés fill quan el llança TestSharedProcesses.

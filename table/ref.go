@@ -69,22 +69,17 @@ func (t *Table) checkRef(r ref, row []any, pk []byte) error {
 	if target == t && bytes.Equal(key, pk) {
 		return nil
 	}
-	c := target.primary.Cursor() // Get llegiria tot el registre
-	if c.Seek(key) && bytes.Equal(c.Key(), key) {
-		return nil
-	}
-	if err := c.Err(); err != nil {
+	if ok, err := target.exists(key); ok || err != nil {
 		return err
 	}
 	return t.conflict(ErrNoRef, r, v)
 }
 
-// doomed és un registre que s'ha d'esborrar.
-type doomed struct {
-	t       *Table
-	pk      []byte
-	row     []any    // nil quan ja s'ha mirat qui hi fa referència
-	entries [][]byte // les seves entrades a cada índex
+// exists diu si hi ha un registre amb aquesta clau primària, sense llegir-lo.
+func (t *Table) exists(pk []byte) (bool, error) {
+	c := t.primary.Cursor()
+	ok := c.Seek(pk) && bytes.Equal(c.Key(), pk)
+	return ok, c.Err()
 }
 
 // recordID identifica un registre dins d'una transacció.
@@ -93,45 +88,48 @@ type recordID struct {
 	pk string
 }
 
+// load llegeix un registre que hi ha de ser.
+func (id recordID) load() ([]any, error) {
+	rec, ok, err := id.t.primary.Get([]byte(id.pk))
+	if err == nil && !ok {
+		err = id.missing()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return id.t.decode(rec)
+}
+
+func (id recordID) missing() error {
+	return fmt.Errorf("%w: un índex de %q té un registre que no existeix", ErrCorrupt, id.t.meta.Name)
+}
+
 // closure retorna els registres de t amb aquestes claus primàries i tots els que
 // s'han d'esborrar amb ells perquè hi fan referència amb Cascade. No modifica res.
 // Si hi fa referència algun registre que no s'ha d'esborrar, retorna ErrInUse.
-func (t *Table) closure(pks [][]any) ([]doomed, error) {
-	var list []doomed
+//
+// Poden ser milions: només en guarda la clau.
+func (t *Table) closure(pks [][]any) ([]recordID, error) {
+	var list []recordID
 	seen := map[recordID]bool{}
-	add := func(t *Table, pk, rec []byte) error {
-		row, err := t.decode(rec)
-		if err != nil {
-			return err
-		}
-		d := doomed{t, pk, row, make([][]byte, len(t.indexes))}
-		for i, ix := range t.indexes {
-			if d.entries[i], _, err = t.entry(ix, row, pk); err != nil {
-				return err
-			}
-		}
-		list = append(list, d)
-		seen[recordID{t, string(pk)}] = true
-		return nil
-	}
 	for _, vals := range pks {
 		pk, err := t.encodePK(vals)
 		if err != nil {
 			return nil, err
 		}
-		if seen[recordID{t, string(pk)}] {
+		id := recordID{t, string(pk)}
+		if seen[id] {
 			continue // repetit
 		}
-		rec, ok, err := t.primary.Get(pk)
+		ok, err := t.exists(pk)
 		if err == nil && !ok {
 			err = ErrNotFound
-		}
-		if err == nil {
-			err = add(t, pk, rec)
 		}
 		if err != nil {
 			return nil, err
 		}
+		seen[id] = true
+		list = append(list, id)
 	}
 
 	// Els que hi fan referència sense Cascade, però que encara es podrien haver
@@ -143,39 +141,40 @@ func (t *Table) closure(pks [][]any) ([]doomed, error) {
 	var blockers []blocker
 
 	for i := 0; i < len(list); i++ {
-		t, row := list[i].t, list[i].row
-		list[i].row = nil
+		t := list[i].t
 		from, err := t.tx.referers(t.meta.Name)
 		if err != nil {
 			return nil, err
 		}
+		if len(from) == 0 {
+			continue
+		}
+		row, err := list[i].load()
+		if err != nil {
+			return nil, err
+		}
+		key := row[t.pk.pos[0]]
 		for _, o := range from {
 			for _, r := range o.refs {
 				if r.to != t.meta.Name {
 					continue
 				}
-				err := o.eachReferer(r, row[t.pk.pos[0]], func(pk []byte) error {
+				err := o.eachReferer(r, key, func(pk []byte) error {
 					id := recordID{o, string(pk)}
 					if seen[id] {
 						return nil
 					}
 					if !r.cascade {
-						err := o.conflict(ErrInUse, r, row[t.pk.pos[0]])
+						err := o.conflict(ErrInUse, r, key)
 						if !slices.ContainsFunc(o.refs, func(r ref) bool { return r.cascade }) {
 							return err // no s'esborrarà per cap altre camí
 						}
 						blockers = append(blockers, blocker{id, err})
 						return nil
 					}
-					pk = bytes.Clone(pk)
-					rec, ok, err := o.primary.Get(pk)
-					if err == nil && !ok {
-						err = fmt.Errorf("%w: un índex de %q té un registre que no existeix", ErrCorrupt, o.meta.Name)
-					}
-					if err != nil {
-						return err
-					}
-					return add(o, pk, rec)
+					seen[id] = true
+					list = append(list, id)
+					return nil
 				})
 				if err != nil {
 					return nil, err

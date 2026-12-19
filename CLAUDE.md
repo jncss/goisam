@@ -23,7 +23,7 @@ Mòdul: `github.com/jncss/goisam`.
 | Accés a disc | `ReadAt/WriteAt` amb cache LRU pròpia. **No** mmap de moment (es pot afegir com a optimització). |
 | Pàgines de fulla | *Slotted page* (taula de slots al principi, registres des del final) amb compactació. |
 | Registres grans | **Overflow** amb llindar **fix** (no configurable per taula): si clau + valor > `MaxInline` = pàgina/4 + 32, la fulla guarda clau + longitud total + punter a una cadena de pàgines. Límit de valor: 16 MB. |
-| Integritat | CRC32C de cada pàgina (inclou l'ID), calculat al `Commit` i verificat en llegir de disc, no de la cache. |
+| Integritat | CRC32C de cada pàgina (inclou l'ID), calculat en escriure-la i verificat en llegir de disc, no de la cache. |
 | Claus | Acotades a `keyenc.MaxKeySize` = 1024 bytes. Duplicats: s'afegeix la clau primària com a sufix implícit perquè cada entrada sigui única. |
 | Format de registre | Camps fixos primer, després els variables amb taula d'offsets. **Versió d'esquema a la capçalera** de cada registre per a l'evolució d'esquema. El registre inclou també els camps de la clau primària. |
 | `NULL` | Admès als camps `Nullable`. Ordena abans que qualsevol valor (després, si `Desc`). No pot ser a la clau primària, i no compta com a duplicat en un índex únic. |
@@ -55,16 +55,17 @@ Pendent: mode compartit a Windows i macOS.
 - Les pàgines **0 i 1 són meta-pages**; l'ID 0 vol dir "cap pàgina". Mai es retornen a la capa superior.
 - Patró COW: `Alloc()` → escriure → `SetRoot(nou)` → `Free(antic)` → `Commit()`.
 - `ReadTx.Read` retorna un `[]byte` **immutable** compartit amb la cache: no el modifiquis.
-- Els buffers de `WriteTx.Alloc` es poden modificar fins al `Commit`; després són immutables.
+- Els buffers de `WriteTx.Alloc` es poden modificar fins al `Commit` o a `Spill`; després són immutables.
+- `WriteTx.Spill` escriu al fitxer les pàgines modificades si passen d'`Options.TxPages` (64 MB), perquè una transacció gran no ompli la memòria. Des de llavors es tracten com les confirmades (`IsDirty` fals: es copien), però en alliberar-les es reutilitzen de seguida. El B+tree el crida en començar `Put` i `Delete`, i **només allà**: a mitja modificació hi ha buffers a mig escriure. Abans d'escriure cal la mateixa garantia que al commit (`durable`). Si falla, la transacció no es pot confirmar.
 - Només una pàgina amb `WriteTx.IsDirty(id)` es pot modificar in-place; la resta s'ha de copiar.
 - Una pàgina alliberada per la transacció T només es reutilitza quan cap lector amb txid < T és viu. Excepció: la cadena de la llista de lliures antiga (clau `reusable` de `pending`), que cap lector llegeix, es reutilitza a la transacció següent; si esperés els lectors, el fitxer creixeria exponencialment.
 - Cada commit reescriu tota la llista de lliures: el cost és proporcional a les pàgines lliures o pendents (uns 0,5 ms amb 50.000). No s'ha d'ordenar al commit; ho fa `loadFreelist`.
 - Amb una `WriteTx` oberta, `BeginWrite()` i `Close()` esperen com a màxim `BusyTimeout` i llavors donen `ErrBusy` (al pager, 0 = sense límit). `Stats()` no espera mai: dona els comptadors publicats per l'últim escriptor, coherents amb `TxID`.
 - Si falla un `fsync` o l'escriptura de la meta-page, no se sap si el commit s'ha desat: el pager queda en `ErrFailed` i s'ha de tancar i reobrir. Els altres errors d'escriptura descarten la transacció i es pot continuar.
-- Abans de reutilitzar res, `commit` ha de saber que la meta actual és al disc (`durable`); si no, `secureMeta` la **reescriu** i fa `fsync`. Només amb l'`fsync` no n'hi ha prou: després d'un de fallit, Linux dona la pàgina per neta.
+- Abans de reutilitzar res, `writeDirty` (commit i `Spill`) ha de saber que la meta actual és al disc (`durable`); si no, `secureMeta` la **reescriu** i fa `fsync`. Només amb l'`fsync` no n'hi ha prou: després d'un de fallit, Linux dona la pàgina per neta.
 - `Create` omple un fitxer temporal i el posa al seu lloc (`publish`) sense sobreescriure mai res: amb un enllaç, o a Windows amb `MoveFileEx`, perquè allà no es pot esborrar cap nom d'un fitxer que algú té obert. Només sense enllaços (FAT, fora de Windows) el crea directament. Pot deixar un `.tmp` si el procés mor.
 - Tot accés a les dades passa per `p.d` (interfície `disk`), no per `p.f`: així el simulador de [pager/crash_test.go](pager/crash_test.go) el pot interceptar.
-- Els **primers 4 bytes** de cada pàgina (`PageHeader`) són del pager: hi posa el checksum al `Commit`. La capa superior no els ha de fer servir.
+- Els **primers 4 bytes** de cada pàgina (`PageHeader`) són del pager: hi posa el checksum en escriure la pàgina. La capa superior no els ha de fer servir.
 - Una pàgina amb checksum incorrecte dona `pager.ErrCorrupt` en llegir-la.
 - A Windows, `Open` reintenta mig segon si hi ha una «sharing violation» (`openFile`): és el que rep qui obre el fitxer just mentre `publish` en canvia el nom.
 - Bloqueig del fitxer: `flock`, o `LockFileEx` a Windows ([pager/lock_windows.go](pager/lock_windows.go)) sobre un sol byte molt més enllà de les dades, perquè allà els bloquejos impedeixen llegir. A la resta de sistemes (`lock_other.go`) no n'hi ha.
@@ -99,11 +100,12 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - Un registre és un `[]any` **posicional**, en l'ordre de la definició; `DropField` fa córrer les posicions dels camps de darrere.
 - Entrada d'índex = camps indexats + clau primària, amb valor buit. Tota sencera ha de cabre en `btree.MaxKey`.
 - Els errors previsibles (duplicats, tipus, mides, esquema) es detecten **abans** de modificar res i la transacció continua sent vàlida. Si una modificació falla a mitges, la `Tx` retorna `ErrTxBroken` i `Commit` s'hi nega.
-- Referències ([table/ref.go](table/ref.go)): només les desa la taula que té el camp. Qui fa referència a qui surt de recórrer el catàleg, un cop per transacció i només si s'esborra alguna cosa (`Tx.refs`, uns 0,1 ms amb 20 taules amb referències); tot canvi d'esquema l'ha de buidar. `DeleteAll` (i `Delete`, que en fa servir) calcula primer tot el que ha de caure (`closure`, en memòria: claus i entrades d'índex) i després ho esborra; els registres demanats es poden referir en cercle; una referència sense `Cascade` només és un error si el registre que la té no cau també per un altre camí.
+- Referències ([table/ref.go](table/ref.go)): només les desa la taula que té el camp. Qui fa referència a qui surt de recórrer el catàleg, un cop per transacció i només si s'esborra alguna cosa (`Tx.refs`, uns 0,1 ms amb 20 taules amb referències); tot canvi d'esquema l'ha de buidar. `DeleteAll` (i `Delete`, que en fa servir) calcula primer tot el que ha de caure (`closure`, en memòria: només les claus) i després ho esborra; els registres demanats es poden referir en cercle; una referència sense `Cascade` només és un error si el registre que la té no cau també per un altre camí.
 - `ErrDuplicate`, `ErrNoRef` i `ErrInUse` es retornen sempre dins d'un `*ConflictError` ([table/conflict.go](table/conflict.go)), que diu la taula, els camps i els valors.
 - `Default` només s'aplica als registres anteriors a `AddField`; a `Insert` s'han de donar tots els valors.
 - `Update` no pot canviar la clau primària: cal `Delete` + `Insert`.
 - Una `Tx` és d'una sola goroutine; per llegir en paral·lel, una `BeginRead` a cadascuna.
+- `AddIndex` ordena les entrades a trossos de `fillBatch` bytes abans d'inserir-les: en l'ordre de la clau primària, cada una tocaria una altra pàgina.
 - Si mentre es recorre un índex se'n modifiquen els camps, un registre pot tornar a aparèixer.
 
 ## Contracte de `Store`
@@ -126,7 +128,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - `goisam.ErrCorrupt` cobreix els errors de corrupció de totes les capes, però només en els errors que tornen `Open`, `Update`, `View` i `Check` (`wrap`). Dins d'una transacció, un `Table.Get` torna encara l'error de la seva capa.
 - Cridar `Update` o `Close` des de dins d'un `Update`, o fer-hi servir un `Store` sense `With` (també per llegir), dona `ErrNeedWith` de seguida; si és per escriure, l'error també és `ErrBusy`. Es detecta pel número de goroutine (`goroutineID`, 1,5 µs: només es calcula a cada `Update` i quan n'hi ha un d'obert); des d'una altra goroutine, escriure dona `ErrBusy` quan passa `Options.BusyTimeout` (per defecte 30 s; negatiu = sense límit). `Stats`, `View` i `Check` sí que s'hi poden cridar, i veuen l'últim estat confirmat.
 - `DB.CopyTo` ([copy.go](copy.go), `table.Copy`) copia els arbres clau a clau a un fitxer nou, en transaccions de `copyBatch` bytes per no tenir-ho tot en memòria. Escriu a `path.tmp` i el canvia de nom al final; mai sobreescriu res. No reescriu els registres: les dades dels camps trets amb `DropField` hi continuen.
-- `load` ([cmd/goisam/load.go](cmd/goisam/load.go)) treu les referències mentre carrega i les torna a posar (i les comprova) al final, perquè les taules i els registres poden venir en qualsevol ordre. És la inversa de `dump`: un canvi de format s'ha de fer als dos costats. En un fitxer nou treballa per trossos amb un nom temporal; en un que ja existeix, en una sola transacció (tot en memòria). El `dump` inclou el comptador (`ultim_serial`) i no conserva la mida de pàgina ni els camps esborrats.
+- `load` ([cmd/goisam/load.go](cmd/goisam/load.go)) treu les referències mentre carrega i les torna a posar (i les comprova) al final, perquè les taules i els registres poden venir en qualsevol ordre. És la inversa de `dump`: un canvi de format s'ha de fer als dos costats. En un fitxer nou treballa per trossos amb un nom temporal; en un que ja existeix, en una sola transacció. El `dump` inclou el comptador (`ultim_serial`) i no conserva la mida de pàgina ni els camps esborrats.
 
 ## Convenció de `keyenc`
 
@@ -146,7 +148,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - Idioma dels comentaris, errors i missatges: **català**.
 - Tests: `go test ./...`. Abans de donar res per bo: `go vet ./...` i `go test -race ./...`.
 - Velocitat amb disc real: `TMPDIR=$HOME go test -run xxx -bench Disc .` (`/tmp` sol ser memòria). Els tests que fan créixer el fitxer han de tenir un límit de pàgines.
-- Prova de volum ([volume_test.go](volume_test.go)): `GOISAM_VOLUM=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .` (5 milions de registres, un minut i mig, menys d'1 GB de disc). Amb 500.000 són 25 milions, 11 minuts i 4 GB. El coll d'ampolla conegut és la memòria: `WriteTx` hi té totes les pàgines modificades fins al commit.
+- Prova de volum ([volume_test.go](volume_test.go)): `GOISAM_VOLUM=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .` (5 milions de registres, un minut i mig, menys d'1 GB de disc). Amb 500.000 són 25 milions, 11 minuts i 4 GB. Serveix per veure si alguna operació gasta memòria en proporció al fitxer.
 - Fuzzing: `go test ./keyenc -run xxx -fuzz FuzzBytes -fuzztime 30s`.
 - Cada capa nova s'ha de validar com les anteriors: tests unitaris + **test amb model aleatori** contra un model simple en memòria + **caigudes simulades** (restaurar la meta-page antiga després d'un commit). Per comprovar que els tests serveixen, trenca el codi a propòsit (mutació) i verifica que algun test falla.
 - Si un test pot quedar-se penjat amb una `WriteTx` oberta, assegura un `Rollback` automàtic amb `t.Cleanup`.

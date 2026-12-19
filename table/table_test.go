@@ -836,7 +836,7 @@ func runModel(t *testing.T, seed int64) {
 
 	reopen := func() {
 		must(t, p.Close())
-		p, err = pager.Open(path, &pager.Options{NoSync: true, CachePages: 16})
+		p, err = pager.Open(path, &pager.Options{NoSync: true, CachePages: 16, TxPages: 5})
 		must(t, err)
 		q := p
 		t.Cleanup(func() { q.Close() })
@@ -1011,5 +1011,38 @@ func BenchmarkGet(b *testing.B) {
 		if _, err := tb.Get(3); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// Un índex nou s'omple a trossos: els duplicats es troben igual, siguin al mateix
+// tros o no, i els NULL no hi compten.
+func TestAddIndexInBatches(t *testing.T) {
+	defer func(n int) { fillBatch = n }(fillBatch)
+	for _, batch := range []int{1, 300, 5000, 1 << 20} {
+		fillBatch = batch
+		p, _ := newPager(t, 512)
+		w := begin(t, p)
+		tb, err := w.CreateTable(Def{Name: "t", Key: []KeyField{{Name: "id"}}, Fields: []Field{
+			{Name: "id", Kind: keyenc.Int64}, {Name: "v", Kind: keyenc.Int64, Nullable: true}}})
+		must(t, err)
+		for _, i := range rand.New(rand.NewSource(1)).Perm(500) {
+			var v any
+			if i%5 != 0 {
+				v = i * 7919 % 1000
+			}
+			must(t, tb.Insert(i, v))
+		}
+		must(t, tb.Insert(1000, 7919%1000))
+		err = tb.AddIndex(Index{Name: "v", Fields: []KeyField{{Name: "v"}}, Unique: true})
+		wantErr(t, err, ErrDuplicate)
+		var c *ConflictError
+		if !errors.As(err, &c) || c.Index != "v" || c.Values[0] != int64(919) {
+			t.Fatalf("tros de %d: %v", batch, err)
+		}
+		must(t, w.Check(nil))
+		must(t, tb.Delete(1000))
+		must(t, tb.AddIndex(Index{Name: "v", Fields: []KeyField{{Name: "v"}}, Unique: true}))
+		must(t, w.Check(nil))
+		must(t, w.Commit())
 	}
 }

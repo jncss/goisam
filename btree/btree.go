@@ -75,6 +75,7 @@ type Writer interface {
 	Alloc() (pager.PageID, []byte, error)
 	Free(id pager.PageID) error
 	IsDirty(id pager.PageID) bool
+	Spill() error
 }
 
 // MaxKey és la clau més llarga admesa amb aquesta mida de pàgina:
@@ -213,6 +214,9 @@ func (t *Tree) Put(key, val []byte) (err error) {
 	if len(val) > MaxValue {
 		return fmt.Errorf("%w: %d bytes (màxim %d)", ErrValueTooLarge, len(val), MaxValue)
 	}
+	if err := t.w.Spill(); err != nil { // ara que no hi ha res a mig modificar
+		return err
+	}
 	overflow := len(key)+len(val) > MaxInline(ps)
 	defer t.end(&err)
 	defer catch(&err)
@@ -287,6 +291,9 @@ func (t *Tree) Delete(key []byte) (found bool, err error) {
 	}
 	if t.root == 0 {
 		return false, nil
+	}
+	if err := t.w.Spill(); err != nil {
+		return false, err
 	}
 	defer t.end(&err)
 	defer catch(&err)

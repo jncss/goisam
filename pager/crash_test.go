@@ -303,17 +303,48 @@ func (s *crashSim) commit(i int) {
 	}
 	txid := tx.TxID()
 	s.history[txid] = next
-	ops := len(next) + 6
+	ops := 2*len(next) + 6
 	switch s.rng.Intn(6) {
 	case 0:
 		d.killIn = s.rng.Intn(ops)
 	case 1:
 		d.failIn = s.rng.Intn(ops)
 	}
-	err := tx.Commit()
+	var err error
+	if s.rng.Intn(2) == 0 { // una part, abans del commit
+		if err = tx.Spill(); err == nil {
+			for id := range next {
+				if _, old := cur[id]; !old && s.rng.Intn(4) == 0 {
+					if err := tx.Free(id); err != nil {
+						s.t.Fatal(err)
+					}
+					delete(next, id)
+				}
+			}
+			for range s.rng.Intn(4) {
+				v := byte(s.rng.Intn(256))
+				next[mustAlloc(s.t, tx, v)] = v
+			}
+		}
+	}
+	if s.rng.Intn(8) == 0 && d.killIn != 0 && p.failed == nil {
+		if err := tx.Rollback(); err != nil {
+			s.t.Fatal(err)
+		}
+		delete(s.history, txid)
+		d.killIn, d.failIn = -1, -1
+		return
+	}
+	if e := tx.Commit(); err != nil && e != err {
+		s.t.Fatalf("després de fallar Spill (%v), Commit dona %v", err, e)
+	} else {
+		err = e
+	}
 	dead := d.killIn == 0
 	d.killIn, d.failIn = -1, -1
 	switch {
+	case err == nil && p.meta.TxID != txid && maps.Equal(cur, next):
+		delete(s.history, txid) // s'ha alliberat tot el que s'havia creat: res a confirmar
 	case err == nil:
 		s.acked = txid
 		for k := range s.history {
@@ -363,7 +394,7 @@ func runPowerLoss(t *testing.T, seed int64, shared bool) int {
 	rng := rand.New(rand.NewSource(seed))
 	s := &crashSim{
 		t: t, rng: rng, dir: t.TempDir(),
-		opts:    Options{Shared: shared, CachePages: []int{0, 3, -1}[seed%3], BusyTimeout: 5 * time.Second},
+		opts:    Options{Shared: shared, CachePages: []int{0, 3, -1}[seed%3], TxPages: 1, BusyTimeout: 5 * time.Second},
 		history: map[uint64]pages{0: {}},
 	}
 	n := 1

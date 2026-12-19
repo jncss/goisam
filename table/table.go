@@ -246,13 +246,22 @@ func (t *Table) checkUnique(ix *index, row []any, entry []byte, n int) error {
 	if !ix.unique || ix.cols.hasNull(row) {
 		return nil
 	}
+	taken, err := ix.taken(entry, n)
+	if taken {
+		return t.duplicate(ix, row)
+	}
+	return err
+}
+
+// taken diu si hi ha alguna altra entrada amb els n primers bytes iguals.
+func (ix *index) taken(entry []byte, n int) (bool, error) {
 	c := ix.tree.Cursor()
 	for ok := c.Seek(entry[:n]); ok && bytes.HasPrefix(c.Key(), entry[:n]); ok = c.Next() {
 		if !bytes.Equal(c.Key(), entry) {
-			return t.duplicate(ix, row)
+			return true, nil
 		}
 	}
-	return c.Err()
+	return false, c.Err()
 }
 
 // Get retorna el registre amb aquesta clau primària, o ErrNotFound.
@@ -461,17 +470,37 @@ func (t *Table) DeleteAll(pks ...[]any) error {
 	if err != nil {
 		return err
 	}
-	for _, d := range list {
-		if _, err := d.t.primary.Delete(d.pk); err != nil {
+	for _, id := range list {
+		if err := id.remove(); err != nil {
 			return t.tx.fail(err)
 		}
-		for i, ix := range d.t.indexes {
-			if err := d.t.removeEntry(ix, d.entries[i]); err != nil {
+	}
+	return nil
+}
+
+// remove esborra un registre i les seves entrades d'índex.
+func (id recordID) remove() error {
+	t, pk := id.t, []byte(id.pk)
+	if len(t.indexes) > 0 {
+		row, err := id.load()
+		if err != nil {
+			return err
+		}
+		for _, ix := range t.indexes {
+			entry, _, err := t.entry(ix, row, pk)
+			if err != nil {
+				return err
+			}
+			if err := t.removeEntry(ix, entry); err != nil {
 				return err
 			}
 		}
 	}
-	return nil
+	found, err := t.primary.Delete(pk)
+	if err == nil && !found {
+		err = id.missing()
+	}
+	return err
 }
 
 // ---------------------------------------------------------------- esquema
@@ -532,7 +561,43 @@ func (t *Table) AddIndex(d Index) error {
 	return t.save()
 }
 
+// fillBatch són els bytes d'entrades que fill ordena en memòria, aproximadament.
+var fillBatch = 32 << 20
+
+// fill omple un índex nou. Les entrades surten en l'ordre de la clau primària, que
+// a l'índex és qualsevol: posades així, cada una aniria a parar a una altra pàgina.
+// Per això s'insereixen ordenades, a trossos.
 func (t *Table) fill(ix *index) error {
+	type item struct {
+		entry []byte
+		n     int // bytes que no es poden repetir; 0 = cap
+	}
+	var batch []item
+	size := 0
+	flush := func() error {
+		slices.SortFunc(batch, func(a, b item) int { return bytes.Compare(a.entry, b.entry) })
+		for _, it := range batch {
+			if it.n > 0 {
+				taken, err := ix.taken(it.entry, it.n)
+				if err != nil {
+					return err
+				}
+				if taken {
+					row, err := recordID{t, string(it.entry[it.n:])}.load()
+					if err != nil {
+						return err
+					}
+					return t.duplicate(ix, row)
+				}
+			}
+			if err := ix.tree.Put(it.entry, nil); err != nil {
+				return err
+			}
+		}
+		clear(batch)
+		batch, size = batch[:0], 0
+		return nil
+	}
 	c := t.primary.Cursor()
 	for ok := c.First(); ok; ok = c.Next() {
 		rec, err := c.Value()
@@ -547,14 +612,20 @@ func (t *Table) fill(ix *index) error {
 		if err != nil {
 			return err
 		}
-		if err := t.checkUnique(ix, row, entry, n); err != nil {
-			return err
+		if !ix.unique || ix.cols.hasNull(row) {
+			n = 0
 		}
-		if err := ix.tree.Put(entry, nil); err != nil {
-			return err
+		batch = append(batch, item{entry, n})
+		if size += cap(entry) + 32; size >= fillBatch { // 32: l'item
+			if err := flush(); err != nil {
+				return err
+			}
 		}
 	}
-	return c.Err()
+	if err := c.Err(); err != nil {
+		return err
+	}
+	return flush()
 }
 
 // DropIndex esborra un índex. Si un camp amb Ref el necessita, retorna ErrSchema.

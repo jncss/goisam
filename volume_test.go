@@ -51,6 +51,14 @@ type vLiniaIx struct {
 	Preu     float64 `goisam:"preu"`
 }
 
+// vLiniaIx2 n'hi afegeix un de valors tots diferents i a l'atzar, el pitjor cas.
+type vLiniaIx2 struct {
+	Factura  int64   `goisam:"factura,key:1,ref=factures:cascade"`
+	N        int64   `goisam:"n,key:2"`
+	Producte string  `goisam:"producte,index"`
+	Preu     float64 `goisam:"preu,index"`
+}
+
 type vDB struct {
 	Tables[vDB]
 	Clients  *Store[vClient]  `goisam:"clients"`
@@ -254,6 +262,10 @@ func TestVolume(t *testing.T) {
 	})
 	step("índex nou a les línies", 1, func() error {
 		_, err := OpenStore[vLiniaIx](db, "linies")
+		return err
+	})
+	step("índex nou, valors a l'atzar", 1, func() error {
+		_, err := OpenStore[vLiniaIx2](db, "linies")
 		return err
 	})
 	step("Check", 1, db.Check)

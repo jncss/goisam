@@ -29,10 +29,10 @@
 //
 //	0  crc32c  u32   de l'ID de la pàgina (u64) seguit dels bytes [4, pageSize)
 //
-// El checksum es calcula al Commit i es verifica cada cop que la pàgina es
-// llegeix de disc (no quan surt de la cache). Com que inclou l'ID, també
-// detecta una pàgina escrita al lloc d'una altra. La capa superior no ha de
-// fer servir aquests bytes: el Commit els sobreescriu.
+// El checksum es calcula en escriure la pàgina (al Commit o a Spill) i es
+// verifica cada cop que es llegeix de disc (no quan surt de la cache). Com que
+// inclou l'ID, també detecta una pàgina escrita al lloc d'una altra. La capa
+// superior no ha de fer servir aquests bytes: se sobreescriuen.
 //
 // Pàgina de la llista de lliures:
 //
@@ -57,7 +57,7 @@
 //
 // Els []byte que retorna Read són immutables i compartits amb la cache: no
 // s'han de modificar. Els buffers de WriteTx.Alloc són modificables fins al
-// Commit; després passen a ser immutables i el cridant ja no els ha de tocar.
+// Commit o a Spill; després passen a ser immutables i el cridant ja no els ha de tocar.
 package pager
 
 import (
@@ -89,6 +89,7 @@ const (
 	MinPageSize       = 512
 	MaxPageSize       = 65536
 	DefaultCachePages = 2048
+	defaultTxBytes    = 64 << 20
 
 	// PageHeader són els bytes inicials de cada pàgina reservats al pager.
 	PageHeader = 4
@@ -127,6 +128,11 @@ type Options struct {
 	// BusyTimeout és el temps màxim que BeginWrite i Close esperen l'escriptor
 	// actual abans de retornar ErrBusy (<=0 = sense límit).
 	BusyTimeout time.Duration
+
+	// TxPages són les pàgines modificades que una transacció pot tenir en
+	// memòria; quan en té més, Spill les escriu al fitxer (0 = les que fan 64 MB,
+	// <0 = sense límit).
+	TxPages int
 
 	// Shared deixa que altres processos tinguin el fitxer obert alhora, si
 	// també el demanen. Vegeu shared.go.
@@ -295,6 +301,7 @@ type Pager struct {
 	noSync   bool
 	busy     time.Duration
 	cache    *cache
+	txPages  int     // màxim de WriteTx.dirty abans de Spill; <0 = sense límit
 	shared   *shared // nil si el fitxer és només d'aquest procés
 
 	mu      sync.Mutex // protegeix meta, counts, readers, closed, failed
@@ -319,6 +326,10 @@ func newPager(f *os.File, o Options, m Meta, fileSize int64) *Pager {
 	if o.wrap != nil {
 		d = o.wrap(d)
 	}
+	txPages := o.TxPages
+	if txPages == 0 {
+		txPages = defaultTxBytes / int(m.PageSize)
+	}
 	return &Pager{
 		f:        f,
 		d:        d,
@@ -327,6 +338,7 @@ func newPager(f *os.File, o Options, m Meta, fileSize int64) *Pager {
 		busy:     o.BusyTimeout,
 		writer:   make(chan struct{}, 1),
 		cache:    newCache(o.CachePages),
+		txPages:  txPages,
 		meta:     m,
 		readers:  make(map[uint64]int),
 		pending:  make(map[uint64][]PageID),
@@ -690,7 +702,9 @@ type WriteTx struct {
 	meta     Meta // estat base
 	numPages PageID
 	root     PageID
-	dirty    map[PageID][]byte
+	dirty    map[PageID][]byte   // pàgines noves que encara es poden modificar
+	spilled  map[PageID]struct{} // pàgines noves que ja són al fitxer (vegeu Spill)
+	spillErr error
 	freed    []PageID            // pàgines antigues alliberades (van a pending)
 	freedSet map[PageID]struct{} // totes les alliberades per aquesta tx
 	reusable []PageID            // pàgines d'aquesta tx alliberades abans del commit
@@ -736,6 +750,7 @@ func (p *Pager) BeginWrite() (*WriteTx, error) {
 		numPages: m.NumPages,
 		root:     m.Root,
 		dirty:    make(map[PageID][]byte),
+		spilled:  make(map[PageID]struct{}),
 		freedSet: make(map[PageID]struct{}),
 	}, nil
 }
@@ -798,8 +813,12 @@ func (t *WriteTx) Free(id PageID) error {
 		return fmt.Errorf("%w: %d", ErrDoubleFree, id)
 	}
 	t.freedSet[id] = struct{}{}
-	if _, ok := t.dirty[id]; ok {
+	_, isDirty := t.dirty[id]
+	_, isSpilled := t.spilled[id]
+	if isDirty || isSpilled {
+		// Només la coneix aquesta transacció: es pot reutilitzar de seguida.
 		delete(t.dirty, id)
+		delete(t.spilled, id)
 		t.reusable = append(t.reusable, id)
 	} else {
 		t.freed = append(t.freed, id)
@@ -807,8 +826,69 @@ func (t *WriteTx) Free(id PageID) error {
 	return nil
 }
 
-// IsDirty indica si la pàgina l'ha creat aquesta transacció. Només aquestes
-// es poden modificar in-place; la resta s'han de copiar (COW).
+// Spill evita que una transacció llarga ompli la memòria: si té més
+// d'Options.TxPages pàgines modificades, les escriu al fitxer. A partir de llavors
+// són com les confirmades: IsDirty és fals i, per canviar-les, s'han de copiar.
+// Per això només s'ha de cridar quan no hi ha cap buffer d'Alloc a mig omplir.
+//
+// No cal fsync ni canvia res per a ningú més: són pàgines lliures o noves, i fins
+// al Commit cap meta no hi arriba. Si falla, la transacció ja no es pot confirmar.
+func (t *WriteTx) Spill() error {
+	if t.done {
+		return ErrTxDone
+	}
+	if t.spillErr != nil || t.p.txPages < 0 || len(t.dirty) <= t.p.txPages {
+		return t.spillErr
+	}
+	if t.spillErr = t.writeDirty(t.numPages); t.spillErr != nil {
+		return t.spillErr
+	}
+	for id, b := range t.dirty {
+		// Si es fa Rollback, la cache en conserva el contingut, però no es llegirà:
+		// qui torni a fer servir la pàgina la demanarà abans amb Alloc.
+		t.p.cache.put(id, b)
+		t.spilled[id] = struct{}{}
+	}
+	t.dirty = make(map[PageID][]byte)
+	return nil
+}
+
+// writeDirty escriu les pàgines modificades, amb el checksum. numPages són les que
+// ha de tenir el fitxer.
+func (t *WriteTx) writeDirty(numPages PageID) error {
+	p := t.p
+	ps := int64(p.pageSize)
+	if p.durable != t.meta.TxID {
+		if err := p.secureMeta(t.meta); err != nil {
+			return err
+		}
+	}
+
+	// El fitxer ha de cobrir totes les pàgines abans d'escriure.
+	if need := int64(numPages) * ps; need > p.fileSize {
+		if err := p.d.Truncate(need); err != nil {
+			return fmt.Errorf("pager: ampliant el fitxer: %w", err)
+		}
+		p.fileSize = need
+	}
+
+	order := make([]PageID, 0, len(t.dirty))
+	for id := range t.dirty {
+		order = append(order, id)
+	}
+	slices.Sort(order)
+	for _, id := range order {
+		sealPage(id, t.dirty[id])
+		if _, err := p.d.WriteAt(t.dirty[id], int64(id)*ps); err != nil {
+			return fmt.Errorf("pager: escrivint la pàgina %d: %w", id, err)
+		}
+	}
+	return nil
+}
+
+// IsDirty indica si la pàgina l'ha creat aquesta transacció i encara és en
+// memòria. Només aquestes es poden modificar in-place; la resta s'han de copiar
+// (COW).
 func (t *WriteTx) IsDirty(id PageID) bool {
 	_, ok := t.dirty[id]
 	return ok
@@ -840,7 +920,7 @@ func (t *WriteTx) restore() { t.p.free = append(t.p.free, t.fromFree...) }
 
 func (t *WriteTx) finish() {
 	t.done = true
-	t.dirty, t.freed, t.freedSet, t.reusable, t.fromFree = nil, nil, nil, nil, nil
+	t.dirty, t.spilled, t.freed, t.freedSet, t.reusable, t.fromFree = nil, nil, nil, nil, nil, nil
 	p := t.p
 	c := p.count()
 	p.mu.Lock()
@@ -862,12 +942,15 @@ func (t *WriteTx) Commit() error {
 	if t.done {
 		return ErrTxDone
 	}
-	if len(t.dirty) == 0 && len(t.freed) == 0 && t.root == t.meta.Root {
+	if len(t.dirty) == 0 && len(t.spilled) == 0 && len(t.freed) == 0 && t.spillErr == nil && t.root == t.meta.Root {
 		t.restore() // res a confirmar
 		t.finish()
 		return nil
 	}
-	err := t.commit()
+	err := t.spillErr
+	if err == nil {
+		err = t.commit()
+	}
 	if err != nil {
 		t.restore()
 	}
@@ -927,30 +1010,8 @@ func (t *WriteTx) commit() error {
 		}
 	}
 
-	if p.durable != t.meta.TxID {
-		if err := p.secureMeta(t.meta); err != nil {
-			return err
-		}
-	}
-
-	// El fitxer ha de cobrir totes les pàgines abans d'escriure.
-	if need := int64(numPages) * ps; need > p.fileSize {
-		if err := p.d.Truncate(need); err != nil {
-			return fmt.Errorf("pager: ampliant el fitxer: %w", err)
-		}
-		p.fileSize = need
-	}
-
-	order := make([]PageID, 0, len(t.dirty))
-	for id := range t.dirty {
-		order = append(order, id)
-	}
-	slices.Sort(order)
-	for _, id := range order {
-		sealPage(id, t.dirty[id])
-		if _, err := p.d.WriteAt(t.dirty[id], int64(id)*ps); err != nil {
-			return fmt.Errorf("pager: escrivint la pàgina %d: %w", id, err)
-		}
+	if err := t.writeDirty(numPages); err != nil {
+		return err
 	}
 	le := binary.LittleEndian
 	buf := make([]byte, p.pageSize)

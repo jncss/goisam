@@ -33,6 +33,7 @@ db, err := goisam.Open("dades.db", &goisam.Options{
 | `Shared` | `false` | Permet que altres processos l'obrin alhora |
 | `BusyTimeout` | 30 s | Quant espera un `Update` que n'acabi un altre (negatiu = sense límit) |
 | `CachePages` | 2048 | Pàgines que es guarden en memòria: amb pàgines de 4 kB, 8 MB |
+| `TxPages` | 64 MB | Pàgines modificades que un `Update` té en memòria abans d'anar-les escrivint |
 | `FileMode` | `0600` | Permisos en crear-lo |
 | `PageSize` | 4096 | Mida de pàgina en crear-lo. Rarament cal tocar-la |
 | `NoSync` | `false` | No espera el disc. Només per a [tests](09-receptes.md#tests) |
@@ -121,8 +122,8 @@ Mesurat amb un SSD NVMe, registres petits i un índex. Per repetir-ho al vostre 
 
 Altres consells:
 
-- Un commit té en memòria tot el que modifica. Per carregar milions de registres,
-  feu-ne un cada 10.000 o així.
+- Per carregar milions de registres, feu un commit cada 10.000 o així: una
+  transacció molt gran deixa tothom altre esperant per escriure.
 - Moltes lectures seguides van millor dins d'un sol `View`.
 - Cada índex fa més lentes les escriptures. No poseu els que no feu servir.
 - Inserir en l'ordre de la clau primària, com passa amb `serial`, és més ràpid i
@@ -140,19 +141,22 @@ registres per commit:
 | `Get` aleatori | 9 µs | 15 µs |
 | Trobar les 10 factures d'un client | 26 µs | 33 µs |
 | Canviar un registre, amb el seu commit | 5 ms | 10 ms |
-| Afegir un índex a 4 i a 20 milions de línies | 3 s | 23 s |
+| Afegir un índex a 4 i a 20 milions de línies | 3 s | 17 s |
 | `Check` | 9 s | 65 s |
 | `CopyTo` | 4 s | 19 s |
 
 Aquestes lectures surten sobretot de la memòria del sistema operatiu. Si el fitxer
 no hi cap, s'hi ha de sumar l'accés al disc.
 
-- **La memòria depèn de la transacció, no del fitxer.** Amb 25 milions de registres,
-  el programa en fa servir uns 50 MB. Però esborrar-ne 2,5 milions de cop en va
-  necessitar 1,4 GB, i afegir un índex a 20 milions, 1,5 GB.
-- Per esborrar molts registres amb poca memòria, feu-ho per trossos, per exemple
-  amb `From` i `To`. És més lent, i si es talla a mitges, els trossos fets queden
-  esborrats.
+- **La memòria no depèn del fitxer.** Amb 25 milions de registres, el programa en fa
+  servir uns 50 MB. Un `Update` molt gran no n'omple més: quan ha modificat
+  `TxPages` pàgines, les va escrivint al fitxer, i no es veuen fins que es confirma.
+  Afegir un índex a 20 milions de registres va necessitar 240 MB.
+- **Els esborrats molt grans sí que en necessiten**, perquè s'ha de saber tot el que
+  ha de caure abans de començar: 500 MB per a 2,5 milions de registres. Amb menys
+  memòria, feu-ho per trossos, per exemple amb `From` i `To`. És més lent, i si es
+  talla a mitges, els trossos fets queden esborrats.
+- Si us sobra memòria, apujar `TxPages` pot fer més ràpids els `Update` molt grans.
 - Poseu els índexs des del principi, si ja sabeu que els voldreu.
 - El fitxer no s'encongeix mai: l'espai esborrat es reutilitza. Amb molt d'espai
   lliure, cada commit és més lent; `goisam compact` ho arregla.

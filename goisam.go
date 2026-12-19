@@ -136,9 +136,15 @@ type Options struct {
 	// entrada d'índex amb la clau primària inclosa, no pot passar d'un quart
 	// de pàgina ni de 1024 bytes.
 	PageSize   int
-	CachePages int         // pàgines en memòria (0 = 2048, negatiu = cap)
-	FileMode   os.FileMode // permisos en crear el fitxer (per defecte, 0600)
-	MustExist  bool        // no crear el fitxer si no existeix
+	CachePages int // pàgines en memòria (0 = 2048, negatiu = cap)
+
+	// TxPages són les pàgines modificades que un Update té en memòria: quan en té
+	// més, les va escrivint al fitxer, i no es veuen fins que es confirma (0 = les
+	// que fan 64 MB, negatiu = sense límit).
+	TxPages int
+
+	FileMode  os.FileMode // permisos en crear el fitxer (per defecte, 0600)
+	MustExist bool        // no crear el fitxer si no existeix
 
 	// NoSync no espera que les dades arribin al disc. És molt més ràpid, però
 	// si cau la màquina es poden perdre dades o malmetre el fitxer.
@@ -164,7 +170,7 @@ func (o *Options) pager() *pager.Options {
 		busy = DefaultBusyTimeout
 	}
 	return &pager.Options{
-		PageSize: o.PageSize, CachePages: o.CachePages, NoSync: o.NoSync,
+		PageSize: o.PageSize, CachePages: o.CachePages, TxPages: o.TxPages, NoSync: o.NoSync,
 		FileMode: o.FileMode, BusyTimeout: busy, Shared: o.Shared,
 	}
 }
