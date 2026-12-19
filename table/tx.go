@@ -33,7 +33,7 @@ var (
 	ErrNoTable     = errors.New("table: la taula no existeix")
 	ErrIndexExists = errors.New("table: l'índex ja existeix")
 	ErrNoIndex     = errors.New("table: l'índex no existeix")
-	ErrRow         = errors.New("table: registre incorrecte")
+	ErrBadRow      = errors.New("table: registre incorrecte")
 	ErrNotFound    = errors.New("table: el registre no existeix")
 	ErrDuplicate   = errors.New("table: valor duplicat")
 	ErrNoSerial    = errors.New("table: la taula no té cap camp Serial")

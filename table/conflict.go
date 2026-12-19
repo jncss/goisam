@@ -6,12 +6,12 @@ import (
 	"strings"
 )
 
-// Conflict dona els detalls d'un ErrDuplicate, un ErrNoRef o un ErrInUse. S'obté
+// ConflictError dona els detalls d'un ErrDuplicate, un ErrNoRef o un ErrInUse. S'obté
 // amb errors.As:
 //
-//	var c *Conflict
+//	var c *ConflictError
 //	if errors.As(err, &c) && c.Index == "correu" { ... }
-type Conflict struct {
+type ConflictError struct {
 	Err error // ErrDuplicate, ErrNoRef o ErrInUse
 
 	// Table i Fields diuen quins camps hi tenen a veure, amb els noms de la taula.
@@ -30,9 +30,9 @@ type Conflict struct {
 	Ref string
 }
 
-func (c *Conflict) Unwrap() error { return c.Err }
+func (c *ConflictError) Unwrap() error { return c.Err }
 
-func (c *Conflict) Error() string {
+func (c *ConflictError) Error() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%v: ", c.Err)
 	if errors.Is(c.Err, ErrDuplicate) {
@@ -67,7 +67,7 @@ func (c *Conflict) Error() string {
 
 // duplicate és l'ErrDuplicate de row en un índex, o a la clau primària (nil).
 func (t *Table) duplicate(ix *index, row []any) error {
-	c := &Conflict{Err: ErrDuplicate, Table: t.meta.Name}
+	c := &ConflictError{Err: ErrDuplicate, Table: t.meta.Name}
 	k := t.pk
 	if ix != nil {
 		k, c.Index = ix.cols, ix.name
@@ -81,7 +81,7 @@ func (t *Table) duplicate(ix *index, row []any) error {
 
 // conflict és l'error d'una referència de t. v no és mai nil si és d'un registre.
 func (t *Table) conflict(err error, r ref, v any) error {
-	c := &Conflict{Err: err, Table: t.meta.Name, Fields: []string{r.name}, Ref: r.to}
+	c := &ConflictError{Err: err, Table: t.meta.Name, Fields: []string{r.name}, Ref: r.to}
 	if v != nil {
 		c.Values = []any{v}
 	}

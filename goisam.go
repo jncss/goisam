@@ -54,16 +54,16 @@ import (
 
 // Tipus de les taules. Vegeu-ne la documentació al paquet table.
 type (
-	Def      = table.Def
-	Field    = table.Field
-	KeyField = table.KeyField
-	Index    = table.Index
-	Table    = table.Table
-	Cursor   = table.Cursor
-	Prefix   = table.Prefix
-	Conflict = table.Conflict
-	Kind     = keyenc.Kind
-	Stats    = pager.Stats
+	Def           = table.Def
+	Field         = table.Field
+	KeyField      = table.KeyField
+	Index         = table.Index
+	Table         = table.Table
+	Cursor        = table.Cursor
+	Prefix        = table.Prefix
+	ConflictError = table.ConflictError
+	Kind          = keyenc.Kind
+	Stats         = pager.Stats
 )
 
 // Tipus de camp.
@@ -77,11 +77,11 @@ const (
 )
 
 // Errors que es poden comprovar amb errors.Is. ErrDuplicate, ErrNoRef i ErrInUse
-// porten un *Conflict, que diu la taula i els camps.
+// porten un *ConflictError, que diu la taula i els camps.
 var (
 	ErrNotFound      = table.ErrNotFound
 	ErrDuplicate     = table.ErrDuplicate
-	ErrRow           = table.ErrRow
+	ErrBadRow        = table.ErrBadRow
 	ErrSchema        = table.ErrSchema
 	ErrNoTable       = table.ErrNoTable
 	ErrTableExists   = table.ErrTableExists

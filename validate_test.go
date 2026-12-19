@@ -104,5 +104,5 @@ func TestValidateCannotChangeKeyInQueryUpdate(t *testing.T) {
 	s := store[clauMobil](t, emptyDB(t), "t")
 	must(t, s.Insert(&clauMobil{K: 1}, &clauMobil{K: 2}))
 	_, err := s.By("").Update(func(c *clauMobil) { c.N = 1 })
-	wantErr(t, err, ErrRow)
+	wantErr(t, err, ErrBadRow)
 }

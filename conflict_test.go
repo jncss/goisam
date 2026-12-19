@@ -40,11 +40,11 @@ func TestConflict(t *testing.T) {
 	two, nine := int64(2), int64(9)
 	must(t, d.Fills.Insert(&fill{1, 1, &two}))
 
-	check := func(err error, text string, want Conflict) {
+	check := func(err error, text string, want ConflictError) {
 		t.Helper()
-		var c *Conflict
+		var c *ConflictError
 		if !errors.As(err, &c) {
-			t.Fatalf("no és un Conflict: %v", err)
+			t.Fatalf("no és un ConflictError: %v", err)
 		}
 		wantErr(t, err, want.Err)
 		if !reflect.DeepEqual(*c, want) {
@@ -55,19 +55,19 @@ func TestConflict(t *testing.T) {
 		}
 	}
 	check(d.Pares.Insert(&pare{ID: 1, Nom: "x"}), `: la clau primària de "pares", amb el valor 1`,
-		Conflict{Err: ErrDuplicate, Table: "pares", Fields: []string{"id"}, Values: []any{int64(1)}})
+		ConflictError{Err: ErrDuplicate, Table: "pares", Fields: []string{"id"}, Values: []any{int64(1)}})
 	check(d.Pares.Insert(&pare{ID: 3, Nom: "ANNA"}), `: l'índex "nom" de "pares", amb el valor "ANNA"`,
-		Conflict{Err: ErrDuplicate, Table: "pares", Fields: []string{"nom"}, Values: []any{"ANNA"}, Index: "nom"})
+		ConflictError{Err: ErrDuplicate, Table: "pares", Fields: []string{"nom"}, Values: []any{"ANNA"}, Index: "nom"})
 	check(d.Pares.Update(&pare{ID: 2, Nom: "Biel", Lloc: &vic, Num: 3}), `: l'índex "lloc_num" de "pares", amb el valor "Vic", 3`,
-		Conflict{Err: ErrDuplicate, Table: "pares", Fields: []string{"lloc", "num"}, Values: []any{"Vic", int64(3)}, Index: "lloc_num"})
+		ConflictError{Err: ErrDuplicate, Table: "pares", Fields: []string{"lloc", "num"}, Values: []any{"Vic", int64(3)}, Index: "lloc_num"})
 	check(d.Fills.Insert(&fill{1, 2, &nine}), `: el camp "amic" de "fills", que fa referència a "pares", amb el valor 9`,
-		Conflict{Err: ErrNoRef, Table: "fills", Fields: []string{"amic"}, Values: []any{nine}, Ref: "pares"})
+		ConflictError{Err: ErrNoRef, Table: "fills", Fields: []string{"amic"}, Values: []any{nine}, Ref: "pares"})
 	check(d.Pares.Delete(2), `: el camp "amic" de "fills", que fa referència a "pares", amb el valor 2`,
-		Conflict{Err: ErrInUse, Table: "fills", Fields: []string{"amic"}, Values: []any{two}, Ref: "pares"})
+		ConflictError{Err: ErrInUse, Table: "fills", Fields: []string{"amic"}, Values: []any{two}, Ref: "pares"})
 	_, err := d.Pares.By("").Eq(1).Delete()
-	check(err, "amb el valor 1", Conflict{Err: ErrInUse, Table: "fills", Fields: []string{"pare"}, Values: []any{int64(1)}, Ref: "pares"})
+	check(err, "amb el valor 1", ConflictError{Err: ErrInUse, Table: "fills", Fields: []string{"pare"}, Values: []any{int64(1)}, Ref: "pares"})
 	check(db.Update(func(tx *Tx) error { return tx.DropTable("pares") }), `que fa referència a "pares"`,
-		Conflict{Err: ErrInUse, Table: "extra", Fields: []string{"pare"}, Ref: "pares"})
+		ConflictError{Err: ErrInUse, Table: "extra", Fields: []string{"pare"}, Ref: "pares"})
 
 	// En canviar el tag, també diu quines dades no hi encaixen.
 	type pare2 struct {
@@ -77,9 +77,9 @@ func TestConflict(t *testing.T) {
 	}
 	must(t, d.Pares.Insert(&pare{ID: 4, Nom: "Carla", Num: 3}))
 	_, err = OpenStore[pare2](db, "pares")
-	check(err, "amb el valor 3", Conflict{Err: ErrDuplicate, Table: "pares", Fields: []string{"num"}, Values: []any{int64(3)}, Index: "num"})
+	check(err, "amb el valor 3", ConflictError{Err: ErrDuplicate, Table: "pares", Fields: []string{"num"}, Values: []any{int64(3)}, Index: "num"})
 
-	long := (&Conflict{Err: ErrDuplicate, Values: []any{strings.Repeat("à", 5000), make([]byte, 5000)}}).Error()
+	long := (&ConflictError{Err: ErrDuplicate, Values: []any{strings.Repeat("à", 5000), make([]byte, 5000)}}).Error()
 	if len(long) > 500 {
 		t.Errorf("el text fa %d bytes", len(long))
 	}

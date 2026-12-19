@@ -32,12 +32,12 @@ potser un `Update` espera una altra goroutine que també vol escriure.
 
 ### Saber què ha fallat
 
-`ErrDuplicate`, `ErrNoRef` i `ErrInUse` porten un `*goisam.Conflict`, que s'obté amb
+`ErrDuplicate`, `ErrNoRef` i `ErrInUse` porten un `*goisam.ConflictError`, que s'obté amb
 `errors.As`:
 
 ```go
 err := factures.Insert(&Factura{ClientID: 99})
-var c *goisam.Conflict
+var c *goisam.ConflictError
 if errors.As(err, &c) {
 	fmt.Println(c.Err, c.Table, c.Fields, c.Values)
 }
@@ -68,7 +68,7 @@ Surten de seguida, la primera vegada que s'executa aquell codi:
 | `ErrNeedWith` | Dins d'un `Update` hi falta un [`With(tx)`](05-transaccions.md#feu-servir-sempre-with), o la `tx` és d'un altre fitxer |
 | `ErrNoIndex` | `By` amb un índex que no existeix |
 | `ErrKeyType` | Es cerca un valor d'un tipus que no és el del camp |
-| `ErrRow` | El registre no es pot desar, o `Query.Update` n'ha canviat la clau primària |
+| `ErrBadRow` | El registre no es pot desar, o `Query.Update` n'ha canviat la clau primària |
 | `ErrReadOnly` | S'intenta escriure dins d'un `View` |
 | `ErrTxDone`, `ErrClosed` | Es fa servir una transacció acabada o una base de dades tancada |
 | `ErrNoShared` | `Options.Shared` no és en aquest sistema |

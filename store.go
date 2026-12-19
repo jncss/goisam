@@ -292,7 +292,7 @@ func (m *model) replace(t *Table, v reflect.Value) error {
 func (s *Store[T]) write(recs []*T, f func(t *Table, v reflect.Value) error) error {
 	for i, r := range recs {
 		if r == nil {
-			return fmt.Errorf("%w: el registre %d és nil", ErrRow, i)
+			return fmt.Errorf("%w: el registre %d és nil", ErrBadRow, i)
 		}
 		if err := validate(r); err != nil {
 			return err
@@ -670,7 +670,7 @@ func (q Query[T]) Count() (int, error) {
 //
 // Primer tria els registres i després els modifica, o sigui que no en repeteix
 // cap encara que f canviï els camps de l'índex. f no pot canviar la clau
-// primària (ErrRow) ni fer servir la base de dades.
+// primària (ErrBadRow) ni fer servir la base de dades.
 //
 // Els modifica en l'ordre de la consulta, i un valor unique no pot estar repetit
 // ni un moment: per sumar 1 a un camp unique cal començar pel més gran.
@@ -696,7 +696,7 @@ func (q Query[T]) Update(f func(*T)) (int, error) {
 			return err
 		}
 		if !slices.EqualFunc(before, after, sameValue) {
-			return fmt.Errorf("%w: Update no pot canviar la clau primària (%v per %v)", ErrRow, before, after)
+			return fmt.Errorf("%w: Update no pot canviar la clau primària (%v per %v)", ErrBadRow, before, after)
 		}
 		return m.replace(t, v)
 	}

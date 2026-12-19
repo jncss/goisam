@@ -149,7 +149,7 @@ func llegeixClient(r *http.Request, c *Client) {
 // desaClient respon segons com ha anat desar c.
 func desaClient(w http.ResponseWriter, r *http.Request, c *Client, err error) error {
 	var avis Avis
-	var conflicte *goisam.Conflict
+	var conflicte *goisam.ConflictError
 	switch {
 	case err == nil:
 		http.Redirect(w, r, fmt.Sprintf("/clients/%d", c.ID), http.StatusSeeOther)

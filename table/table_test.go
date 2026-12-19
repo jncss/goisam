@@ -161,15 +161,15 @@ func TestWriteErrorsLeaveTableIntact(t *testing.T) {
 	wantErr(t, tb.Update(2, "Bernat", "Vic", "A1"), ErrDuplicate)
 	wantErr(t, tb.Upsert(2, "Bernat", "Vic", "A1"), ErrDuplicate)
 	wantErr(t, tb.Update(9, "Z", nil, nil), ErrNotFound)
-	wantErr(t, tb.Insert(9, nil, nil, nil), ErrRow)
-	wantErr(t, tb.Insert(9, "Z", nil), ErrRow)
-	wantErr(t, tb.Insert("9", "Z", nil, nil), ErrRow)
+	wantErr(t, tb.Insert(9, nil, nil, nil), ErrBadRow)
+	wantErr(t, tb.Insert(9, "Z", nil), ErrBadRow)
+	wantErr(t, tb.Insert("9", "Z", nil, nil), ErrBadRow)
 	wantErr(t, tb.Insert(9, "Z", long, nil), btree.ErrKeyTooLarge)
 	wantErr(t, tb.Insert(9, strings.Repeat("x", btree.MaxValue), nil, nil), btree.ErrValueTooLarge)
 	wantErr(t, tb.Delete(9), ErrNotFound)
-	wantErr(t, tb.Delete(), ErrRow)
+	wantErr(t, tb.Delete(), ErrBadRow)
 	_, err := tb.Get(1, 2)
-	wantErr(t, err, ErrRow)
+	wantErr(t, err, ErrBadRow)
 	_, err = tb.Get("1")
 	wantErr(t, err, keyenc.ErrType)
 	must(t, tx.Check(nil))
@@ -311,7 +311,7 @@ func TestSchemaEvolution(t *testing.T) {
 	must(t, tb.DropIndex("ciutat"))
 	must(t, tb.DropField("ciutat")) // els camps de darrere canvien de posició
 	get(1, int64(1), "Anna", "A1", int64(18), []byte("cap"))
-	wantErr(t, tb.Insert(7, "Gemma", "A1", 1, nil), ErrRow)
+	wantErr(t, tb.Insert(7, "Gemma", "A1", 1, nil), ErrBadRow)
 	wantErr(t, tb.Insert(7, "Gemma", "A1", 1, []byte{}), ErrDuplicate)
 
 	// Un camp nou amb el nom d'un d'esborrat no en recupera els valors.
@@ -362,11 +362,11 @@ func TestSerial(t *testing.T) {
 	insert(12, nil, "Gemma", nil, nil) // els esborrats no es reutilitzen
 	must(t, tb.Upsert(nil, "Hug", nil, nil))
 	must(t, tb.Upsert(20, "Iris", nil, nil))
-	wantErr(t, tb.Update(nil, "Z", nil, nil), ErrRow)
+	wantErr(t, tb.Update(nil, "Z", nil, nil), ErrBadRow)
 	_, err = tb.InsertSerial(nil, "Z")
-	wantErr(t, err, ErrRow)
+	wantErr(t, err, ErrBadRow)
 	_, err = tb.InsertSerial()
-	wantErr(t, err, ErrRow)
+	wantErr(t, err, ErrBadRow)
 	// AddIndex desa la taula; la inserció següent modifica l'arrel in-place i
 	// només canvia el comptador.
 	must(t, tb.AddIndex(Index{Name: "nom", Fields: []KeyField{{Name: "nom"}}}))

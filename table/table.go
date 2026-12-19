@@ -224,7 +224,7 @@ func (t *Table) pageKey(key []byte, what string) error {
 // encodePK codifica la clau primària d'un registre que es busca.
 func (t *Table) encodePK(vals []any) ([]byte, error) {
 	if len(vals) != len(t.pk.spec) {
-		return nil, fmt.Errorf("%w: la clau primària té %d camps i s'han donat %d valors", ErrRow, len(t.pk.spec), len(vals))
+		return nil, fmt.Errorf("%w: la clau primària té %d camps i s'han donat %d valors", ErrBadRow, len(t.pk.spec), len(vals))
 	}
 	return t.pk.spec.EncodeSearch(nil, vals...)
 }
@@ -359,7 +359,7 @@ func (t *Table) write(row []any, mode writeMode) error {
 	}
 	rec, err := t.layout.Append(nil, row)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrRow, err)
+		return fmt.Errorf("%w: %w", ErrBadRow, err)
 	}
 	if len(rec) > btree.MaxValue {
 		return fmt.Errorf("%w: el registre fa %d bytes (màxim %d)", btree.ErrValueTooLarge, len(rec), btree.MaxValue)

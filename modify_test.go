@@ -58,7 +58,7 @@ func TestQueryUpdateIsAllOrNothing(t *testing.T) {
 			c.ID = 2 // és d'un altre registre: no l'ha de trepitjar
 		}
 	})
-	wantErr(t, err, ErrRow)
+	wantErr(t, err, ErrBadRow)
 	same("clau canviada")
 	boom := errors.New("pum")
 	func() {
@@ -144,7 +144,7 @@ func TestQueryUpdateKeysAndUnknownFields(t *testing.T) {
 		}
 	}
 	_, err = s.By("").Update(func(r *narrow) { r.K[0]++ })
-	wantErr(t, err, ErrRow)
+	wantErr(t, err, ErrBadRow)
 	if r := must2(s.By("").First()); string(r.K) != "a" { // rec no comparteix memòria amb la cache
 		t.Fatalf("%q", r.K)
 	}

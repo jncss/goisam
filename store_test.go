@@ -88,8 +88,8 @@ func TestStoreCRUD(t *testing.T) {
 	_, err = s.Get(struct{}{})
 	wantErr(t, err, ErrKeyType)
 	_, err = s.Get()
-	wantErr(t, err, ErrRow)
-	wantErr(t, s.Insert(nil), ErrRow)
+	wantErr(t, err, ErrBadRow)
+	wantErr(t, s.Insert(nil), ErrBadRow)
 }
 
 func TestStoreInsertIsAllOrNothing(t *testing.T) {
@@ -291,7 +291,7 @@ func TestStoreAllTypesRoundTrip(t *testing.T) {
 	if got.Y = nil; err != nil || !reflect.DeepEqual(got, tot{}) {
 		t.Fatalf("%+v, %v", got, err)
 	}
-	wantErr(t, s.Insert(&tot{K1: 999, Any: func() {}}), ErrRow)
+	wantErr(t, s.Insert(&tot{K1: 999, Any: func() {}}), ErrBadRow)
 }
 
 func TestStoreKeyArgs(t *testing.T) {

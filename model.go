@@ -292,7 +292,7 @@ func (f *modelField) encode(v reflect.Value) (any, error) {
 	if f.json {
 		b, err := json.Marshal(v.Interface())
 		if err != nil {
-			return nil, fmt.Errorf("%w: camp %q: %w", ErrRow, f.name, err)
+			return nil, fmt.Errorf("%w: camp %q: %w", ErrBadRow, f.name, err)
 		}
 		return string(b), nil
 	}
