@@ -1,7 +1,8 @@
-// L'ordre goisam comprova, bolca i compacta fitxers goisam.
+// L'ordre goisam comprova, bolca, carrega i compacta fitxers goisam.
 //
 //	goisam check fitxer           comprova que el fitxer sigui correcte
 //	goisam dump fitxer [taula]    bolca les taules en JSON, un objecte per línia
+//	goisam load fitxer [entrada]  carrega el que ha escrit dump
 //	goisam compact fitxer nou     copia el fitxer a un de nou sense espai lliure
 package main
 
@@ -21,18 +22,25 @@ import (
 const usage = `Ús:
   goisam check fitxer           comprova que el fitxer sigui correcte
   goisam dump fitxer [taula]    bolca les taules en JSON, un objecte per línia
+  goisam load fitxer [entrada]  carrega el que ha escrit dump
   goisam compact fitxer nou     copia el fitxer a un de nou sense espai lliure
 
 dump escriu, per a cada taula, una línia {"taula": ..., "definicio": ...} i
 després una línia per registre. Els camps bytes van en base64. Els textos que no
 són UTF-8 es bolquen com a {"base64": ...}, i NaN i els infinits com a text.
 
+load llegeix aquest format, d'un fitxer o de l'entrada estàndard. Crea el fitxer
+i les taules que no existeixin. Si una taula ja hi és, ha de tenir la mateixa
+definició, i s'hi afegeixen els registres. Si hi ha cap error, no es carrega res.
+Un camp que no surt en un registre queda a NULL o, si és serial, pren el valor
+següent.
+
 compact no toca el fitxer original, i comprova el nou abans d'acabar.
 `
 
-func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var f func(db *goisam.DB) error
 	out := bufio.NewWriter(stdout)
 	switch {
@@ -42,6 +50,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		f = func(db *goisam.DB) error { return dump(db, out, args[2:]) }
 	case len(args) == 3 && args[0] == "compact":
 		f = func(db *goisam.DB) error { return compact(db, out, args[2]) }
+	case (len(args) == 2 || len(args) == 3) && args[0] == "load":
+		if err := runLoad(args[1:], stdin, stdout); err != nil {
+			fmt.Fprintln(stderr, "goisam:", err)
+			return 1
+		}
+		return 0
 	default:
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -59,6 +73,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func runLoad(args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 2 {
+		f, err := os.Open(args[1])
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		in = f
+	}
+	return load(args[0], in, out)
 }
 
 func compact(db *goisam.DB, out io.Writer, path string) error {
@@ -116,6 +142,10 @@ type (
 	jsonHeader struct {
 		Taula     string  `json:"taula"`
 		Definicio jsonDef `json:"definicio"`
+
+		// UltimSerial és l'últim valor assignat, que pot ser més gran que
+		// el de cap registre.
+		UltimSerial int64 `json:"ultim_serial,omitempty"`
 	}
 	jsonDef struct {
 		Camps  []jsonField `json:"camps"`
@@ -140,6 +170,23 @@ type (
 	}
 )
 
+func newHeader(d goisam.Def) jsonHeader {
+	keys := func(in []goisam.KeyField) (out []jsonKey) {
+		for _, k := range in {
+			out = append(out, jsonKey{k.Name, k.Desc})
+		}
+		return out
+	}
+	h := jsonHeader{Taula: d.Name, Definicio: jsonDef{Clau: keys(d.Key)}}
+	for _, f := range d.Fields {
+		h.Definicio.Camps = append(h.Definicio.Camps, jsonField{f.Name, f.Kind.String(), f.Nullable, f.Serial, jsonValue(f.Default)})
+	}
+	for _, ix := range d.Indexes {
+		h.Definicio.Indexs = append(h.Definicio.Indexs, jsonIndex{ix.Name, keys(ix.Fields), ix.Unique})
+	}
+	return h
+}
+
 func dumpTable(tx *goisam.Tx, out *bufio.Writer, name string) error {
 	t, err := tx.Table(name)
 	if err != nil {
@@ -149,22 +196,13 @@ func dumpTable(tx *goisam.Tx, out *bufio.Writer, name string) error {
 	if err != nil {
 		return err
 	}
-	keys := func(in []goisam.KeyField) (out []jsonKey) {
-		for _, k := range in {
-			out = append(out, jsonKey{k.Name, k.Desc})
-		}
-		return out
-	}
-	h := jsonHeader{Taula: name, Definicio: jsonDef{Clau: keys(d.Key)}}
+	h := newHeader(d)
+	h.UltimSerial = t.LastSerial()
 	labels := make([][]byte, len(d.Fields)) // noms ja codificats
 	for i, f := range d.Fields {
-		h.Definicio.Camps = append(h.Definicio.Camps, jsonField{f.Name, f.Kind.String(), f.Nullable, f.Serial, jsonValue(f.Default)})
 		if labels[i], err = json.Marshal(f.Name); err != nil {
 			return err
 		}
-	}
-	for _, ix := range d.Indexes {
-		h.Definicio.Indexs = append(h.Definicio.Indexs, jsonIndex{ix.Name, keys(ix.Fields), ix.Unique})
 	}
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)

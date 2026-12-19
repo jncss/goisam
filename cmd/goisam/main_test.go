@@ -54,15 +54,17 @@ func makeFile(t *testing.T) string {
 	return path
 }
 
-func exec(args ...string) (int, string, string) {
+func exec(args ...string) (int, string, string) { return execIn("", args...) }
+
+func execIn(in string, args ...string) (int, string, string) {
 	var out, errOut strings.Builder
-	code := run(args, &out, &errOut)
+	code := run(args, strings.NewReader(in), &out, &errOut)
 	return code, out.String(), errOut.String()
 }
 
 func TestDump(t *testing.T) {
 	path := makeFile(t)
-	tableT := `{"taula":"t","definicio":{"camps":[{"nom":"z","tipus":"int64","serial":true},{"nom":"a","tipus":"string","nullable":true},{"nom":"f","tipus":"float64"},{"nom":"b","tipus":"bytes"}],"clau":[{"camp":"z","desc":true}],"indexs":[{"nom":"i","camps":[{"camp":"a"}],"unic":true}]}}
+	tableT := `{"taula":"t","definicio":{"camps":[{"nom":"z","tipus":"int64","serial":true},{"nom":"a","tipus":"string","nullable":true},{"nom":"f","tipus":"float64"},{"nom":"b","tipus":"bytes"}],"clau":[{"camp":"z","desc":true}],"indexs":[{"nom":"i","camps":[{"camp":"a"}],"unic":true}]},"ultim_serial":9223372036854775807}
 {"z":9223372036854775807,"a":"\u003cé\"\n","f":1.5,"b":"AQI="}
 {"z":2,"a":null,"f":"-Inf","b":""}
 {"z":1,"a":{"base64":"/w=="},"f":"NaN","b":""}
@@ -155,7 +157,7 @@ func TestUsage(t *testing.T) {
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("no s'ha de crear el fitxer")
 	}
-	for _, args := range [][]string{{}, {"check"}, {"res", "x"}, {"check", "a", "b"}, {"dump", "a", "b", "c"}, {"compact", "a"}, {"compact", "a", "b", "c"}} {
+	for _, args := range [][]string{{}, {"check"}, {"res", "x"}, {"check", "a", "b"}, {"dump", "a", "b", "c"}, {"compact", "a"}, {"load"}, {"load", "a", "b", "c"}, {"compact", "a", "b", "c"}} {
 		if code, _, errOut := exec(args...); code != 2 || errOut != usage {
 			t.Fatal(args, code)
 		}

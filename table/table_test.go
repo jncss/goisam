@@ -393,6 +393,35 @@ func TestSerial(t *testing.T) {
 	checkFile(t, p)
 }
 
+func TestAdvanceSerial(t *testing.T) {
+	p, _ := newPager(t, 512)
+	tx := begin(t, p)
+	def := Def{Name: "s", Fields: []Field{{Name: "id", Kind: keyenc.Int64, Serial: true}}, Key: []KeyField{{Name: "id"}}}
+	tb, err := tx.CreateTable(def)
+	must(t, err)
+	must(t, tb.AdvanceSerial(10))
+	must(t, tb.AdvanceSerial(4)) // no torna enrere
+	must(t, tx.Commit())         // sense cap registre també s'ha de desar
+	r := beginRead(t, p)
+	tb = open(t, r, "s")
+	if tb.LastSerial() != 10 {
+		t.Fatal(tb.LastSerial())
+	}
+	wantErr(t, tb.AdvanceSerial(20), ErrReadOnly)
+	must(t, r.Rollback())
+	tx = begin(t, p)
+	n, err := open(t, tx, "s").InsertSerial(nil)
+	must(t, err)
+	if n != 11 {
+		t.Fatal(n)
+	}
+	def.Name, def.Fields[0].Serial = "x", false
+	tb, err = tx.CreateTable(def)
+	must(t, err)
+	wantErr(t, tb.AdvanceSerial(1), ErrNoSerial)
+	must(t, tx.Commit())
+}
+
 func TestSerialDefs(t *testing.T) {
 	p, _ := newPager(t, 512)
 	tx, tb := clientsTable(t, p)

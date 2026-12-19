@@ -312,6 +312,22 @@ func (t *Table) assignSerial(row []any) ([]any, error) {
 	return row, nil
 }
 
+// LastSerial retorna l'últim valor del camp Serial, o 0 si no n'hi ha cap.
+func (t *Table) LastSerial() int64 { return t.serial }
+
+// AdvanceSerial fa que la numeració del camp Serial continuï després de n. Si ja
+// ha passat de n, no fa res: no torna mai enrere.
+func (t *Table) AdvanceSerial(n int64) error {
+	if err := t.writable(); err != nil {
+		return err
+	}
+	if t.serialPos < 0 {
+		return ErrNoSerial
+	}
+	t.serial = max(t.serial, n)
+	return nil
+}
+
 // serialValue converteix un valor que ja s'ha comprovat que és Int64.
 func serialValue(v any) int64 {
 	n, _ := keyenc.Int64.Normalize(v)

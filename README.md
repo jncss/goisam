@@ -117,9 +117,14 @@ i afegir-ne un de nou. Canviar-ne el tipus, o la clau primària, dona `ErrSchema
 ```
 go install github.com/jncss/goisam/cmd/goisam@latest
 goisam check dades.db            # comprova el fitxer
-goisam dump dades.db [taula]     # el bolca en JSON
+goisam dump dades.db [taula]     # el bolca en JSON, un registre per línia
+goisam load nou.db dades.json    # carrega el que ha escrit dump
 goisam compact dades.db nou.db   # en fa una còpia sense espai lliure
 ```
+
+`load` crea el fitxer i les taules que faltin. Si una taula ja existeix, ha de
+tenir la mateixa definició i s'hi afegeixen els registres. Si hi ha cap error (un
+duplicat, un camp mal escrit...) diu a quina línia és i no carrega res.
 
 El fitxer no s'encongeix mai sol: l'espai dels registres esborrats es reutilitza.
 Per recuperar-lo, `compact` escriu un fitxer nou sense tocar l'original. Des d'un

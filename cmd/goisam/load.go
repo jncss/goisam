@@ -1,0 +1,344 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"slices"
+	"unicode/utf8"
+
+	"github.com/jncss/goisam"
+	"github.com/jncss/goisam/pager"
+)
+
+// loadBatch és quants bytes d'entrada es carreguen, aproximadament, a cada
+// transacció quan el fitxer és nou: les pàgines noves són en memòria fins al
+// commit.
+var loadBatch = 16 << 20
+
+// load carrega el que escriu dump. Si el fitxer no existeix, el crea; com que
+// llavors fa diverses transaccions, l'omple amb un altre nom i només l'hi canvia
+// quan és complet. Si ja existeix, ho fa tot en una de sola: o entra tot o res.
+func load(path string, in io.Reader, out io.Writer) (err error) {
+	l := &loader{in: bufio.NewReader(in), limit: math.MaxInt}
+	target := path
+	_, err = os.Stat(path)
+	isNew := errors.Is(err, os.ErrNotExist)
+	if err != nil && !isNew {
+		return err
+	}
+	if isNew {
+		target += ".tmp"
+		l.limit = loadBatch
+		if _, err := os.Lstat(target); err == nil {
+			return fmt.Errorf("ja existeix %s: hi ha una altra càrrega en marxa, o en va quedar una a mitges", target)
+		}
+	}
+	db, err := goisam.Open(target, &goisam.Options{MustExist: !isNew})
+	if err != nil {
+		return err
+	}
+	for err == nil && !l.eof {
+		err = db.Update(l.batch)
+	}
+	if err == nil && l.tables == 0 {
+		err = errors.New("l'entrada no té cap taula")
+	}
+	if e := db.Close(); err == nil {
+		err = e
+	}
+	if isNew {
+		if err == nil {
+			err = os.Rename(target, path)
+		}
+		if err != nil {
+			os.Remove(target)
+		} else {
+			pager.SyncDir(path)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "correcte: %d taules, %d registres\n", l.tables, l.rows)
+	return nil
+}
+
+type loader struct {
+	in    *bufio.Reader
+	limit int
+	eof   bool
+	line  int
+
+	name   string // taula actual
+	fields []goisam.Field
+
+	tables, rows int
+}
+
+// batch llegeix línies fins que se n'acaben o passa del límit.
+func (l *loader) batch(tx *goisam.Tx) error {
+	var t *goisam.Table
+	if l.name != "" {
+		var err error
+		if t, err = tx.Table(l.name); err != nil {
+			return err
+		}
+	}
+	for n := 0; n < l.limit; {
+		line, err := l.in.ReadBytes('\n')
+		if err == io.EOF {
+			l.eof = true
+		} else if err != nil {
+			return err
+		}
+		l.line++
+		n += len(line)
+		if line = bytes.TrimSpace(line); len(line) > 0 {
+			if t, err = l.load(tx, t, line); err != nil {
+				return fmt.Errorf("línia %d: %w", l.line, err)
+			}
+		}
+		if l.eof {
+			break
+		}
+	}
+	return nil
+}
+
+// load processa una línia i retorna la taula on van els registres següents.
+func (l *loader) load(tx *goisam.Tx, t *goisam.Table, line []byte) (*goisam.Table, error) {
+	obj, err := parseObject(line)
+	if err != nil {
+		return nil, err
+	}
+	if isHeader(obj) {
+		return l.startTable(tx, line)
+	}
+	if t == nil {
+		return nil, errors.New(`abans del primer registre hi ha d'haver la línia {"taula": ..., "definicio": ...}`)
+	}
+	row := make([]any, len(l.fields))
+	for i, f := range l.fields {
+		raw, ok := obj[f.Name]
+		if !ok && !f.Nullable && !f.Serial {
+			return nil, fmt.Errorf("falta el camp %q", f.Name)
+		}
+		delete(obj, f.Name)
+		if !ok {
+			continue // NULL, o el serial següent
+		}
+		if row[i], err = parseValue(f.Kind, raw); err != nil {
+			return nil, fmt.Errorf("camp %q: %w", f.Name, err)
+		}
+	}
+	for name := range obj {
+		return nil, fmt.Errorf("la taula %q no té cap camp %q", l.name, name)
+	}
+	l.rows++
+	return t, t.Insert(row...)
+}
+
+// isHeader distingeix la capçalera d'un registre amb camps que es diguin igual:
+// el valor d'un camp no és mai un objecte amb "camps".
+func isHeader(obj map[string]json.RawMessage) bool {
+	if obj["taula"] == nil || len(obj["definicio"]) == 0 || obj["definicio"][0] != '{' {
+		return false
+	}
+	def, err := parseObject(obj["definicio"])
+	return err == nil && def["camps"] != nil
+}
+
+// startTable crea la taula o, si ja hi és, comprova que sigui igual.
+func (l *loader) startTable(tx *goisam.Tx, line []byte) (*goisam.Table, error) {
+	var h jsonHeader
+	dec := json.NewDecoder(bytes.NewReader(line))
+	dec.DisallowUnknownFields()
+	dec.UseNumber()
+	if err := dec.Decode(&h); err != nil {
+		return nil, err
+	}
+	d, err := h.def()
+	if err != nil {
+		return nil, err
+	}
+	t, err := tx.Table(d.Name)
+	if errors.Is(err, goisam.ErrNoTable) {
+		t, err = tx.CreateTable(d)
+	} else if err == nil {
+		err = sameDef(t, d)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if h.UltimSerial != 0 {
+		if err := t.AdvanceSerial(h.UltimSerial); err != nil {
+			return nil, err
+		}
+	}
+	l.name, l.fields = d.Name, d.Fields
+	l.tables++
+	return t, nil
+}
+
+func sameDef(t *goisam.Table, d goisam.Def) error {
+	old, err := t.Def()
+	if err != nil {
+		return err
+	}
+	// Es comparen en JSON perquè NaN no és igual a si mateix.
+	a, err := json.Marshal(newHeader(old))
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(newHeader(d))
+	if err == nil && !bytes.Equal(a, b) {
+		err = fmt.Errorf("la taula %q ja existeix amb una altra definició", d.Name)
+	}
+	return err
+}
+
+func (h *jsonHeader) def() (goisam.Def, error) {
+	keys := func(in []jsonKey) (out []goisam.KeyField) {
+		for _, k := range in {
+			out = append(out, goisam.KeyField{Name: k.Camp, Desc: k.Desc})
+		}
+		return out
+	}
+	d := goisam.Def{Name: h.Taula, Key: keys(h.Definicio.Clau)}
+	for _, c := range h.Definicio.Camps {
+		f := goisam.Field{Name: c.Nom, Nullable: c.Nullable, Serial: c.Serial}
+		i := slices.IndexFunc(kinds, func(k goisam.Kind) bool { return k.String() == c.Tipus })
+		if i < 0 {
+			return d, fmt.Errorf("camp %q: tipus desconegut %q", c.Nom, c.Tipus)
+		}
+		f.Kind = kinds[i]
+		if c.Default != nil {
+			raw, err := json.Marshal(c.Default)
+			if err == nil {
+				f.Default, err = parseValue(f.Kind, raw)
+			}
+			if err != nil {
+				return d, fmt.Errorf("camp %q: default: %w", c.Nom, err)
+			}
+		}
+		d.Fields = append(d.Fields, f)
+	}
+	for _, ix := range h.Definicio.Indexs {
+		d.Indexes = append(d.Indexes, goisam.Index{Name: ix.Nom, Fields: keys(ix.Camps), Unique: ix.Unic})
+	}
+	return d, nil
+}
+
+var kinds = []goisam.Kind{goisam.Int64, goisam.Uint64, goisam.Float64, goisam.String, goisam.Bytes, goisam.Bool}
+
+// parseObject llegeix un sol objecte. A diferència de json.Unmarshal, rebutja
+// les claus repetides i el text que no és UTF-8, que perdrien dades en silenci.
+func parseObject(b []byte) (map[string]json.RawMessage, error) {
+	if !utf8.Valid(b) {
+		return nil, errors.New("el text no és UTF-8")
+	}
+	if !json.Valid(b) {
+		var v any
+		if err := json.Unmarshal(b, &v); err != nil {
+			return nil, fmt.Errorf("JSON incorrecte: %w", err)
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errors.New("s'esperava un objecte JSON")
+	}
+	obj := make(map[string]json.RawMessage)
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key := tok.(string) // el JSON és vàlid: aquí sempre hi ha una clau
+		if _, dup := obj[key]; dup {
+			return nil, fmt.Errorf("el camp %q és repetit", key)
+		}
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return nil, err
+		}
+		obj[key] = raw
+	}
+	return obj, nil
+}
+
+// parseValue és la inversa de jsonValue.
+func parseValue(k goisam.Kind, raw json.RawMessage) (any, error) {
+	if string(raw) == "null" {
+		return nil, nil
+	}
+	bad := func() (any, error) { return nil, fmt.Errorf("%.40s no és un valor %v", raw, k) }
+	var s string
+	isString := json.Unmarshal(raw, &s) == nil
+	switch k {
+	case goisam.Int64:
+		var v int64
+		if json.Unmarshal(raw, &v) != nil {
+			return bad()
+		}
+		return v, nil
+	case goisam.Uint64:
+		var v uint64
+		if json.Unmarshal(raw, &v) != nil {
+			return bad()
+		}
+		return v, nil
+	case goisam.Bool:
+		var v bool
+		if json.Unmarshal(raw, &v) != nil {
+			return bad()
+		}
+		return v, nil
+	case goisam.Float64:
+		switch {
+		case isString && s == "NaN":
+			return math.NaN(), nil
+		case isString && s == "+Inf":
+			return math.Inf(1), nil
+		case isString && s == "-Inf":
+			return math.Inf(-1), nil
+		}
+		var v float64
+		if json.Unmarshal(raw, &v) != nil {
+			return bad()
+		}
+		return v, nil
+	case goisam.Bytes:
+		if !isString {
+			return bad()
+		}
+		v, err := base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			return nil, fmt.Errorf("base64 incorrecte: %w", err)
+		}
+		return v, nil
+	case goisam.String:
+		if isString {
+			return s, nil
+		}
+		obj, err := parseObject(raw)
+		if err != nil || len(obj) != 1 || obj["base64"] == nil {
+			return bad()
+		}
+		v, err := parseValue(goisam.Bytes, obj["base64"])
+		if b, ok := v.([]byte); ok {
+			return string(b), nil
+		}
+		if err == nil {
+			return bad() // {"base64": null}
+		}
+		return nil, err
+	}
+	return bad()
+}
