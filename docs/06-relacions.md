@@ -49,41 +49,16 @@ type Linia struct {
 
 // Botiga reuneix les taules, i fa passar les regles per un sol lloc.
 type Botiga struct {
-	db       *goisam.DB
-	Clients  *goisam.Store[Client]
-	Factures *goisam.Store[Factura]
-	Linies   *goisam.Store[Linia]
-}
-
-func Obrir(path string) (*Botiga, error) {
-	db, err := goisam.Open(path, nil)
-	if err != nil {
-		return nil, err
-	}
-	b := &Botiga{db: db}
-	var e1, e2, e3 error
-	b.Clients, e1 = goisam.OpenStore[Client](db, "clients")
-	b.Factures, e2 = goisam.OpenStore[Factura](db, "factures")
-	b.Linies, e3 = goisam.OpenStore[Linia](db, "linies")
-	if err := errors.Join(e1, e2, e3); err != nil {
-		db.Close()
-		return nil, err
-	}
-	return b, nil
-}
-
-func (b *Botiga) Tancar() error { return b.db.Close() }
-
-// with retorna la mateixa botiga dins d'una transacció.
-func (b *Botiga) with(tx *goisam.Tx) *Botiga {
-	return &Botiga{b.db, b.Clients.With(tx), b.Factures.With(tx), b.Linies.With(tx)}
+	goisam.Tables[Botiga]
+	Clients  *goisam.Store[Client]  `goisam:"clients"`
+	Factures *goisam.Store[Factura] `goisam:"factures"`
+	Linies   *goisam.Store[Linia]   `goisam:"linies"`
 }
 
 // Facturar desa la factura i les línies, o res.
 func (b *Botiga) Facturar(clientID int64, linies ...Linia) (Factura, error) {
 	f := Factura{ClientID: clientID}
-	err := b.db.Update(func(tx *goisam.Tx) error {
-		b := b.with(tx)
+	err := b.Update(func(b *Botiga) error {
 		if _, err := b.Clients.Get(clientID); err != nil {
 			return fmt.Errorf("client %d: %w", clientID, err)
 		}
@@ -108,8 +83,7 @@ var ErrTeFactures = errors.New("el client té factures")
 
 // EsborrarClient no deixa factures sense client.
 func (b *Botiga) EsborrarClient(id int64) error {
-	return b.db.Update(func(tx *goisam.Tx) error {
-		b := b.with(tx)
+	return b.Update(func(b *Botiga) error {
 		n, err := b.Factures.By("client").Eq(id).Limit(1).Count()
 		if err != nil {
 			return err
@@ -123,8 +97,7 @@ func (b *Botiga) EsborrarClient(id int64) error {
 
 // EsborrarFactura n'esborra també les línies.
 func (b *Botiga) EsborrarFactura(id int64) error {
-	return b.db.Update(func(tx *goisam.Tx) error {
-		b := b.with(tx)
+	return b.Update(func(b *Botiga) error {
 		if _, err := b.Linies.By("").Eq(id).Delete(); err != nil {
 			return err
 		}
@@ -132,10 +105,26 @@ func (b *Botiga) EsborrarFactura(id int64) error {
 	})
 }
 
+// Baixa esborra el client i tot el que té. Com que EsborrarFactura i
+// EsborrarClient continuen aquesta transacció, es fa tot o res.
+func (b *Botiga) Baixa(id int64) error {
+	return b.Update(func(b *Botiga) error {
+		factures, err := b.Factures.By("client").Eq(id).Slice()
+		if err != nil {
+			return err
+		}
+		for _, f := range factures {
+			if err := b.EsborrarFactura(f.ID); err != nil {
+				return err
+			}
+		}
+		return b.EsborrarClient(id)
+	})
+}
+
 // Llistat escriu cada factura amb el nom del client i les línies.
 func (b *Botiga) Llistat() error {
-	return b.db.View(func(tx *goisam.Tx) error {
-		b := b.with(tx)
+	return b.View(func(b *Botiga) error {
 		for f, err := range b.Factures.All() {
 			if err != nil {
 				return err
@@ -168,11 +157,15 @@ func run() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	b, err := Obrir(filepath.Join(dir, "botiga.db"))
+	db, err := goisam.Open(filepath.Join(dir, "botiga.db"), nil)
 	if err != nil {
 		return err
 	}
-	defer b.Tancar()
+	defer db.Close()
+	b, err := goisam.OpenAll[Botiga](db)
+	if err != nil {
+		return err
+	}
 
 	anna, biel := Client{Nom: "Anna"}, Client{Nom: "Biel"}
 	if err := b.Clients.Insert(&anna, &biel); err != nil {
@@ -194,6 +187,7 @@ func run() error {
 	fmt.Println("esborrar l'Anna:", b.EsborrarClient(anna.ID))
 	fmt.Println("esborrar la factura del Biel:", b.EsborrarFactura(f.ID))
 	fmt.Println("esborrar el Biel:", b.EsborrarClient(biel.ID))
+	fmt.Println("donar de baixa l'Anna:", b.Baixa(anna.ID))
 	n, err := b.Linies.By("").Count()
 	fmt.Println("línies que queden:", n)
 	return err
@@ -212,13 +206,17 @@ client que no existeix: true
 esborrar l'Anna: el client té factures
 esborrar la factura del Biel: <nil>
 esborrar el Biel: <nil>
-línies que queden: 2
+donar de baixa l'Anna: <nil>
+línies que queden: 0
 ```
 
 El que val la pena copiar-ne:
 
-- **Una estructura amb totes les taules**, i un mètode `with` que les passa totes a
-  la transacció. Així no us en deixareu cap.
+- **Una estructura amb totes les taules.** `OpenAll` les obre, i `b.Update` i `b.View`
+  les donen dins d'una transacció. Vegeu
+  [Transaccions](05-transaccions.md#sense-with-openall).
+- **Funcions fetes d'altres funcions.** `Baixa` crida `EsborrarFactura` i
+  `EsborrarClient`, que també es poden cridar soles.
 - **Les regles a les vostres funcions.** goisam no comprova que el client d'una
   factura existeixi; ho fa `Facturar`, dins de la mateixa transacció.
 - **El total desat a la factura.** Es calcula un sol cop, quan es crea.

@@ -35,11 +35,10 @@ err := db.Update(func(tx *goisam.Tx) error {
 de la funció hauria de ser sempre aquesta, amb el mateix nom de variable: així
 l'altra queda tapada i no us podeu equivocar.
 
-Si us en descuideu:
-
-- **Escriure** espera que acabi la transacció on sou, que mai no acabarà. Al cap de
-  30 segons dona `ErrBusy`.
-- **Llegir** funciona, però no veu els canvis que acabeu de fer.
+Si us en descuideu, l'operació retorna `ErrNeedWith` de seguida, tant si escriu com
+si llegeix. Només no es detecta si ho feu des d'una altra goroutine: llavors
+escriure espera 30 segons i dona `ErrBusy`, i llegir no veu els canvis que la
+transacció encara no ha desat.
 
 Passa el mateix si crideu una funció vostra que faci servir el `Store` de fora. El
 millor és que rebi el `Store` com a paràmetre:
@@ -56,6 +55,51 @@ func baixa(clients *goisam.Store[Client], id int64) error {
 ```
 
 Funciona igual amb `baixa(clients, 7)` que amb `baixa(clients.With(tx), 7)`.
+
+## Sense `With`: `OpenAll`
+
+Si el programa té més d'una taula, el més còmode és posar-les totes en una
+estructura. `goisam.Tables` s'hi incrusta amb el nom de la mateixa estructura, i el
+tag de cada camp és el nom de la taula:
+
+```go
+type Botiga struct {
+	goisam.Tables[Botiga]
+	Clients  *goisam.Store[Client]  `goisam:"clients"`
+	Factures *goisam.Store[Factura] `goisam:"factures"`
+}
+
+botiga, err := goisam.OpenAll[Botiga](db)
+if err != nil {
+	return err
+}
+
+// Fora d'una transacció, cada operació és la seva pròpia.
+anna, err := botiga.Clients.Get(7)
+if err != nil {
+	return err
+}
+
+// Dins, b ja porta totes les taules a punt.
+err = botiga.Update(func(b *Botiga) error {
+	anna.Zona++
+	if err := b.Clients.Update(&anna); err != nil {
+		return err
+	}
+	return b.Factures.Insert(&Factura{ClientID: anna.ID, Data: time.Now()})
+})
+```
+
+- `OpenAll` crea o adapta totes les taules en una sola transacció: si una no encaixa,
+  no en toca cap.
+- `botiga.View` fa el mateix per llegir.
+- Dins d'una transacció, `b.Update` i `b.View` **hi continuen**, en lloc d'obrir-ne una
+  altra. Podeu escriure mètodes de `Botiga` que facin servir `Update` i cridar-los
+  sols o des d'un altre. L'exemple de [Relacionar taules](06-relacions.md) ho fa.
+- Sense tag, la taula es diu com el camp. Amb `goisam:"-"`, el camp no s'obre.
+- L'estructura pot tenir altres camps. Dins d'una transacció, `b` n'és una còpia: si
+  hi canvieu un d'aquests camps, fora no es veurà.
+- `botiga.With(tx)` serveix si ja teniu una `tx` de `db.Update`.
 
 ## Retorneu els errors
 

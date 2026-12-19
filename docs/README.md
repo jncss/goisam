@@ -12,7 +12,7 @@ l'ordre. Cada pàgina es pot llegir sola.
 | [2. Estructures i tags](02-estructures.md) | Claus, índexs, tipus, `nil`, JSON i què passa en canviar l'estructura |
 | [3. Desar i llegir registres](03-registres.md) | `Insert`, `Get`, `Update`, `Upsert`, `Delete` |
 | [4. Consultes](04-consultes.md) | Cercar per índex, per rang, filtrar, ordenar, modificar i esborrar en bloc |
-| [5. Transaccions](05-transaccions.md) | Agrupar operacions, goroutines i què és `With` |
+| [5. Transaccions](05-transaccions.md) | Agrupar operacions, `OpenAll`, goroutines i què és `With` |
 | [6. Relacionar taules](06-relacions.md) | Clients, factures i línies: un exemple sencer |
 | [7. El fitxer](07-fitxer.md) | Opcions, diversos processos, còpies, velocitat i l'eina `goisam` |
 | [8. Errors i límits](08-errors.md) | Tots els errors, què volen dir i què fer-hi |

@@ -26,8 +26,7 @@
 //
 // Una Tx, les seves taules i els seus cursors només són vàlids dins la funció
 // que els rep i des d'una sola goroutine. Cridar Update o Close des de dins d'un
-// Update no pot funcionar, perquè s'esperarien a ells mateixos: retornen ErrBusy
-// quan passa Options.BusyTimeout.
+// Update no pot funcionar, perquè s'esperarien a ells mateixos: retornen ErrBusy.
 //
 // # Diversos processos
 //
@@ -38,9 +37,12 @@
 package goisam
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/jncss/goisam/btree"
@@ -96,9 +98,13 @@ var (
 	ErrFailed        = pager.ErrFailed
 
 	// ErrBusy indica que una altra transacció d'escriptura ha trigat més de
-	// Options.BusyTimeout. Si surt sempre, segurament es crida Update, o un
-	// Store sense With, des de dins d'un altre Update.
+	// Options.BusyTimeout, o que s'escriu fora de la transacció des de dins d'un
+	// Update (llavors també és ErrNeedWith, i no cal esperar).
 	ErrBusy = pager.ErrBusy
+
+	// ErrNeedWith indica que, dins d'un Update, s'ha fet servir un Store que no
+	// és de la transacció. Cal passar-l'hi amb With.
+	ErrNeedWith = errors.New("goisam: dins d'un Update cal fer servir la seva transacció (vegeu With)")
 
 	// ErrCorrupt indica que el fitxer està malmès, sigui quina sigui la capa
 	// que ho ha detectat.
@@ -149,7 +155,13 @@ func (o *Options) pager() *pager.Options {
 }
 
 // DB és un fitxer obert. El poden fer servir diverses goroutines alhora.
-type DB struct{ p *pager.Pager }
+type DB struct {
+	p *pager.Pager
+
+	// updater és la goroutine que és dins d'un Update, o 0. Només serveix per
+	// avisar de seguida d'un error que, si no, s'hauria d'esperar o no es veuria.
+	updater atomic.Uint64
+}
 
 // Open obre el fitxer, o el crea si no existeix.
 func Open(path string, opts *Options) (*DB, error) {
@@ -167,12 +179,17 @@ func Open(path string, opts *Options) (*DB, error) {
 	if err != nil {
 		return nil, wrap(err)
 	}
-	return &DB{p}, nil
+	return &DB{p: p}, nil
 }
 
 // Close tanca el fitxer. Espera que acabi l'Update en curs; si triga massa
 // retorna ErrBusy i el fitxer continua obert. Els View han d'haver acabat abans.
-func (db *DB) Close() error { return db.p.Close() }
+func (db *DB) Close() error {
+	if db.insideUpdate() {
+		return nestedError{}
+	}
+	return db.p.Close()
+}
 
 // Stats retorna comptadors interns, tal com eren en acabar l'últim Update.
 func (db *DB) Stats() Stats { return db.p.Stats() }
@@ -200,15 +217,63 @@ func (tx *Tx) DropTable(name string) error { return tx.tx.DropTable(name) }
 // desat. A partir de llavors Update retorna ErrFailed, i cal tancar i tornar a
 // obrir el fitxer: es trobaran tots els canvis o cap.
 func (db *DB) Update(f func(tx *Tx) error) error {
+	me := goroutineID()
+	if me != 0 && db.updater.Load() == me {
+		return nestedError{}
+	}
 	tx, err := table.BeginWrite(db.p)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback() // després del Commit no fa res
+	// Es treu abans de deixar anar el torn. El CompareAndSwap és perquè, després
+	// del Commit, ja hi pot haver el d'una altra goroutine.
+	db.updater.Store(me)
+	defer db.updater.CompareAndSwap(me, 0)
 	if err := f(&Tx{tx}); err != nil {
 		return wrap(err)
 	}
+	db.updater.CompareAndSwap(me, 0)
 	return wrap(tx.Commit())
+}
+
+// nestedError és l'ErrNeedWith de qui, dins d'un Update, vol el torn d'escriptura.
+type nestedError struct{}
+
+func (nestedError) Error() string        { return ErrNeedWith.Error() }
+func (nestedError) Is(target error) bool { return target == ErrBusy || target == ErrNeedWith }
+
+// viewStore és View per a un Store sense transacció. Dins d'un Update és un error:
+// no en veuria els canvis. Si es vol l'estat confirmat, es pot demanar amb View.
+func (db *DB) viewStore(f func(tx *Tx) error) error {
+	if db.insideUpdate() {
+		return ErrNeedWith
+	}
+	return db.View(f)
+}
+
+// insideUpdate diu si aquesta goroutine és dins d'un Update.
+func (db *DB) insideUpdate() bool {
+	id := db.updater.Load()
+	return id != 0 && id == goroutineID()
+}
+
+// goroutineID retorna el número de la goroutine, o 0 si no el troba. Go no en
+// dona cap manera oficial: surt de la capçalera "goroutine N [running]:".
+func goroutineID() uint64 {
+	var b [32]byte
+	s, ok := bytes.CutPrefix(b[:runtime.Stack(b[:], false)], []byte("goroutine "))
+	if !ok {
+		return 0
+	}
+	var id uint64
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			break
+		}
+		id = id*10 + uint64(c-'0')
+	}
+	return id
 }
 
 // View executa f dins d'una transacció de lectura.

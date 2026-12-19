@@ -37,7 +37,8 @@ n, err := clients.Where(func(c *Client) bool { return c.NIF == nil }).Delete()
   únics, `nil` i JSON. Si canvieu l'estructura, la taula s'adapta sola.
 - **Consultes** per índex, per rang, amb filtres i amb qualsevol ordre.
 - **Transaccions**: es fa tot o res, i els que llegeixen no esperen mai els que
-  escriuen.
+  escriuen. [`OpenAll`](docs/05-transaccions.md#sense-with-openall) hi posa totes les
+  taules juntes.
 - **Resistent als talls**: si el programa mor o se'n va la llum, hi ha tot el que
   s'havia confirmat. Es prova amb un simulador de talls de corrent.
 - **Diversos processos** alhora sobre el mateix fitxer (només a Linux).

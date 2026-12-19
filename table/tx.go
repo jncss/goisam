@@ -93,6 +93,9 @@ func (tx *Tx) Commit() error {
 	return tx.w.Commit()
 }
 
+// Writable indica si la transacció és d'escriptura.
+func (tx *Tx) Writable() bool { return tx.w != nil }
+
 func (tx *Tx) writable() error {
 	if tx.w == nil {
 		return ErrReadOnly

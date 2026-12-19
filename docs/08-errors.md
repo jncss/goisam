@@ -24,9 +24,8 @@ default:
 | `ErrBusy` | S'ha esperat massa per escriure |
 | `ErrLocked` | Un altre procés té el fitxer obert |
 
-**Si `ErrBusy` surt sempre al mateix lloc**, gairebé segur que hi falta un
-[`With(tx)`](05-transaccions.md#feu-servir-sempre-with) dins d'un `Update`. Si només
-surt de tant en tant, hi ha algun `Update` molt llarg.
+Si surt `ErrBusy`, hi ha algun `Update` molt llarg. Si surt sempre al mateix lloc,
+potser un `Update` espera una altra goroutine que també vol escriure.
 
 ## Errors del programa
 
@@ -35,6 +34,7 @@ Surten de seguida, la primera vegada que s'executa aquell codi:
 | Error | Vol dir |
 |---|---|
 | `ErrSchema` | Un tag està mal escrit, o l'estructura no encaixa amb la taula que hi ha |
+| `ErrNeedWith` | Dins d'un `Update` hi falta un [`With(tx)`](05-transaccions.md#feu-servir-sempre-with) |
 | `ErrNoIndex` | `By` amb un índex que no existeix |
 | `ErrKeyType` | Es cerca un valor d'un tipus que no és el del camp |
 | `ErrRow` | El registre no es pot desar, o `Query.Update` n'ha canviat la clau primària |

@@ -20,9 +20,9 @@ import (
 //		...
 //	})
 //
-// Dins d'un Update, modificar un Store sense With falla amb ErrBusy quan passa
-// Options.BusyTimeout, perquè espera que acabi la transacció on és. I llegir-lo
-// no veu els canvis que la transacció encara no ha confirmat.
+// Dins d'un Update, un Store sense With retorna ErrNeedWith: escriure-hi
+// s'esperaria a si mateix, i llegir-lo no veuria els canvis de la transacció.
+// (Des d'una altra goroutine no es detecta.) OpenAll estalvia aquests With.
 type Store[T any] struct {
 	db *DB
 	tx *Tx // nil = una transacció per operació
@@ -317,7 +317,7 @@ func (s *Store[T]) Get(key ...any) (T, error) {
 	if err != nil {
 		return zero, err
 	}
-	err = s.run(s.db.View, func(t *Table) error {
+	err = s.run(s.db.viewStore, func(t *Table) error {
 		row, err := t.Get(key...)
 		if err != nil {
 			return err
@@ -437,7 +437,7 @@ func (q Query[T]) each(f func(t *Table, c *Cursor) (bool, error)) error {
 			bounds[i] = &bound{vals, b.open}
 		}
 	}
-	return q.s.run(q.s.db.View, func(t *Table) error {
+	return q.s.run(q.s.db.viewStore, func(t *Table) error {
 		c, err := t.Cursor(q.index)
 		if err != nil {
 			return err

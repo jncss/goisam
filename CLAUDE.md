@@ -44,7 +44,7 @@ Mòdul: `github.com/jncss/goisam`.
 - [x] Camps `Serial` (autoincrementals), amb el comptador al catàleg.
 - [x] API pública al paquet arrel ([goisam.go](goisam.go)): `Open`, `Update`, `View`, `Check`, `Stats`. Exemple a [example_test.go](example_test.go).
 - [x] Eina [cmd/goisam](cmd/goisam/main.go): `check fitxer`, `dump fitxer [taula]` (JSON per línies), `load fitxer [entrada]` i `compact fitxer nou`.
-- [x] Estructures amb tags: `OpenStore[T]`, `Store` i `Query` ([store.go](store.go), [model.go](model.go)). La guia d'ús és a [docs/](docs/README.md), i el README només n'és la portada.
+- [x] Estructures amb tags: `OpenStore[T]`, `Store` i `Query` ([store.go](store.go), [model.go](model.go)), i totes les taules juntes amb `OpenAll[T]` i `Tables[T]` ([tables.go](tables.go)). La guia d'ús és a [docs/](docs/README.md), i el README només n'és la portada.
 
 Pendent: mode compartit a Windows i macOS.
 
@@ -111,12 +111,13 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - `Query` és immutable: cada mètode en retorna una còpia (compte amb compartir `where`). Primer s'apliquen els límits de l'índex, després `Where`, `OrderBy` (estable) i al final `Limit`; `Reverse` inverteix el resultat sencer, empats inclosos. Amb `OrderBy`, `All` ja ha tancat la seva transacció quan dona el primer registre.
 - `Query.Update`/`Delete` llegeixen tots els registres abans de tocar-ne cap (si no, canviar un camp de l'índex que es recorre en repetiria). `Update` comprova que no canviï la clau primària: si no, trepitjaria un altre registre.
 - Cada mètode obre la seva transacció, tret que el `Store` vingui de `With(tx)`.
+- `OpenAll[T]` ([tables.go](tables.go)) sincronitza totes les taules en una sola transacció. Amb `Tables[T]` incrustat, `Update`/`View` donen una **còpia** de `T` amb els `Store` lligats; dins d'una transacció hi continuen (no n'obren cap de niada: un error d'una funció interna no desfà res per si sol).
 
 ## Contracte de l'API pública
 
 - El paquet arrel només hi posa `DB` i `Tx`; `Table`, `Cursor`, `Def`... són àlies dels tipus de `table`. Un error nou que l'usuari hagi de comprovar s'ha de reexportar a `goisam.go`.
 - `goisam.ErrCorrupt` cobreix els errors de corrupció de totes les capes, però només en els errors que tornen `Open`, `Update`, `View` i `Check` (`wrap`). Dins d'una transacció, un `Table.Get` torna encara l'error de la seva capa.
-- Cridar `Update` o `Close` (o un `Store` sense `With`) des de dins d'un `Update` dona `ErrBusy` quan passa `Options.BusyTimeout` (per defecte 30 s; negatiu = sense límit). `Stats`, `View` i `Check` sí que s'hi poden cridar, i veuen l'últim estat confirmat.
+- Cridar `Update` o `Close` des de dins d'un `Update`, o fer-hi servir un `Store` sense `With` (també per llegir), dona `ErrNeedWith` de seguida; si és per escriure, l'error també és `ErrBusy`. Es detecta pel número de goroutine (`goroutineID`, 1,5 µs: només es calcula a cada `Update` i quan n'hi ha un d'obert); des d'una altra goroutine, escriure dona `ErrBusy` quan passa `Options.BusyTimeout` (per defecte 30 s; negatiu = sense límit). `Stats`, `View` i `Check` sí que s'hi poden cridar, i veuen l'últim estat confirmat.
 - `DB.CopyTo` ([copy.go](copy.go), `table.Copy`) copia els arbres clau a clau a un fitxer nou, en transaccions de `copyBatch` bytes per no tenir-ho tot en memòria. Escriu a `path.tmp` i el canvia de nom al final; mai sobreescriu res. No reescriu els registres: les dades dels camps trets amb `DropField` hi continuen.
 - `load` ([cmd/goisam/load.go](cmd/goisam/load.go)) és la inversa de `dump`: un canvi de format s'ha de fer als dos costats. En un fitxer nou treballa per trossos amb un nom temporal; en un que ja existeix, en una sola transacció (tot en memòria). El `dump` inclou el comptador (`ultim_serial`) i no conserva la mida de pàgina ni els camps esborrats.
 
