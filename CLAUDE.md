@@ -23,7 +23,9 @@ Mòdul: `github.com/jncss/goisam`.
 | Registres grans | **Overflow** amb llindar **fix** (no configurable per taula): si clau + valor > `MaxInline` = pàgina/4 + 32, la fulla guarda clau + longitud total + punter a una cadena de pàgines. Límit de valor: 16 MB. |
 | Integritat | CRC32C de cada pàgina (inclou l'ID), calculat al `Commit` i verificat en llegir de disc, no de la cache. |
 | Claus | Acotades a `keyenc.MaxKeySize` = 1024 bytes. Duplicats: s'afegeix la clau primària com a sufix implícit perquè cada entrada sigui única. |
-| Format de registre | Camps fixos primer, després els variables amb taula d'offsets. **Versió d'esquema a la capçalera** de cada registre per a l'evolució d'esquema. |
+| Format de registre | Camps fixos primer, després els variables amb taula d'offsets. **Versió d'esquema a la capçalera** de cada registre per a l'evolució d'esquema. El registre inclou també els camps de la clau primària. |
+| `NULL` | Admès als camps `Nullable`. Ordena abans que qualsevol valor (després, si `Desc`). No pot ser a la clau primària, i no compta com a duplicat en un índex únic. |
+| Evolució d'esquema | Afegir o treure un camp no reescriu cap registre. La definició conserva tots els camps que hi ha hagut, amb les versions on són vàlids. |
 | Nom | `goisam` (paquet i mòdul, minúscules, sense guió). |
 
 ## Estat actual
@@ -33,8 +35,9 @@ Mòdul: `github.com/jncss/goisam`.
 - [x] `btree/`: B+tree COW sobre `WriteTx`/`ReadTx` (slotted pages, `Get/Put/Delete`, splits, fusions, cursor `First/Last/Seek/SeekLT/Next/Prev`, `Check` d'invariants).
 - [x] Overflow per a valors grans ([btree/overflow.go](btree/overflow.go)), fins a 16 MB (`MaxValue`).
 - [x] Checksum CRC32C a totes les pàgines (format de fitxer versió 2).
-- [ ] **Següent:** taules, esquema i índexs secundaris mantinguts dins la mateixa transacció.
-- [ ] API pública (`Open`, `Update`, `View`, cursors) i eines (`check`, `dump`).
+- [x] `record/`: codificació de registres amb `NULL` (mapa de bits) i accés directe a cada camp.
+- [x] `table/`: catàleg, taules, índexs secundaris (únics o no) dins la mateixa transacció, evolució d'esquema (`AddField`/`DropField`), cursors per índex i `Tx.Check` de tot el fitxer.
+- [ ] **Següent:** API pública (`Open`, `Update`, `View`, cursors) i eines (`check`, `dump`).
 
 ## Contracte del pager (cal respectar-lo des del B+tree)
 
@@ -63,13 +66,26 @@ Mòdul: `github.com/jncss/goisam`.
 - `Cursor.Value()` retorna `([]byte, error)` i llegeix l'overflow en aquell moment, a cada crida: recórrer només claus no carrega els valors grans.
 - Les cadenes d'overflow són immutables: canviar un valor gran el reescriu sencer.
 
+## Contracte de les taules (cal respectar-lo des de l'API pública)
+
+- L'arrel del fitxer és el **catàleg**: nom de taula -> definició en JSON, amb les arrels dels arbres. `Commit` hi desa les arrels que han canviat.
+- Un registre és un `[]any` **posicional**, en l'ordre de la definició; `DropField` fa córrer les posicions dels camps de darrere.
+- Entrada d'índex = camps indexats + clau primària, amb valor buit. Tota sencera ha de cabre en `btree.MaxKey`.
+- Els errors previsibles (duplicats, tipus, mides, esquema) es detecten **abans** de modificar res i la transacció continua sent vàlida. Si una modificació falla a mitges, la `Tx` retorna `ErrTxBroken` i `Commit` s'hi nega.
+- `Default` només s'aplica als registres anteriors a `AddField`; a `Insert` s'han de donar tots els valors.
+- `Update` no pot canviar la clau primària: cal `Delete` + `Insert`.
+- Una `Tx` és d'una sola goroutine; per llegir en paral·lel, una `BeginRead` a cadascuna.
+- Si mentre es recorre un índex se'n modifiquen els camps, un registre pot tornar a aparèixer.
+
 ## Convenció de `keyenc`
 
 - Cap valor codificat és prefix d'un altre del mateix tipus: per això es poden concatenar sense separadors i l'ordre descendent és complementar els bytes.
 - `-0` i `+0` codifiquen igual; tots els `NaN` també i ordenen després de `+Inf`.
 - Strings/bytes: `0x00` s'escapa com `0x00 0xFF`; terminador `0x00 0x01`.
 - `Spec.Encode` amb menys valors que camps dona un prefix de clau (per a `Seek` i recorreguts per rang).
-- No hi ha `NULL` ni tipus de data (una data pot anar com a `Int64` en nanosegons).
+- `Field.Nullable` posa un byte de marca davant del valor (`0x00` = NULL, `0x01` = valor); sense `Nullable`, la codificació no canvia.
+- `Spec.PrefixLen` diu on acaben els camps: serveix per separar la clau primària del final d'una entrada d'índex.
+- No hi ha tipus de data (una data pot anar com a `Int64` en nanosegons).
 
 ## Com treballar-hi
 

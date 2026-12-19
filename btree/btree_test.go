@@ -861,6 +861,26 @@ func TestExtremeSeparators(t *testing.T) {
 	}
 }
 
+func TestDrop(t *testing.T) {
+	m, tr := buildMem(t, 400)
+	if st := check(t, tr); st.Depth < 3 || st.OverflowPages == 0 {
+		t.Fatalf("cal un arbre més variat: %+v", st)
+	}
+	c := tr.Cursor()
+	c.First()
+	if err := tr.Drop(); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.pages) != 0 || tr.Root() != 0 {
+		t.Fatalf("han quedat %d pàgines", len(m.pages))
+	}
+	if c.Next() || c.Err() != nil {
+		t.Fatal("el cursor s'havia d'acabar", c.Err())
+	}
+	put(t, tr, []byte("a"), nil) // es pot tornar a fer servir
+	verify(t, tr, map[string]string{"a": ""})
+}
+
 func TestPageCycle(t *testing.T) {
 	m, tr := buildMem(t, 60)
 	root := node(m.pages[tr.Root()])

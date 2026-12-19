@@ -135,3 +135,52 @@ func TestDecodeErrors(t *testing.T) {
 		t.Fatal("esperava error amb bytes sobrants")
 	}
 }
+
+func TestNullableOrderAndRoundTrip(t *testing.T) {
+	ordered := []any{nil, int64(-5), int64(0), int64(7)}
+	for _, desc := range []bool{false, true} {
+		spec := Spec{{Name: "a", Kind: Int64, Nullable: true, Desc: desc}, {Name: "b", Kind: String, Nullable: true}}
+		for i, x := range ordered {
+			for j, y := range ordered {
+				kx, err := spec.Encode(nil, x, "z")
+				if err != nil {
+					t.Fatal(err)
+				}
+				ky, _ := spec.Encode(nil, y, nil)
+				want := cmp.Compare(i, j)
+				if desc {
+					want = -want
+				}
+				if want == 0 {
+					want = 1 // "z" > NULL
+				}
+				if got := sign(bytes.Compare(kx, ky)); got != want {
+					t.Fatalf("desc=%v %v vs %v: got %d want %d", desc, x, y, got, want)
+				}
+				if got, err := spec.Decode(ky); err != nil || !reflect.DeepEqual(got, []any{y, nil}) {
+					t.Fatalf("%v, %v", got, err)
+				}
+			}
+		}
+	}
+	if _, err := (Spec{{Name: "a", Kind: Int64}}).Encode(nil, nil); !errors.Is(err, ErrType) {
+		t.Fatalf("NULL en un camp no Nullable: %v", err)
+	}
+	bad := Spec{{Name: "a", Kind: Int64, Nullable: true}}
+	if _, err := bad.Decode([]byte{9, 0, 0, 0, 0, 0, 0, 0, 0}); !errors.Is(err, ErrCorrupt) {
+		t.Fatal(err)
+	}
+}
+
+func TestPrefixLen(t *testing.T) {
+	key, err := specClients.Encode(nil, "Iguala\x00da", 42, 12.5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := specClients.PrefixLen(append(bytes.Clone(key), 1, 2, 3)); err != nil || n != len(key) {
+		t.Fatal(n, err)
+	}
+	if _, err := specClients.PrefixLen(key[:len(key)-1]); !errors.Is(err, ErrShortKey) {
+		t.Fatal(err)
+	}
+}

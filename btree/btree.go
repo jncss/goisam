@@ -50,7 +50,7 @@ import (
 var (
 	ErrCorrupt       = errors.New("btree: arbre corrupte")
 	ErrReadOnly      = errors.New("btree: arbre obert només per a lectura")
-	ErrKeyTooLarge   = errors.New("btree: clau massa llarga")
+	ErrKeyTooLarge   = keyenc.ErrKeyTooLarge // el mateix, per comprovar-ne només un
 	ErrValueTooLarge = errors.New("btree: valor massa llarg")
 	ErrDeleted       = errors.New("btree: l'entrada del cursor s'ha esborrat")
 )
@@ -302,6 +302,46 @@ func (t *Tree) Delete(key []byte) (found bool, err error) {
 		return false, err
 	}
 	return true, t.rebalance(path)
+}
+
+// Drop allibera totes les pàgines de l'arbre i el deixa buit. Si retorna un
+// error, la transacció s'ha de descartar.
+func (t *Tree) Drop() (err error) {
+	if t.w == nil {
+		return ErrReadOnly
+	}
+	if t.err != nil || t.root == 0 {
+		return t.err
+	}
+	defer t.end(&err)
+	defer catch(&err)
+	t.begin()
+	if err := t.drop(t.root, 1); err != nil {
+		return err
+	}
+	t.root = 0
+	return nil
+}
+
+func (t *Tree) drop(id pager.PageID, depth int) error {
+	if depth > maxDepth {
+		return errTooDeep()
+	}
+	n, err := t.load(id)
+	if err != nil {
+		return err
+	}
+	for i := range n.count() {
+		if !n.isLeaf() {
+			err = t.drop(n.child(i), depth+1)
+		} else if b, overflow := n.payload(i); overflow {
+			err = t.freeOverflow(parseOverflowRef(b))
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return t.w.Free(id)
 }
 
 // removeEntry treu l'entrada actual d'una fulla i n'allibera l'overflow.

@@ -1,0 +1,531 @@
+package table
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+
+	"github.com/jncss/goisam/btree"
+	"github.com/jncss/goisam/keyenc"
+	"github.com/jncss/goisam/record"
+)
+
+// Table és una taula oberta dins d'una transacció. Un registre és un []any amb
+// un valor per camp, en l'ordre de la definició; NULL és nil. S'accepten els
+// mateixos tipus que a keyenc.Spec.Encode, i en llegir es retornen els canònics
+// (int64, uint64, float64, string, []byte i bool).
+type Table struct {
+	tx      *Tx
+	meta    tableMeta
+	primary *btree.Tree
+	indexes []*index
+	dropped bool
+
+	// Derivats de meta per setMeta. Les posicions són dins d'un registre.
+	live     []int // posició a meta.Fields de cada camp viu
+	layout   *record.Layout
+	pk       keySpec
+	decoders map[uint16]*decoder
+}
+
+type index struct {
+	name   string
+	unique bool
+	tree   *btree.Tree
+	cols   keySpec
+	full   keyenc.Spec // cols seguides de la clau primària
+}
+
+// keySpec és una clau formada per camps d'un registre.
+type keySpec struct {
+	spec keyenc.Spec
+	pos  []int
+}
+
+func (k keySpec) encode(row []any) ([]byte, error) {
+	vals := make([]any, len(k.pos))
+	for i, p := range k.pos {
+		vals[i] = row[p]
+	}
+	return k.spec.Encode(nil, vals...)
+}
+
+func (k keySpec) hasNull(row []any) bool {
+	return slices.ContainsFunc(k.pos, func(p int) bool { return row[p] == nil })
+}
+
+// decoder converteix registres d'una versió antiga a l'esquema actual.
+type decoder struct {
+	layout *record.Layout
+	src    []int // per cada camp actual, la posició al layout; -1 = defs
+	defs   []any
+}
+
+// setMeta adopta una definició vàlida. t.indexes ja ha de tenir tants elements
+// com m.Indexes.
+func (t *Table) setMeta(m tableMeta) error {
+	t.meta = m
+	t.live = nil
+	pos := make([]int, len(m.Fields)) // posició dins del registre
+	for i, f := range m.Fields {
+		if f.Dropped == 0 {
+			pos[i] = len(t.live)
+			t.live = append(t.live, i)
+		}
+	}
+	key := func(parts []partMeta) (k keySpec) {
+		for _, p := range parts {
+			f := m.Fields[p.Field]
+			k.spec = append(k.spec, keyenc.Field{Name: f.Name, Kind: f.Kind, Desc: p.Desc, Nullable: f.Nullable})
+			k.pos = append(k.pos, pos[p.Field])
+		}
+		return k
+	}
+	t.pk = key(m.Key)
+	for i, im := range m.Indexes {
+		ix := t.indexes[i]
+		ix.name, ix.unique, ix.cols = im.Name, im.Unique, key(im.Parts)
+		ix.full = slices.Concat(ix.cols.spec, t.pk.spec)
+	}
+	t.decoders = map[uint16]*decoder{}
+	d, err := t.decoder(m.Version)
+	if err != nil {
+		return err
+	}
+	t.layout = d.layout
+	return nil
+}
+
+func (t *Table) decoder(version uint16) (*decoder, error) {
+	if d := t.decoders[version]; d != nil {
+		return d, nil
+	}
+	if version == 0 || version > t.meta.Version {
+		return nil, fmt.Errorf("%w: registre amb la versió d'esquema %d", ErrCorrupt, version)
+	}
+	var types []record.Type
+	at := map[int]int{}
+	for i, f := range t.meta.Fields {
+		if f.inVersion(version) {
+			at[i] = len(types)
+			types = append(types, record.Type{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable})
+		}
+	}
+	d := &decoder{layout: record.NewLayout(version, types)}
+	for _, i := range t.live {
+		src, def := -1, any(nil)
+		if p, ok := at[i]; ok {
+			src = p
+		} else {
+			var err error
+			if def, err = t.meta.Fields[i].defaultValue(); err != nil {
+				return nil, err
+			}
+		}
+		d.src, d.defs = append(d.src, src), append(d.defs, def)
+	}
+	t.decoders[version] = d
+	return d, nil
+}
+
+func (t *Table) decode(rec []byte) ([]any, error) {
+	version, err := record.Version(rec)
+	if err != nil {
+		return nil, err
+	}
+	d, err := t.decoder(version)
+	if err != nil {
+		return nil, err
+	}
+	row := make([]any, len(d.src))
+	for i, src := range d.src {
+		if src < 0 {
+			row[i] = d.defs[i]
+			if b, ok := row[i].([]byte); ok {
+				row[i] = bytes.Clone(b)
+			}
+		} else if row[i], err = d.layout.Get(rec, src); err != nil {
+			return nil, err
+		}
+	}
+	return row, nil
+}
+
+// Def retorna la definició actual.
+func (t *Table) Def() (Def, error) { return t.meta.def() }
+
+func (t *Table) usable() error {
+	if t.dropped {
+		return fmt.Errorf("%w: %q s'ha esborrat", ErrNoTable, t.meta.Name)
+	}
+	return t.tx.err
+}
+
+func (t *Table) writable() error {
+	if err := t.tx.writable(); err != nil {
+		return err
+	}
+	return t.usable()
+}
+
+func (t *Table) rootsChanged() bool {
+	if t.meta.Root != t.primary.Root() {
+		return true
+	}
+	for i, ix := range t.indexes {
+		if t.meta.Indexes[i].Root != ix.tree.Root() {
+			return true
+		}
+	}
+	return false
+}
+
+// save escriu la definició, amb les arrels actuals, al catàleg.
+func (t *Table) save() error {
+	t.meta.Root = t.primary.Root()
+	for i, ix := range t.indexes {
+		t.meta.Indexes[i].Root = ix.tree.Root()
+	}
+	b, err := t.meta.marshal()
+	if err == nil {
+		err = t.tx.cat.Put([]byte(t.meta.Name), b)
+	}
+	return t.tx.fail(err)
+}
+
+// pageKey comprova que una clau hi càpiga amb aquesta mida de pàgina.
+func (t *Table) pageKey(key []byte, what string) error {
+	if m := btree.MaxKey(t.tx.r.PageSize()); len(key) > m {
+		return fmt.Errorf("%w: %s fa %d bytes (màxim %d)", btree.ErrKeyTooLarge, what, len(key), m)
+	}
+	return nil
+}
+
+func (t *Table) encodePK(vals []any) ([]byte, error) {
+	if len(vals) != len(t.pk.spec) {
+		return nil, fmt.Errorf("%w: la clau primària té %d camps i s'han donat %d valors", ErrRow, len(t.pk.spec), len(vals))
+	}
+	return t.pk.spec.Encode(nil, vals...)
+}
+
+// entry retorna l'entrada d'índex d'un registre i quants bytes en són els
+// camps indexats.
+func (t *Table) entry(ix *index, row []any, pk []byte) ([]byte, int, error) {
+	k, err := ix.cols.encode(row)
+	if err != nil {
+		return nil, 0, err
+	}
+	n := len(k)
+	k = append(k, pk...)
+	return k, n, t.pageKey(k, fmt.Sprintf("l'entrada de l'índex %q", ix.name))
+}
+
+// checkUnique comprova que cap altre registre tingui els mateixos valors.
+func (t *Table) checkUnique(ix *index, row []any, entry []byte, n int) error {
+	if !ix.unique || ix.cols.hasNull(row) {
+		return nil
+	}
+	c := ix.tree.Cursor()
+	for ok := c.Seek(entry[:n]); ok && bytes.HasPrefix(c.Key(), entry[:n]); ok = c.Next() {
+		if !bytes.Equal(c.Key(), entry) {
+			return fmt.Errorf("%w a l'índex %q", ErrDuplicate, ix.name)
+		}
+	}
+	return c.Err()
+}
+
+// Get retorna el registre amb aquesta clau primària, o ErrNotFound.
+func (t *Table) Get(pk ...any) ([]any, error) {
+	if err := t.usable(); err != nil {
+		return nil, err
+	}
+	key, err := t.encodePK(pk)
+	if err != nil {
+		return nil, err
+	}
+	rec, ok, err := t.primary.Get(key)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return t.decode(rec)
+}
+
+type writeMode int
+
+const (
+	modeInsert writeMode = iota
+	modeUpdate
+	modeUpsert
+)
+
+// Insert afegeix un registre. Retorna ErrDuplicate si la clau primària o la
+// d'un índex únic ja hi són.
+func (t *Table) Insert(row ...any) error { return t.write(row, modeInsert) }
+
+// Update substitueix el registre amb la mateixa clau primària, o retorna
+// ErrNotFound. Per canviar la clau primària cal esborrar i inserir.
+func (t *Table) Update(row ...any) error { return t.write(row, modeUpdate) }
+
+// Upsert insereix el registre o substitueix el que tingui la mateixa clau
+// primària.
+func (t *Table) Upsert(row ...any) error { return t.write(row, modeUpsert) }
+
+func (t *Table) write(row []any, mode writeMode) error {
+	if err := t.writable(); err != nil {
+		return err
+	}
+	rec, err := t.layout.Append(nil, row)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrRow, err)
+	}
+	if len(rec) > btree.MaxValue {
+		return fmt.Errorf("%w: el registre fa %d bytes (màxim %d)", btree.ErrValueTooLarge, len(rec), btree.MaxValue)
+	}
+	pk, err := t.pk.encode(row)
+	if err == nil {
+		err = t.pageKey(pk, "la clau primària")
+	}
+	if err != nil {
+		return err
+	}
+	oldRec, exists, err := t.primary.Get(pk)
+	switch {
+	case err != nil:
+		return err
+	case exists && mode == modeInsert:
+		return fmt.Errorf("%w a la clau primària", ErrDuplicate)
+	case !exists && mode == modeUpdate:
+		return ErrNotFound
+	}
+	var oldRow []any
+	if exists {
+		if oldRow, err = t.decode(oldRec); err != nil {
+			return err
+		}
+	}
+
+	// Primer es comprova tot; després es modifica.
+	type change struct {
+		ix       *index
+		old, new []byte
+	}
+	var changes []change
+	for _, ix := range t.indexes {
+		ch := change{ix: ix}
+		var n int
+		if ch.new, n, err = t.entry(ix, row, pk); err != nil {
+			return err
+		}
+		if exists {
+			if ch.old, _, err = t.entry(ix, oldRow, pk); err != nil {
+				return err
+			}
+			if bytes.Equal(ch.old, ch.new) {
+				continue
+			}
+		}
+		if err := t.checkUnique(ix, row, ch.new, n); err != nil {
+			return err
+		}
+		changes = append(changes, ch)
+	}
+
+	if err := t.primary.Put(pk, rec); err != nil {
+		return t.tx.fail(err)
+	}
+	for _, ch := range changes {
+		if ch.old != nil {
+			if err := t.removeEntry(ch.ix, ch.old); err != nil {
+				return err
+			}
+		}
+		if err := ch.ix.tree.Put(ch.new, nil); err != nil {
+			return t.tx.fail(err)
+		}
+	}
+	return nil
+}
+
+func (t *Table) removeEntry(ix *index, entry []byte) error {
+	found, err := ix.tree.Delete(entry)
+	if err == nil && !found {
+		err = fmt.Errorf("%w: falta una entrada a l'índex %q", ErrCorrupt, ix.name)
+	}
+	return t.tx.fail(err)
+}
+
+// Delete esborra el registre amb aquesta clau primària, o retorna ErrNotFound.
+func (t *Table) Delete(pk ...any) error {
+	if err := t.writable(); err != nil {
+		return err
+	}
+	key, err := t.encodePK(pk)
+	if err != nil {
+		return err
+	}
+	rec, ok, err := t.primary.Get(key)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotFound
+	}
+	row, err := t.decode(rec)
+	if err != nil {
+		return err
+	}
+	entries := make([][]byte, len(t.indexes))
+	for i, ix := range t.indexes {
+		if entries[i], _, err = t.entry(ix, row, key); err != nil {
+			return err
+		}
+	}
+	if _, err := t.primary.Delete(key); err != nil {
+		return t.tx.fail(err)
+	}
+	for i, ix := range t.indexes {
+		if err := t.removeEntry(ix, entries[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------- esquema
+
+func (t *Table) index(name string) int {
+	return slices.IndexFunc(t.indexes, func(ix *index) bool { return ix.name == name })
+}
+
+// alter valida la definició nova, l'adopta i la desa. Si no és vàlida, la
+// taula queda com estava.
+func (t *Table) alter(m tableMeta) error {
+	if err := m.validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrSchema, err)
+	}
+	if err := t.setMeta(m); err != nil {
+		return t.tx.fail(err)
+	}
+	return t.save()
+}
+
+// AddIndex crea un índex i l'omple amb els registres existents. Si hi ha
+// duplicats en un de Unique, retorna ErrDuplicate i la taula queda igual.
+func (t *Table) AddIndex(d Index) error {
+	if err := t.writable(); err != nil {
+		return err
+	}
+	if t.index(d.Name) >= 0 {
+		return fmt.Errorf("%w: %q", ErrIndexExists, d.Name)
+	}
+	m := t.meta.clone()
+	im, err := m.newIndex(d)
+	m.Indexes = append(m.Indexes, im)
+	if err == nil {
+		err = m.validate()
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrSchema, err)
+	}
+	old := t.meta
+	ix := &index{tree: t.tx.tree(0)}
+	t.indexes = append(t.indexes, ix)
+	if err := t.setMeta(m); err != nil {
+		return t.tx.fail(err)
+	}
+	if err := t.fill(ix); err != nil {
+		// Es desfà. Si l'arbre ha fallat a mitges Drop ho detecta, i llavors
+		// la transacció ja no serveix.
+		t.indexes = t.indexes[:len(t.indexes)-1]
+		if e := ix.tree.Drop(); e != nil {
+			t.tx.fail(e)
+		}
+		if e := t.setMeta(old); e != nil {
+			t.tx.fail(e)
+		}
+		return err
+	}
+	return t.save()
+}
+
+func (t *Table) fill(ix *index) error {
+	c := t.primary.Cursor()
+	for ok := c.First(); ok; ok = c.Next() {
+		rec, err := c.Value()
+		if err != nil {
+			return err
+		}
+		row, err := t.decode(rec)
+		if err != nil {
+			return err
+		}
+		entry, n, err := t.entry(ix, row, c.Key())
+		if err != nil {
+			return err
+		}
+		if err := t.checkUnique(ix, row, entry, n); err != nil {
+			return err
+		}
+		if err := ix.tree.Put(entry, nil); err != nil {
+			return err
+		}
+	}
+	return c.Err()
+}
+
+// DropIndex esborra un índex.
+func (t *Table) DropIndex(name string) error {
+	if err := t.writable(); err != nil {
+		return err
+	}
+	i := t.index(name)
+	if i < 0 {
+		return fmt.Errorf("%w: %q", ErrNoIndex, name)
+	}
+	if err := t.indexes[i].tree.Drop(); err != nil {
+		return t.tx.fail(err)
+	}
+	m := t.meta.clone()
+	m.Indexes = slices.Delete(m.Indexes, i, i+1)
+	t.indexes = slices.Delete(t.indexes, i, i+1)
+	return t.alter(m)
+}
+
+// AddField afegeix un camp al final. No reescriu cap registre: els existents
+// prenen el valor Default, que és obligatori si el camp no és Nullable.
+func (t *Table) AddField(f Field) error {
+	if err := t.writable(); err != nil {
+		return err
+	}
+	m := t.meta.clone()
+	if err := m.nextVersion(); err != nil {
+		return err
+	}
+	fm, err := newFieldMeta(f, m.Version)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrSchema, err)
+	}
+	m.Fields = append(m.Fields, fm)
+	return t.alter(m)
+}
+
+// DropField treu un camp que no sigui de cap clau. No reescriu cap registre:
+// els bytes antics hi queden fins que el registre es torna a escriure.
+func (t *Table) DropField(name string) error {
+	if err := t.writable(); err != nil {
+		return err
+	}
+	m := t.meta.clone()
+	i := m.field(name)
+	if i < 0 {
+		return fmt.Errorf("%w: no hi ha cap camp %q", ErrSchema, name)
+	}
+	if err := m.nextVersion(); err != nil {
+		return err
+	}
+	m.Fields[i].Dropped = m.Version
+	return t.alter(m)
+}

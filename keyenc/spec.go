@@ -50,7 +50,18 @@ type Field struct {
 	Name string
 	Kind Kind
 	Desc bool // ordre descendent
+
+	// Nullable admet el valor nil (NULL). Cada valor porta llavors un byte de
+	// marca al davant, i NULL ordena abans que qualsevol altre valor (després,
+	// si Desc).
+	Nullable bool
 }
+
+// Marques dels camps Nullable (complementades si Desc).
+const (
+	markNull  = 0x00
+	markValue = 0x01
+)
 
 // Spec descriu una clau composta: una llista ordenada de camps.
 type Spec []Field
@@ -67,6 +78,8 @@ type Spec []Field
 //	String:  string
 //	Bytes:   []byte
 //	Bool:    bool
+//
+// Els camps Nullable accepten també nil.
 func (s Spec) Encode(dst []byte, vals ...any) ([]byte, error) {
 	if len(vals) > len(s) {
 		return dst, ErrTooManyVals
@@ -96,28 +109,11 @@ func (s Spec) Decode(key []byte) ([]any, error) {
 		if i >= len(s) {
 			return nil, ErrCorrupt
 		}
-		f := s[i]
 		var (
 			v   any
 			err error
 		)
-		switch f.Kind {
-		case Int64:
-			v, rest, err = wrap(ConsumeInt64(rest, f.Desc))
-		case Uint64:
-			v, rest, err = wrap(ConsumeUint64(rest, f.Desc))
-		case Float64:
-			v, rest, err = wrap(ConsumeFloat64(rest, f.Desc))
-		case String:
-			v, rest, err = wrap(ConsumeString(rest, f.Desc))
-		case Bytes:
-			v, rest, err = wrap(ConsumeBytes(rest, f.Desc))
-		case Bool:
-			v, rest, err = wrap(ConsumeBool(rest, f.Desc))
-		default:
-			return nil, fmt.Errorf("keyenc: Kind desconegut al camp %q", f.Name)
-		}
-		if err != nil {
+		if v, rest, err = consumeValue(rest, s[i]); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -125,57 +121,142 @@ func (s Spec) Decode(key []byte) ([]any, error) {
 	return out, nil
 }
 
+// PrefixLen retorna quants bytes de key ocupen els camps de s. La resta pot
+// ser qualsevol cosa, com la clau primària al final d'una entrada d'índex.
+func (s Spec) PrefixLen(key []byte) (int, error) {
+	rest := key
+	for _, f := range s {
+		var err error
+		if _, rest, err = consumeValue(rest, f); err != nil {
+			return 0, err
+		}
+	}
+	return len(key) - len(rest), nil
+}
+
+func consumeValue(src []byte, f Field) (any, []byte, error) {
+	if f.Nullable {
+		if len(src) == 0 {
+			return nil, src, ErrShortKey
+		}
+		mark := src[0]
+		if f.Desc {
+			mark = ^mark
+		}
+		src = src[1:]
+		switch mark {
+		case markNull:
+			return nil, src, nil
+		case markValue:
+		default:
+			return nil, src, ErrCorrupt
+		}
+	}
+	switch f.Kind {
+	case Int64:
+		return wrap(ConsumeInt64(src, f.Desc))
+	case Uint64:
+		return wrap(ConsumeUint64(src, f.Desc))
+	case Float64:
+		return wrap(ConsumeFloat64(src, f.Desc))
+	case String:
+		return wrap(ConsumeString(src, f.Desc))
+	case Bytes:
+		return wrap(ConsumeBytes(src, f.Desc))
+	case Bool:
+		return wrap(ConsumeBool(src, f.Desc))
+	}
+	return nil, src, fmt.Errorf("keyenc: Kind desconegut al camp %q", f.Name)
+}
+
 func wrap[T any](v T, rest []byte, err error) (any, []byte, error) {
 	return v, rest, err
 }
 
-func appendValue(dst []byte, f Field, v any) ([]byte, bool) {
-	switch f.Kind {
+// Normalize converteix v al tipus canònic de k (int64, uint64, float64, string,
+// []byte o bool). Retorna false si no és d'un tipus acceptat per Encode.
+func (k Kind) Normalize(v any) (any, bool) {
+	switch k {
 	case Int64:
 		switch x := v.(type) {
 		case int:
-			return AppendInt64(dst, int64(x), f.Desc), true
+			return int64(x), true
 		case int8:
-			return AppendInt64(dst, int64(x), f.Desc), true
+			return int64(x), true
 		case int16:
-			return AppendInt64(dst, int64(x), f.Desc), true
+			return int64(x), true
 		case int32:
-			return AppendInt64(dst, int64(x), f.Desc), true
+			return int64(x), true
 		case int64:
-			return AppendInt64(dst, x, f.Desc), true
+			return x, true
 		}
 	case Uint64:
 		switch x := v.(type) {
 		case uint:
-			return AppendUint64(dst, uint64(x), f.Desc), true
+			return uint64(x), true
 		case uint8:
-			return AppendUint64(dst, uint64(x), f.Desc), true
+			return uint64(x), true
 		case uint16:
-			return AppendUint64(dst, uint64(x), f.Desc), true
+			return uint64(x), true
 		case uint32:
-			return AppendUint64(dst, uint64(x), f.Desc), true
+			return uint64(x), true
 		case uint64:
-			return AppendUint64(dst, x, f.Desc), true
+			return x, true
 		}
 	case Float64:
 		switch x := v.(type) {
 		case float32:
-			return AppendFloat64(dst, float64(x), f.Desc), true
+			return float64(x), true
 		case float64:
-			return AppendFloat64(dst, x, f.Desc), true
+			return x, true
 		}
 	case String:
-		if x, ok := v.(string); ok {
-			return AppendString(dst, x, f.Desc), true
-		}
+		x, ok := v.(string)
+		return x, ok
 	case Bytes:
-		if x, ok := v.([]byte); ok {
-			return AppendBytes(dst, x, f.Desc), true
-		}
+		x, ok := v.([]byte)
+		return x, ok
 	case Bool:
-		if x, ok := v.(bool); ok {
-			return AppendBool(dst, x, f.Desc), true
+		x, ok := v.(bool)
+		return x, ok
+	}
+	return nil, false
+}
+
+func appendValue(dst []byte, f Field, v any) ([]byte, bool) {
+	if v == nil && !f.Nullable {
+		return dst, false
+	}
+	if f.Nullable {
+		mark := byte(markValue)
+		if v == nil {
+			mark = markNull
 		}
+		if f.Desc {
+			mark = ^mark
+		}
+		dst = append(dst, mark)
+		if v == nil {
+			return dst, true
+		}
+	}
+	v, ok := f.Kind.Normalize(v)
+	if !ok {
+		return dst, false
+	}
+	switch x := v.(type) {
+	case int64:
+		return AppendInt64(dst, x, f.Desc), true
+	case uint64:
+		return AppendUint64(dst, x, f.Desc), true
+	case float64:
+		return AppendFloat64(dst, x, f.Desc), true
+	case string:
+		return AppendString(dst, x, f.Desc), true
+	case []byte:
+		return AppendBytes(dst, x, f.Desc), true
+	case bool:
+		return AppendBool(dst, x, f.Desc), true
 	}
 	return dst, false
 }
