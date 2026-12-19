@@ -1,6 +1,7 @@
 package goisam
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
@@ -197,6 +198,19 @@ func zeroValue(k Kind) any {
 	return false
 }
 
+// key retorna la clau primària de v.
+func (m *model) key(v reflect.Value) ([]any, error) {
+	pk := make([]any, len(m.def.Key))
+	for i, k := range m.def.Key {
+		f := &m.fields[m.byName[k.Name]]
+		var err error
+		if pk[i], err = f.encode(v.FieldByIndex(f.path)); err != nil {
+			return nil, err
+		}
+	}
+	return pk, nil
+}
+
 // replace substitueix el registre amb la mateixa clau. Els camps que T no
 // coneix conserven el valor, i un serial de fora de la clau que valgui zero,
 // també.
@@ -210,13 +224,9 @@ func (m *model) replace(t *Table, v reflect.Value) error {
 		return t.Update(row...)
 	}
 	names := t.Columns()
-	pk := make([]any, len(m.def.Key))
-	for i, k := range m.def.Key {
-		for j, name := range names {
-			if name == k.Name {
-				pk[i] = row[j]
-			}
-		}
+	pk, err := m.key(v)
+	if err != nil {
+		return err
 	}
 	old, err := t.Get(pk...)
 	if err != nil {
@@ -595,4 +605,100 @@ func (q Query[T]) Count() (int, error) {
 		return true, nil
 	})
 	return n, err
+}
+
+// Update crida f amb cada registre de la consulta i el desa tal com f el deixa.
+// Retorna quants n'ha modificat. Ho fa tot en una transacció: si hi ha un error,
+// no en modifica cap. (Amb With, els que ja havia modificat només es desfan si
+// la funció de l'Update retorna l'error.)
+//
+//	clients.By("ciutat").Eq("Girona").Update(func(c *Client) { c.Zona = 17 })
+//
+// Primer tria els registres i després els modifica, o sigui que no en repeteix
+// cap encara que f canviï els camps de l'índex. f no pot canviar la clau
+// primària (ErrRow) ni fer servir la base de dades.
+//
+// Els modifica en l'ordre de la consulta, i un valor unique no pot estar repetit
+// ni un moment: per sumar 1 a un camp unique cal començar pel més gran.
+func (q Query[T]) Update(f func(*T)) (int, error) {
+	m := q.s.m
+	return q.modify(func(t *Table, rec *T) error {
+		v := reflect.ValueOf(rec).Elem()
+		before, err := m.key(v)
+		if err != nil {
+			return err
+		}
+		for i, k := range before {
+			if b, ok := k.([]byte); ok {
+				before[i] = bytes.Clone(b) // f el podria modificar
+			}
+		}
+		f(rec)
+		after, err := m.key(v)
+		if err != nil {
+			return err
+		}
+		if !slices.EqualFunc(before, after, sameValue) {
+			return fmt.Errorf("%w: Update no pot canviar la clau primària (%v per %v)", ErrRow, before, after)
+		}
+		return m.replace(t, v)
+	})
+}
+
+// Delete esborra els registres de la consulta i retorna quants n'hi havia. Com a
+// Update, o els esborra tots o cap.
+func (q Query[T]) Delete() (int, error) {
+	m := q.s.m
+	return q.modify(func(t *Table, rec *T) error {
+		pk, err := m.key(reflect.ValueOf(rec).Elem())
+		if err != nil {
+			return err
+		}
+		return t.Delete(pk...)
+	})
+}
+
+// modify crida f amb cada registre de la consulta, després d'haver-los llegit
+// tots.
+func (q Query[T]) modify(f func(t *Table, rec *T) error) (int, error) {
+	var recs []*T
+	apply := func(tx *Tx) error {
+		q.s = q.s.With(tx)
+		t, err := tx.Table(q.s.m.def.Name)
+		if err != nil {
+			return err
+		}
+		if len(q.order) > 0 {
+			recs, err = q.sorted()
+		} else {
+			err = q.scan(func(rec *T) bool { recs = append(recs, rec); return true })
+		}
+		for i := 0; i < len(recs) && err == nil; i++ {
+			err = f(t, recs[i])
+		}
+		return err
+	}
+	var err error
+	if q.s.tx != nil {
+		err = apply(q.s.tx)
+	} else {
+		err = q.s.db.Update(apply)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return len(recs), nil
+}
+
+// sameValue compara dos valors d'una clau. NaN és igual a NaN, com a l'índex.
+func sameValue(a, b any) bool {
+	switch x := a.(type) {
+	case []byte:
+		y, ok := b.([]byte)
+		return ok && bytes.Equal(x, y)
+	case float64:
+		y, ok := b.(float64)
+		return ok && cmp.Compare(x, y) == 0
+	}
+	return a == b
 }

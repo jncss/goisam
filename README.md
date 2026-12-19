@@ -90,6 +90,16 @@ clients.Where(func(c *Client) bool { return strings.HasPrefix(c.Nom, "A") }).
 `OrderBy` els ha de llegir tots abans de donar el primer. Amb taules grans, és
 millor acotar primer: `clients.By("ciutat").Eq("Girona").Where(...)`.
 
+Una consulta també serveix per modificar o esborrar. Retornen quants registres
+han tocat, i si hi ha un error no en toquen cap:
+
+```go
+n, err := clients.By("ciutat").Eq("Girona").Update(func(c *Client) { c.Zona = 17 })
+n, err := clients.Where(func(c *Client) bool { return c.Baixa }).Delete()
+```
+
+`clients.By("").Delete()` buida la taula.
+
 ## Transaccions
 
 Cada operació és una transacció. Per agrupar-ne diverses:
