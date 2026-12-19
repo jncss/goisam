@@ -128,4 +128,37 @@ Altres consells:
 - Inserir en l'ordre de la clau primària, com passa amb `serial`, és més ràpid i
   ocupa menys.
 
+## Fitxers grans
+
+Mesurat amb clients, factures i línies, quatre índexs i escrivint uns 10.000
+registres per commit:
+
+| | 5 milions de registres | 25 milions |
+|---|---|---|
+| Mida del fitxer | 0,4 GB | 2 GB |
+| Inserir, per registre, al final | 8 µs | 16 µs |
+| `Get` aleatori | 9 µs | 15 µs |
+| Trobar les 10 factures d'un client | 26 µs | 33 µs |
+| Canviar un registre, amb el seu commit | 5 ms | 10 ms |
+| Afegir un índex a 4 i a 20 milions de línies | 3 s | 23 s |
+| `Check` | 9 s | 65 s |
+| `CopyTo` | 4 s | 19 s |
+
+Aquestes lectures surten sobretot de la memòria del sistema operatiu. Si el fitxer
+no hi cap, s'hi ha de sumar l'accés al disc.
+
+- **La memòria depèn de la transacció, no del fitxer.** Amb 25 milions de registres,
+  el programa en fa servir uns 50 MB. Però esborrar-ne 2,5 milions de cop en va
+  necessitar 1,4 GB, i afegir un índex a 20 milions, 1,5 GB.
+- Per esborrar molts registres amb poca memòria, feu-ho per trossos, per exemple
+  amb `From` i `To`. És més lent, i si es talla a mitges, els trossos fets queden
+  esborrats.
+- Poseu els índexs des del principi, si ja sabeu que els voldreu.
+- El fitxer no s'encongeix mai: l'espai esborrat es reutilitza. Amb molt d'espai
+  lliure, cada commit és més lent; `goisam compact` ho arregla.
+- Apujar `CachePages` gairebé no hi ajuda, perquè el sistema operatiu ja guarda el
+  fitxer en memòria.
+
+Per repetir-ho: `GOISAM_VOLUM=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .`
+
 Següent: [Errors i límits](08-errors.md).

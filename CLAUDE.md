@@ -146,6 +146,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - Idioma dels comentaris, errors i missatges: **català**.
 - Tests: `go test ./...`. Abans de donar res per bo: `go vet ./...` i `go test -race ./...`.
 - Velocitat amb disc real: `TMPDIR=$HOME go test -run xxx -bench Disc .` (`/tmp` sol ser memòria). Els tests que fan créixer el fitxer han de tenir un límit de pàgines.
+- Prova de volum ([volume_test.go](volume_test.go)): `GOISAM_VOLUM=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .` (5 milions de registres, un minut i mig, menys d'1 GB de disc). Amb 500.000 són 25 milions, 11 minuts i 4 GB. El coll d'ampolla conegut és la memòria: `WriteTx` hi té totes les pàgines modificades fins al commit.
 - Fuzzing: `go test ./keyenc -run xxx -fuzz FuzzBytes -fuzztime 30s`.
 - Cada capa nova s'ha de validar com les anteriors: tests unitaris + **test amb model aleatori** contra un model simple en memòria + **caigudes simulades** (restaurar la meta-page antiga després d'un commit). Per comprovar que els tests serveixen, trenca el codi a propòsit (mutació) i verifica que algun test falla.
 - Si un test pot quedar-se penjat amb una `WriteTx` oberta, assegura un `Rollback` automàtic amb `t.Cleanup`.
