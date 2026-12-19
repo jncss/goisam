@@ -59,14 +59,17 @@ func TestUpdateLargerThanTxPages(t *testing.T) {
 					}
 				}
 			}
+			// Encara no s'ha confirmat, però ja ha anat escrivint pàgines.
+			if fi, err := os.Stat(path); err != nil || fi.Size() < 100*512 {
+				t.Fatal("TxPages no ha tingut efecte", fi.Size(), err)
+			}
 			return end
 		})
 	}
 	wantErr(t, load(fail), fail)
 	count(0)
-	// S'ha descartat, però el fitxer ha crescut: ha anat escrivint pàgines.
-	if fi, err := os.Stat(path); err != nil || fi.Size() < 100*512 {
-		t.Fatal("TxPages no ha tingut efecte", fi.Size(), err)
+	if fi, err := os.Stat(path); err != nil || uint64(fi.Size()) != db.Stats().NumPages*512 {
+		t.Fatal("el fitxer ocupa més del que toca", fi.Size(), err)
 	}
 	must(t, load(nil))
 	count(n)

@@ -810,6 +810,8 @@ func randValue(rng *rand.Rand, f Field) any {
 }
 
 func TestModel(t *testing.T) {
+	defer func(n int) { fillBatch = n }(fillBatch)
+	fillBatch = 500
 	for seed := int64(1); seed <= 12; seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) { runModel(t, seed) })
 	}

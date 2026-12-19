@@ -131,8 +131,21 @@ func TestSpillRollback(t *testing.T) {
 	if after := p.Stats(); after.NumPages != before.NumPages || after.FreePages+after.PendingPages != before.FreePages+before.PendingPages {
 		t.Fatalf("el Rollback no ho ha desfet tot: %+v, abans %+v", after, before)
 	}
-	if fi, err := os.Stat(p.f.Name()); err != nil || fi.Size() > 40*512 {
-		t.Fatal("el fitxer creix a cada Rollback", fi.Size(), err)
+	if fi, err := os.Stat(p.f.Name()); err != nil || fi.Size() != int64(before.NumPages)*512 {
+		t.Fatal("el Rollback no ha retallat el fitxer", fi.Size(), err)
+	}
+	// Com si un altre procés hagués mort a mitja transacció.
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(p.f.Truncate(100 * 512))
+	p.fileSize = 100 * 512
+	must(mustBegin(t, p).Rollback())
+	if fi, err := os.Stat(p.f.Name()); err != nil || fi.Size() != int64(before.NumPages)*512 {
+		t.Fatal("BeginWrite no ha retallat el fitxer", fi.Size(), err)
 	}
 	// Una pàgina que ha quedat a la cache es torna a fer servir amb un altre contingut.
 	tx = mustBegin(t, p)

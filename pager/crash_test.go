@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 )
@@ -144,7 +145,9 @@ func (d *simDisk) Truncate(size int64) error {
 		return err
 	}
 	if size < d.pl.size {
-		panic("el pager no ha d'escurçar mai el fitxer")
+		// El que hi havia al final pot tornar a sortir després d'un tall, però ja no
+		// s'ha de poder llegir res d'allà.
+		d.pl.pending = slices.DeleteFunc(d.pl.pending, func(w pendingWrite) bool { return w.off >= size })
 	}
 	d.pl.size = size
 	return d.disk.Truncate(size)

@@ -735,6 +735,7 @@ func (p *Pager) BeginWrite() (*WriteTx, error) {
 		return nil, err
 	}
 	m := p.meta // amb el torn d'escriptura, no la canvia ningú més
+	p.trim(m)
 
 	// Una pàgina alliberada per la tx T només és visible per a lectors < T.
 	// reusable passa sempre, hi hagi els lectors que hi hagi.
@@ -916,7 +917,28 @@ func (t *WriteTx) Rollback() error {
 	return nil
 }
 
-func (t *WriteTx) restore() { t.p.free = append(t.p.free, t.fromFree...) }
+func (t *WriteTx) restore() {
+	t.p.free = append(t.p.free, t.fromFree...)
+	t.p.trim(t.meta)
+}
+
+// trim retalla el que una transacció descartada, o d'un procés que ha mort, hagi
+// deixat al final del fitxer: podria haver omplert el disc. Cal el torn d'escriptura.
+//
+// L'última pàgina de m és la més alta de qualsevol meta, perquè NumPages no baixa mai.
+// Si el Pager ha fallat no es toca res: potser hi ha una meta més nova que m.
+func (p *Pager) trim(m Meta) {
+	need := int64(m.NumPages) * int64(p.pageSize)
+	p.mu.Lock()
+	failed := p.failed != nil
+	p.mu.Unlock()
+	if failed || p.fileSize <= need {
+		return
+	}
+	if p.d.Truncate(need) == nil { // si no es pot, només es perd espai
+		p.fileSize = need
+	}
+}
 
 func (t *WriteTx) finish() {
 	t.done = true

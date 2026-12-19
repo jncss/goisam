@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"math/rand"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -302,5 +304,93 @@ func TestChooseKey(t *testing.T) {
 		if got := fmt.Sprint(index, " ", vals); got != c.want {
 			t.Errorf("%q amb %q: %s, volia %s", c.index, c.known, got, c.want)
 		}
+	}
+}
+
+type showRandom struct {
+	ID int64    `goisam:"id,key"`
+	S  *string  `goisam:"s,index=t:text,index=sf:1:desc"`
+	F  float64  `goisam:"f,index=sf:2,index=fb:1:desc"`
+	B  []byte   `goisam:"b,index=fb:2"`
+	U  *uint8   `goisam:"u,index=ui:1:desc"`
+	I  int64    `goisam:"i,index=ui:2"`
+	L  bool     `goisam:"l,index=li:1"`
+	I2 *float32 `goisam:"i2,index=li:2"`
+}
+
+// Sigui quin sigui l'índex que es tria, els registres han de ser els mateixos que
+// mirant-los tots.
+func TestShowRandom(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	path := filepath.Join(t.TempDir(), "r.db")
+	db, err := goisam.Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := goisam.OpenStore[showRandom](db, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := []string{"", "Anna", "anna", "ÀNNA", "ann", "NULL", "a=b~c", "x y"}
+	for i := range 300 {
+		r := &showRandom{ID: int64(i), F: float64(rng.Intn(4))/2 - 0.5, B: make([]byte, rng.Intn(3)), I: int64(rng.Intn(4) - 2), L: rng.Intn(2) == 0}
+		if rng.Intn(4) > 0 {
+			r.S = &texts[rng.Intn(len(texts))]
+		}
+		if rng.Intn(4) > 0 {
+			u, f := uint8(rng.Intn(3)), float32(rng.Intn(2))
+			r.U, r.I2 = &u, &f
+		}
+		if err := s.Insert(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	values := map[string][]string{"s": append(texts, "NULL", "zzz"), "f": {"-0.5", "0", "0.5", "1", "NaN"}, "b": {"", "00", "0x0000", "01"},
+		"u": {"0", "1", "2", "NULL"}, "i": {"-2", "-1", "0", "1"}, "l": {"true", "false"}, "i2": {"0", "1", "NULL"}, "id": {"7", "8", "999"}}
+	fields := []string{"s", "f", "b", "u", "i", "l", "i2", "id"}
+	ids := func(args []string) []string {
+		code, out, errOut := exec(append([]string{"show", path, "t", "-n", "0"}, args...)...)
+		if code != 0 {
+			t.Fatal(args, errOut)
+		}
+		var ids []string
+		for _, l := range strings.Split(out, "\n") {
+			if f := strings.Fields(l); len(f) > 5 && f[0][0] >= '0' && f[0][0] <= '9' {
+				ids = append(ids, f[0])
+			} else if len(f) == 2 && f[0] == "id" { // un registre sencer
+				ids = append(ids, f[1])
+			}
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	some := 0
+	for range 500 {
+		var conds, slow []string
+		for _, i := range rng.Perm(len(fields))[:1+rng.Intn(3)] {
+			f := fields[i]
+			conds = append(conds, f+"="+values[f][rng.Intn(len(values[f]))])
+		}
+		// Cada condició per separat i recorrent un índex que no hi ajuda.
+		want := ids(nil)
+		for _, c := range conds {
+			index := "t"
+			if strings.HasPrefix(c, "s=") {
+				index = "li"
+			}
+			slow = ids([]string{"-i", index, c})
+			want = slices.DeleteFunc(want, func(id string) bool { return !slices.Contains(slow, id) })
+		}
+		if rng.Intn(2) == 0 {
+			conds = append(conds, "-r")
+		}
+		if got := ids(conds); !slices.Equal(got, want) {
+			t.Fatalf("%q: %v, volia %v", conds, got, want)
+		}
+		some += min(1, len(want))
+	}
+	if some < 100 {
+		t.Fatal("gairebé cap cerca no troba res: ", some)
 	}
 }

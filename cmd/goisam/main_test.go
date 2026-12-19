@@ -222,7 +222,9 @@ func TestBackup(t *testing.T) {
 		again.Close()
 		t.Skip("aquest sistema no bloqueja els fitxers")
 	}
-	if code, _, errOut := exec("backup", path, dir); code != 1 || !strings.Contains(errOut, "Options.Shared") {
-		t.Fatal(code, errOut)
+	for _, args := range [][]string{{"backup", path, dir}, {"show", path}, {"check", path}, {"dump", path}, {"load", path}} {
+		if code, _, errOut := exec(args...); code != 1 || !strings.Contains(errOut, "Options.Shared") {
+			t.Fatal(args, code, errOut)
+		}
 	}
 }

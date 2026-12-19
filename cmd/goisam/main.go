@@ -101,8 +101,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		f = func(db *goisam.DB) error { return backup(db, out, args[2], keep) }
 	case (len(args) == 2 || len(args) == 3) && args[0] == "load":
 		if err := runLoad(args[1:], stdin, stdout); err != nil {
-			fmt.Fprintln(stderr, "goisam:", err)
-			return 1
+			return explain(stderr, err)
 		}
 		return 0
 	default:
@@ -118,13 +117,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		db.Close()
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, "goisam:", err)
-		if errors.Is(err, goisam.ErrLocked) {
-			fmt.Fprintln(stderr, "Per fer-ho amb el programa en marxa, ha d'obrir el fitxer amb Options.Shared. Per a les còpies, també pot cridar ell mateix DB.Backup.")
-		}
-		return 1
+		return explain(stderr, err)
 	}
 	return 0
+}
+
+// explain escriu l'error i retorna el codi de sortida.
+func explain(stderr io.Writer, err error) int {
+	fmt.Fprintln(stderr, "goisam:", err)
+	if errors.Is(err, goisam.ErrLocked) {
+		fmt.Fprintln(stderr, "Per fer-ho amb el programa en marxa, ha d'obrir el fitxer amb Options.Shared. Per a les còpies, també pot cridar ell mateix DB.Backup.")
+	}
+	return 1
 }
 
 // open obre el fitxer. Si algun programa el fa servir en mode compartit, hi ha el

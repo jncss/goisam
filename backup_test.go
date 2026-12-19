@@ -222,3 +222,36 @@ func damageIndex(t *testing.T, db *DB) {
 	must(t, err)
 	must(t, errors.Join(cat.Put([]byte("persones"), def), w.SetRoot(cat.Root()), w.Commit()))
 }
+
+// Encara que acabin alhora, cada còpia té el seu fitxer.
+func TestConcurrentBackups(t *testing.T) {
+	db, _ := newDB(t)
+	must(t, insert(db, "Anna"))
+	dir := t.TempDir()
+	const n, each = 4, 2
+	names := make(chan string, n*each)
+	var wg sync.WaitGroup
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range each {
+				name, err := db.Backup(dir, 0)
+				if err != nil {
+					t.Error(err)
+				}
+				names <- filepath.Base(name)
+			}
+		}()
+	}
+	wg.Wait()
+	close(names)
+	var got []string
+	for name := range names {
+		got = append(got, name)
+	}
+	slices.Sort(got)
+	if files := listDir(t, dir); !slices.Equal(got, files) {
+		t.Fatalf("diuen %v i hi ha %v", got, files)
+	}
+}

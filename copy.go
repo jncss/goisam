@@ -23,9 +23,17 @@ func (db *DB) CopyTo(path string) error { return db.copyTo(path, nil) }
 // copyTo és CopyTo. Si check no és nil, la crida amb el fitxer temporal acabat, i la
 // còpia només es conserva si no retorna cap error.
 func (db *DB) copyTo(path string, check func(tmp string) error) (err error) {
-	if _, err := os.Lstat(path); err == nil {
-		return &fs.PathError{Op: "copy", Path: path, Err: os.ErrExist}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	absent := func() error {
+		_, err := os.Lstat(path)
+		if err == nil {
+			return &fs.PathError{Op: "copy", Path: path, Err: os.ErrExist}
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if err := absent(); err != nil {
 		return err
 	}
 	tx, err := table.BeginRead(db.p)
@@ -45,7 +53,11 @@ func (db *DB) copyTo(path string, check func(tmp string) error) (err error) {
 	if err != nil {
 		return err
 	}
-	err = table.Copy(tx, p)
+	// Una altra còpia podia tenir tmp fins ara mateix i haver creat path. Mentre tmp
+	// sigui nostre, ja no en pot acabar cap més.
+	if err = absent(); err == nil {
+		err = table.Copy(tx, p)
+	}
 	if e := p.Close(); err == nil {
 		err = e
 	}

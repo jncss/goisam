@@ -100,6 +100,10 @@ Quan el disc falla en plena confirmació, no es pot saber si els canvis s'hi han
 desat. En reobrir el fitxer hi trobareu tots els d'aquella transacció o cap, i tots
 els anteriors.
 
+Si el disc és ple, l'`Update` dona l'error del sistema i no canvia res: el fitxer torna a
+la mida d'abans i podeu continuar. Esborrar registres també necessita una mica d'espai,
+perquè no es modifica mai res al mateix lloc fins que el canvi és confirmat.
+
 Cada pàgina del fitxer porta un codi de comprovació. Si el disc retorna dades
 equivocades, tindreu `ErrCorrupt` en lloc de dades falses. Per recuperar el que es
 pugui d'un fitxer malmès, proveu `goisam dump` taula per taula.
