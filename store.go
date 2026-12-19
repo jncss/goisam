@@ -70,6 +70,8 @@ func validate(rec any) error {
 //	json         is stored as JSON; it works for any type
 //	ref=table    must be the primary key of a record of that table; with
 //	             ref=table:cascade, deleting that one also deletes this one
+//	was=name     the name it had before: if the table still has it, it is
+//	             renamed and the data is kept
 //
 // key, index and unique can be followed by the position within the key
 // (otherwise, the order is that of the struct) and by :desc for descending
@@ -84,7 +86,8 @@ func validate(rec any) error {
 //
 // If the table already exists, it is adapted to T: new fields are added (with
 // the zero value in the existing records) and indexes are created, rebuilt or
-// dropped. Fields of the table that are not in T are kept. Changing the primary
+// dropped. Fields of the table that are not in T are kept; to change the name
+// of one without losing its data, use was. Changing the primary
 // key, the type of a field or whether it is a pointer gives ErrSchema.
 func OpenStore[T any](db *DB, name string) (*Store[T], error) {
 	m, err := newModel(name, reflect.TypeFor[T]())

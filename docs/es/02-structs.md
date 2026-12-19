@@ -36,6 +36,7 @@ tabla, así que las erratas se ven enseguida.
 | `index=nombre` | Forma parte del índice `nombre`. |
 | `unique`, `unique=nombre` | Como `index`, pero sin valores repetidos. |
 | `index:text`, `unique:text` | El índice no distingue mayúsculas ni acentos. |
+| `was=nombreviejo` | El nombre que tenía antes el campo. Véase [Cambiar el nombre de un campo](#cambiar-el-nombre-de-un-campo). |
 | `json` | Se guarda como JSON, sea del tipo que sea. |
 | `ref=tabla` | Tiene que ser la clave de un registro de esa tabla. Véase [Relacionar tablas](06-relations.md#referencias). |
 | `ref=tabla:cascade` | Además, si se borra aquel registro también se borra este. |
@@ -201,17 +202,41 @@ adapta, en una sola transacción. Si algo falla, la tabla queda como estaba.
 | Hacer `unique` un campo con repetidos | `ErrDuplicate`: primero hay que arreglar los datos |
 | Añadir, cambiar o quitar un `ref` | Se comprueba que todos los registros lo cumplan; si no, `ErrNoRef` |
 | Quitar un campo | Los datos **se conservan** en la tabla, y vuelven si lo pones otra vez |
-| Cambiar el nombre en el tag | Es como quitar uno y añadir otro: el nuevo sale vacío |
+| Cambiar el nombre en el tag | Con [`was`](#cambiar-el-nombre-de-un-campo), los datos se conservan. Sin él, es como quitar uno y añadir otro: el nuevo sale vacío |
 | Cambiar el tipo, si es puntero, la clave primaria o `serial` | `ErrSchema` |
 
 Como los campos que faltan se conservan, un programa antiguo y uno nuevo pueden
 trabajar con el mismo fichero sin perderse datos el uno al otro. Pero cada uno,
 al abrir la tabla, pone sus índices y sus referencias.
 
+### Cambiar el nombre de un campo
+
+Si solo cambias el nombre en Go, no hay que hacer nada: el que cuenta es el del tag. Para
+cambiar el del tag, escribe en él el antiguo con `was`:
+
+```go
+type Contact struct {
+	ID    int64  `goisam:"id,key,serial"`
+	Email string `goisam:"email,index,was=mail"` // antes era "mail"
+}
+```
+
+Al abrir la tabla, el campo cambia de nombre y conserva los datos. Es instantáneo, por grande
+que sea la tabla, y también sirve para la clave primaria y para los campos con `serial`,
+`index` o `ref`.
+
+- **El `was` se puede quedar ahí para siempre.** Si la tabla ya tiene el nombre nuevo, no hace
+  nada. Así todavía se puede abrir una copia de seguridad o un fichero de hace tiempo.
+- Si ha tenido más de un nombre, ponlos todos: `was=mail,was=address`.
+- **Si ya has abierto la tabla sin el `was`**, hay dos campos, y el nuevo está vacío. El `was` ya
+  no ayuda: copia los valores como en el apartado siguiente.
+- Actualiza a la vez todos los programas que usen el fichero. Uno antiguo no encontraría el
+  campo, o lo volvería a crear, vacío.
+
 ### Pasar datos a un campo nuevo
 
-Para cambiar el tipo de un campo, o el nombre sin perder los datos, añade uno
-nuevo, copia en él los valores una vez y deja de usar el antiguo:
+Para cambiar el tipo de un campo, añade uno nuevo, copia en él los valores una vez y
+deja de usar el antiguo:
 
 ```go
 type Product struct {

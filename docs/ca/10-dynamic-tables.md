@@ -145,6 +145,7 @@ tret que una altra hi faci referència.
 | `DeleteAll` | Esborra diverses claus alhora, o cap |
 | `Columns`, `Def` | Els noms dels camps, o la definició sencera |
 | `AddField`, `DropField` | Afegir o treure un camp |
+| `RenameField`, `RenameIndex` | Canviar el nom d'un camp o d'un índex, sense tocar les dades |
 | `AddIndex`, `DropIndex` | Crear o esborrar un índex |
 | `AddRef`, `DropRef` | Posar o treure una [referència](06-relations.md#referències) |
 | `LastSerial`, `AdvanceSerial` | Consultar o fer avançar la numeració |

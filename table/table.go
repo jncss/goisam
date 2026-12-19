@@ -652,6 +652,23 @@ func (t *Table) DropIndex(name string) error {
 	return t.alter(m)
 }
 
+// RenameIndex changes the name of an index, without rebuilding it.
+func (t *Table) RenameIndex(old, name string) error {
+	if err := t.writable(); err != nil {
+		return err
+	}
+	i := t.index(old)
+	if i < 0 {
+		return fmt.Errorf("%w: %q", ErrNoIndex, old)
+	}
+	if old != name && t.index(name) >= 0 {
+		return fmt.Errorf("%w: %q", ErrIndexExists, name)
+	}
+	m := t.meta.clone()
+	m.Indexes[i].Name = name
+	return t.alter(m)
+}
+
 // AddField adds a field at the end. It does not rewrite any record: the
 // existing ones take the Default value, which is mandatory if the field is not
 // Nullable.
@@ -668,6 +685,23 @@ func (t *Table) AddField(f Field) error {
 		return fmt.Errorf("%w: %w", ErrSchema, err)
 	}
 	m.Fields = append(m.Fields, fm)
+	return t.alter(m)
+}
+
+// RenameField changes the name of a field, also if it is in a key or has a Ref.
+// It touches neither the records nor the indexes, so it costs the same however
+// large the table is. An index with the same name as the field keeps its own:
+// see RenameIndex.
+func (t *Table) RenameField(old, name string) error {
+	if err := t.writable(); err != nil {
+		return err
+	}
+	m := t.meta.clone()
+	i := m.field(old)
+	if i < 0 {
+		return fmt.Errorf("%w: there is no field %q", ErrSchema, old)
+	}
+	m.Fields[i].Name = name
 	return t.alter(m)
 }
 

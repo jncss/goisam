@@ -42,7 +42,7 @@ Module: `github.com/jncss/goisam`.
 - [x] Overflow for large values ([btree/overflow.go](btree/overflow.go)), up to 16 MB (`MaxValue`).
 - [x] CRC32C checksum in every page (file format version 3).
 - [x] `record/`: record encoding with `NULL` (bitmap) and direct access to each field.
-- [x] `table/`: catalog, tables, secondary indexes (unique or not) in the same transaction, schema evolution (`AddField`/`DropField`), cursors by index and `Tx.Check` of the whole file.
+- [x] `table/`: catalog, tables, secondary indexes (unique or not) in the same transaction, schema evolution (`AddField`/`DropField`/`RenameField`), cursors by index and `Tx.Check` of the whole file.
 - [x] Mode shared between processes, only on Linux ([pager/shared.go](pager/shared.go)), tested by killing processes at random.
 - [x] `Serial` (auto-increment) fields, with the counter in the catalog.
 - [x] Public API in the root package ([goisam.go](goisam.go)): `Open`, `Update`, `View`, `Check`, `Stats`. Example in [example_test.go](example_test.go).
@@ -115,6 +115,7 @@ The design is in the comment of [pager/shared.go](pager/shared.go). What must no
 
 - Tags: `goisam:"name,option[=index][:position][:desc][:text]"`; an unknown option is an error (to detect typos).
 - The struct rules over the indexes (it creates, rebuilds and drops them), but **never drops fields**: those it does not know are kept in `Update`/`Upsert`, and in `Insert` they are left NULL or with the zero value. Indexes on unknown fields are not touched either.
+- `was=name` (`model.rename`) renames the field before comparing anything, since keys are compared by name. If the table already has the current name it does nothing, even if the old one is there too: an older program may have created it again. The index with the same name as the field is renamed, not rebuilt.
 - References are synchronized separately (`syncRefs`), once all the tables and indexes are there. As with indexes, the struct rules over them, except for the fields it does not know.
 - Fields are matched by name with `Table.Columns()` on each operation, because the schema can change while the `Store` is open.
 - `time.Time` is stored as an `Int64` in **microseconds** (in nanoseconds the zero value would not fit) and read in UTC.

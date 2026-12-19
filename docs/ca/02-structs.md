@@ -36,6 +36,7 @@ taula, o sigui que les errades es veuen de seguida.
 | `index=nom` | Forma part de l'índex `nom`. |
 | `unique`, `unique=nom` | Com `index`, però sense valors repetits. |
 | `index:text`, `unique:text` | L'índex no distingeix majúscules ni accents. |
+| `was=nomvell` | El nom que tenia abans el camp. Vegeu [Canviar el nom d'un camp](#canviar-el-nom-dun-camp). |
 | `json` | Es desa com a JSON, sigui del tipus que sigui. |
 | `ref=taula` | Ha de ser la clau d'un registre d'aquella taula. Vegeu [Relacionar taules](06-relations.md#referències). |
 | `ref=taula:cascade` | A més, si s'esborra aquell registre també s'esborra aquest. |
@@ -201,17 +202,41 @@ una sola transacció. Si alguna cosa falla, la taula queda com estava.
 | Fer `unique` un camp amb repetits | `ErrDuplicate`: primer cal arreglar les dades |
 | Afegir, canviar o treure un `ref` | Es comprova que tots els registres el compleixin; si no, `ErrNoRef` |
 | Treure un camp | Les dades **es conserven** a la taula, i tornen si el torneu a posar |
-| Canviar el nom al tag | És com treure'n un i afegir-ne un altre: el nou surt buit |
+| Canviar el nom al tag | Amb [`was`](#canviar-el-nom-dun-camp), les dades es conserven. Sense, és com treure'n un i afegir-ne un altre: el nou surt buit |
 | Canviar el tipus, si és punter, la clau primària o `serial` | `ErrSchema` |
 
 Com que els camps que falten es conserven, un programa antic i un de nou poden
 treballar amb el mateix fitxer sense perdre's dades l'un a l'altre. Però cada un,
 en obrir la taula, hi posa els seus índexs i les seves referències.
 
+### Canviar el nom d'un camp
+
+Si només canvieu el nom a Go, no cal fer res: el que compta és el del tag. Per canviar el del
+tag, escriviu-hi l'antic amb `was`:
+
+```go
+type Contact struct {
+	ID    int64  `goisam:"id,key,serial"`
+	Email string `goisam:"email,index,was=mail"` // abans era "mail"
+}
+```
+
+En obrir la taula, el camp canvia de nom i conserva les dades. És instantani, per gran que
+sigui la taula, i també serveix per a la clau primària i per als camps amb `serial`, `index`
+o `ref`.
+
+- **El `was` s'hi pot quedar per sempre.** Si la taula ja té el nom nou, no fa res. Així encara
+  es pot obrir una còpia de seguretat o un fitxer de fa temps.
+- Si ha tingut més d'un nom, poseu-los tots: `was=mail,was=address`.
+- **Si ja heu obert la taula sense el `was`**, hi ha dos camps, i el nou és buit. El `was` ja no
+  hi ajuda: copieu els valors com a l'apartat següent.
+- Actualitzeu alhora tots els programes que facin servir el fitxer. Un d'antic no trobaria el
+  camp, o el tornaria a crear, buit.
+
 ### Passar dades a un camp nou
 
-Per canviar el tipus d'un camp, o el nom sense perdre les dades, afegiu-ne un de
-nou, copieu-hi els valors un cop i deixeu de fer servir l'antic:
+Per canviar el tipus d'un camp, afegiu-ne un de nou, copieu-hi els valors una vegada i
+deixeu de fer servir l'antic:
 
 ```go
 type Product struct {

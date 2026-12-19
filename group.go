@@ -35,7 +35,7 @@ func (s Summary[V]) Mean() float64 {
 func (s *Summary[V]) add(v V) error {
 	sum := s.Sum + v
 	if v > 0 && sum < s.Sum || v < 0 && sum > s.Sum {
-		return fmt.Errorf("%w en un %T", ErrSumOverflow, v)
+		return fmt.Errorf("%w in type %T", ErrSumOverflow, v)
 	}
 	if s.Count == 0 {
 		s.Min, s.Max = v, v

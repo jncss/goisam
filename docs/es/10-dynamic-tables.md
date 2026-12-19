@@ -145,6 +145,7 @@ salvo que otra le haga referencia.
 | `DeleteAll` | Borra varias claves a la vez, o ninguna |
 | `Columns`, `Def` | Los nombres de los campos, o la definición entera |
 | `AddField`, `DropField` | Añadir o quitar un campo |
+| `RenameField`, `RenameIndex` | Cambiar el nombre de un campo o de un índice, sin tocar los datos |
 | `AddIndex`, `DropIndex` | Crear o borrar un índice |
 | `AddRef`, `DropRef` | Poner o quitar una [referencia](06-relations.md#referencias) |
 | `LastSerial`, `AdvanceSerial` | Consultar o hacer avanzar la numeración |

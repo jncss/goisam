@@ -391,6 +391,20 @@ func TestBadModels(t *testing.T) {
 			}](db, "x")
 			return err
 		},
+		"was and still is": func() error {
+			_, err := OpenStore[struct {
+				A int `goisam:",key"`
+				B int `goisam:",was=A"`
+			}](db, "x")
+			return err
+		},
+		"was twice": func() error {
+			_, err := OpenStore[struct {
+				A int `goisam:",key,was=old"`
+				B int `goisam:",was=old"`
+			}](db, "x")
+			return err
+		},
 		"pointer key": func() error {
 			_, err := OpenStore[struct {
 				A *int `goisam:",key"`
@@ -403,7 +417,7 @@ func TestBadModels(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for _, s := range []string{"", "key=x", "index=", "serial:1", "json:desc", "key:0", "key:1:2", "key:desc:desc", "key:asc"} {
+	for _, s := range []string{"", "key=x", "index=", "serial:1", "json:desc", "key:0", "key:1:2", "key:desc:desc", "key:asc", "was", "was="} {
 		if _, err := parseOption(s); err == nil {
 			t.Errorf("%q should not be valid", s)
 		}
@@ -523,6 +537,110 @@ func TestStoreMigration(t *testing.T) {
 		if err := f(); !errors.Is(err, ErrSchema) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestStoreRename(t *testing.T) {
+	type boss struct {
+		ID int `goisam:"id,key"`
+	}
+	type v1 struct {
+		ID    int64   `goisam:"id,key,serial"`
+		Mail  *string `goisam:"mail,unique"`
+		City  string  `goisam:"city,index=place:1"`
+		Name  string  `goisam:"name,index=place:2"`
+		Boss  int     `goisam:"boss,index,ref=bosses"`
+		Extra int     `goisam:"extra"`
+	}
+	type v2 struct {
+		Number int64   `goisam:"number,key,serial,was=id"`
+		Email  *string `goisam:"email,unique,was=e-mail,was=mail"` // from any of them
+		Town   string  `goisam:"town,index=place:1,was=city"`
+		Name   string  `goisam:"name,index=place:2"`
+		Chief  int     `goisam:"chief,index,ref=bosses,was=boss"`
+		New    string  `goisam:"new,was=never"`
+	}
+	db := emptyDB(t)
+	must(t, store[boss](t, db, "bosses").Insert(&boss{1}, &boss{2}))
+
+	// In a new table, was does nothing.
+	if d := store[v2](t, db, "fresh"); d.Insert(&v2{Chief: 1}) != nil {
+		t.Fatal("cannot insert")
+	}
+
+	old := store[v1](t, db, "t")
+	must(t, old.Insert(
+		&v1{Mail: ptr("a@x"), City: "Vic", Name: "Anna", Boss: 1, Extra: 7},
+		&v1{City: "Reus", Name: "Biel", Boss: 2}))
+	index := func(name string) Index {
+		t.Helper()
+		var d Def
+		must(t, db.View(func(tx *Tx) error {
+			tb, err := tx.Table("t")
+			if err == nil {
+				d, err = tb.Def()
+			}
+			return err
+		}))
+		i := slices.IndexFunc(d.Indexes, func(ix Index) bool { return ix.Name == name })
+		if i < 0 {
+			t.Fatalf("there is no index %q in %+v", name, d.Indexes)
+		}
+		return d.Indexes[i]
+	}
+
+	s := store[v2](t, db, "t")
+	want := v2{1, ptr("a@x"), "Vic", "Anna", 1, ""}
+	for name, q := range map[string]Query[v2]{
+		"key": s.By("").Eq(1), "email": s.By("email").Eq("a@x"),
+		"place": s.By("place").Eq("Vic", "Anna"), "chief": s.By("chief").Eq(1),
+	} {
+		if got, err := q.First(); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+	if ix := index("email"); !ix.Unique || ix.Fields[0].Name != "email" {
+		t.Fatal(ix)
+	}
+	wantErr(t, s.Insert(&v2{Email: ptr("a@x"), Chief: 1}), ErrDuplicate)
+	wantErr(t, s.Insert(&v2{Chief: 9}), ErrNoRef)
+	third := v2{Chief: 2}
+	must(t, s.Insert(&third))
+	if third.Number != 3 {
+		t.Fatal("the numbering has been lost: ", third.Number)
+	}
+	_, err := old.Get(1) // open since before: it cannot find its fields
+	wantErr(t, err, ErrSchema)
+
+	// Opening again writes nothing.
+	before := db.Stats().TxID
+	store[v2](t, db, "t")
+	if db.Stats().TxID != before {
+		t.Fatal("there was no need to write")
+	}
+
+	// The old program cannot go on: its primary key is not there.
+	_, err = OpenStore[v1](db, "t")
+	wantErr(t, err, ErrSchema)
+
+	// With another type it does not fit, and the name does not change either.
+	type bad struct {
+		Number int64 `goisam:"number,key,serial"`
+		Word   int   `goisam:"word,was=name"`
+	}
+	_, err = OpenStore[bad](db, "t")
+	wantErr(t, err, ErrSchema)
+	if got, err := s.Get(1); err != nil || got.Name != "Anna" {
+		t.Fatal(got, err)
+	}
+
+	// If both names are there, the current one counts and nothing is touched.
+	type mixed struct {
+		Number int64  `goisam:"number,key,serial"`
+		Town   string `goisam:"town,was=extra"`
+	}
+	if got, err := store[mixed](t, db, "t").Get(1); err != nil || got.Town != "Vic" {
+		t.Fatal(got, err)
 	}
 }
 

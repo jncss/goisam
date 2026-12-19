@@ -327,6 +327,43 @@ func TestSchemaEvolution(t *testing.T) {
 	get(6, int64(6), "Ferran", nil, int64(40), []byte("jpg"), nil)
 }
 
+func TestRename(t *testing.T) {
+	p, _ := newPager(t, 512)
+	tx, tb := clientsTable(t, p)
+	wantErr(t, tb.RenameField("nothing", "x"), ErrSchema)
+	wantErr(t, tb.RenameField("name", "city"), ErrSchema)
+	wantErr(t, tb.RenameField("name", ""), ErrSchema)
+	wantErr(t, tb.RenameIndex("nothing", "x"), ErrNoIndex)
+	wantErr(t, tb.RenameIndex("city", "taxid"), ErrIndexExists)
+	wantErr(t, tb.RenameIndex("city", ""), ErrSchema)
+	must(t, tb.RenameField("name", "name"))
+	must(t, tb.RenameIndex("city", "city"))
+
+	must(t, tb.RenameField("id", "code")) // the primary key
+	must(t, tb.RenameField("city", "town"))
+	must(t, tb.RenameIndex("city", "town"))
+	_, err := tb.Cursor("city")
+	wantErr(t, err, ErrNoIndex)
+	must(t, tx.Commit())
+	checkFile(t, p)
+
+	tx = beginRead(t, p)
+	tb = open(t, tx, "clients")
+	if got := tb.Columns(); !slices.Equal(got, []string{"code", "name", "town", "taxid"}) {
+		t.Fatal(got)
+	}
+	if row, err := tb.Get(1); err != nil || row[2] != "Girona" {
+		t.Fatal(row, err)
+	}
+	c, err := tb.Cursor("town")
+	must(t, err)
+	if !c.Seek("Girona") || !c.Matches("Girona") {
+		t.Fatal("the renamed index does not find the records")
+	}
+	wantErr(t, tb.RenameField("town", "city"), ErrReadOnly)
+	wantErr(t, tb.RenameIndex("town", "city"), ErrReadOnly)
+}
+
 func TestSerial(t *testing.T) {
 	p, _ := newPager(t, 512)
 	tx := begin(t, p)
@@ -751,6 +788,11 @@ func (m *model) conflicts(ix Index, row []any) bool {
 // directions.
 func (m *model) verify(t testing.TB, tb *Table) {
 	t.Helper()
+	for i, name := range tb.Columns() {
+		if name != m.fields[i].Name {
+			t.Fatalf("field %d is %q, want %q", i, name, m.fields[i].Name)
+		}
+	}
 	for _, ix := range append([]Index{{}}, m.indexes...) {
 		want := slices.Clone(m.rows)
 		key := append(slices.Clone(ix.Fields), m.key...)
@@ -926,6 +968,32 @@ func runModel(t *testing.T, seed int64) {
 				m.fields = slices.Delete(m.fields, i, i+1)
 				for j := range m.rows {
 					m.rows[j] = slices.Delete(m.rows[j], i, i+1)
+				}
+			case n < 95: // rename anything: fields, also in keys, and indexes
+				serial++
+				name := fmt.Sprint("r", serial)
+				if len(m.indexes) > 0 && rng.Intn(2) == 0 {
+					i := rng.Intn(len(m.indexes))
+					must(t, tb.RenameIndex(m.indexes[i].Name, name))
+					m.indexes[i].Name = name
+					continue
+				}
+				i := rng.Intn(len(m.fields))
+				old := m.fields[i].Name
+				must(t, tb.RenameField(old, name))
+				m.fields[i].Name = name
+				rename := func(key []KeyField) []KeyField { // a copy: committed shares them
+					key = slices.Clone(key)
+					for k := range key {
+						if key[k].Name == old {
+							key[k].Name = name
+						}
+					}
+					return key
+				}
+				m.key = rename(m.key)
+				for j := range m.indexes {
+					m.indexes[j].Fields = rename(m.indexes[j].Fields)
 				}
 			case n < 98 && len(m.indexes) < 4:
 				serial++

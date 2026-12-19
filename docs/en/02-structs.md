@@ -36,6 +36,7 @@ is opened, so mistakes show up right away.
 | `index=name` | It is part of the index `name`. |
 | `unique`, `unique=name` | Like `index`, but without repeated values. |
 | `index:text`, `unique:text` | The index ignores case and accents. |
+| `was=oldname` | The name the field had before. See [Renaming a field](#renaming-a-field). |
 | `json` | It is stored as JSON, whatever its type. |
 | `ref=table` | It must be the key of a record of that table. See [Relating tables](06-relations.md#references). |
 | `ref=table:cascade` | Also, deleting that record deletes this one too. |
@@ -201,17 +202,41 @@ in a single transaction. If anything fails, the table stays as it was.
 | Making `unique` a field with repeated values | `ErrDuplicate`: the data has to be fixed first |
 | Adding, changing or removing a `ref` | All the records are checked; if any does not comply, `ErrNoRef` |
 | Removing a field | The data **is kept** in the table, and comes back if you add the field again |
-| Changing the name in the tag | It is like removing one and adding another: the new one is empty |
+| Changing the name in the tag | With [`was`](#renaming-a-field), the data is kept. Without it, it is like removing one and adding another: the new one is empty |
 | Changing the type, whether it is a pointer, the primary key or `serial` | `ErrSchema` |
 
 As missing fields are kept, an old program and a new one can work with the same file
 without losing each other's data. But each of them, when it opens the table, sets its
 own indexes and references.
 
+### Renaming a field
+
+If you only change the name in Go, there is nothing to do: the one that counts is the one in
+the tag. To change the one in the tag, write the old one with `was`:
+
+```go
+type Contact struct {
+	ID    int64  `goisam:"id,key,serial"`
+	Email string `goisam:"email,index,was=mail"` // it used to be "mail"
+}
+```
+
+When the table is opened, the field is renamed and keeps its data. It is instant, however
+large the table is, and it also works for the primary key and for fields with `serial`,
+`index` or `ref`.
+
+- **`was` can stay there forever.** If the table already has the new name, it does nothing.
+  That way, a backup or a file from long ago can still be opened.
+- If it has had several names, put them all: `was=mail,was=address`.
+- **If you have already opened the table without `was`**, there are two fields, and the new one
+  is empty. `was` no longer helps: copy the values as in the next section.
+- Update all the programs that use the file at the same time. An old one would not find the
+  field, or would create it again, empty.
+
 ### Moving data to a new field
 
-To change the type of a field, or its name without losing the data, add a new one,
-copy the values to it once and stop using the old one:
+To change the type of a field, add a new one, copy the values to it once and stop using the
+old one:
 
 ```go
 type Product struct {

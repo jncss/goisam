@@ -143,6 +143,7 @@ the transaction. `tx.DropTable(name)` drops it with all its data, unless another
 | `DeleteAll` | Deletes several keys at once, or none |
 | `Columns`, `Def` | The names of the fields, or the whole definition |
 | `AddField`, `DropField` | Adding or removing a field |
+| `RenameField`, `RenameIndex` | Changing the name of a field or an index, without touching the data |
 | `AddIndex`, `DropIndex` | Creating or dropping an index |
 | `AddRef`, `DropRef` | Setting or removing a [reference](06-relations.md#references) |
 | `LastSerial`, `AdvanceSerial` | Reading the numbering or moving it forward |

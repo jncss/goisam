@@ -28,6 +28,7 @@ type modelField struct {
 	path []int // for reflect.Value.FieldByIndex
 	typ  reflect.Type
 	json bool
+	was  []string // previous names
 }
 
 var timeType = reflect.TypeFor[time.Time]()
@@ -125,6 +126,8 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 					m.serial = len(m.fields)
 				case "json":
 					f.json = true
+				case "was":
+					f.was = append(f.was, o.arg)
 				case "ref":
 					if col.Ref != "" {
 						return fail("it has more than one ref")
@@ -154,6 +157,18 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 	}
 	if err := walk(typ, nil); err != nil {
 		return nil, err
+	}
+	previous := map[string]string{}
+	for _, f := range m.fields {
+		for _, old := range f.was {
+			if _, ok := m.byName[old]; ok {
+				return nil, fmt.Errorf("%w: %v: was=%s in field %q: there is still a field with that name", ErrSchema, typ, old, f.name)
+			}
+			if other, ok := previous[old]; ok {
+				return nil, fmt.Errorf("%w: %v: was=%s is in both %q and %q", ErrSchema, typ, old, other, f.name)
+			}
+			previous[old] = f.name
+		}
 	}
 	if len(key) == 0 {
 		return nil, fmt.Errorf("%w: %v has no field with the key option", ErrSchema, typ)
@@ -191,8 +206,12 @@ type option struct {
 	text      bool
 }
 
-// parseOption reads name[=arg][:position][:desc][:text] or ref=table[:cascade].
+// parseOption reads name[=arg][:position][:desc][:text], ref=table[:cascade]
+// or was=name.
 func parseOption(s string) (option, error) {
+	if old, ok := strings.CutPrefix(s, "was="); ok && old != "" {
+		return option{name: "was", arg: old}, nil // a name can have any character
+	}
 	parts := strings.Split(s, ":")
 	var o option
 	var hasArg bool
@@ -205,6 +224,8 @@ func parseOption(s string) (option, error) {
 			return o, fmt.Errorf("malformed option %q: it must be ref=table or ref=table:cascade", s)
 		}
 		return o, nil
+	case o.name == "was":
+		return o, fmt.Errorf("malformed option %q: it must be was=name", s)
 	case !isIndex && !slices.Contains([]string{"key", "serial", "json"}, o.name):
 		return o, fmt.Errorf("unknown option %q", s)
 	case hasArg && (!isIndex || o.arg == ""), len(parts) > 1 && !isIndex && o.name != "key":
@@ -463,6 +484,40 @@ func (m *model) syncRefs(tx *Tx) error {
 	return nil
 }
 
+// rename gives their current name to the fields that the table still has under
+// a previous one (was=name), and to the indexes that are called like them. If
+// the table already has the current name, it changes nothing: the tag can stay
+// there forever.
+func (m *model) rename(t *Table) error {
+	for _, f := range m.fields {
+		names := t.Columns()
+		if slices.Contains(names, f.name) {
+			continue
+		}
+		i := slices.IndexFunc(f.was, func(old string) bool { return slices.Contains(names, old) })
+		if i < 0 {
+			continue
+		}
+		old := f.was[i]
+		if err := t.RenameField(old, f.name); err != nil {
+			return err
+		}
+		d, err := t.Def()
+		if err != nil {
+			return err
+		}
+		has := func(ixs []Index, name string) bool {
+			return slices.ContainsFunc(ixs, func(ix Index) bool { return ix.Name == name })
+		}
+		if has(d.Indexes, old) && !has(d.Indexes, f.name) && !has(m.def.Indexes, old) && has(m.def.Indexes, f.name) {
+			if err := t.RenameIndex(old, f.name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // syncTable does everything except new references.
 func (m *model) syncTable(tx *Tx) error {
 	names, err := tx.Tables()
@@ -480,6 +535,9 @@ func (m *model) syncTable(tx *Tx) error {
 	}
 	t, err := tx.Table(m.def.Name)
 	if err != nil {
+		return err
+	}
+	if err := m.rename(t); err != nil {
 		return err
 	}
 	have, err := t.Def()
