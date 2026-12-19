@@ -60,6 +60,7 @@ Pendent: mode compartit a Windows i macOS.
 - Amb una `WriteTx` oberta, `BeginWrite()` i `Close()` esperen com a màxim `BusyTimeout` i llavors donen `ErrBusy` (al pager, 0 = sense límit). `Stats()` no espera mai: dona els comptadors publicats per l'últim escriptor, coherents amb `TxID`.
 - Si falla un `fsync` o l'escriptura de la meta-page, no se sap si el commit s'ha desat: el pager queda en `ErrFailed` i s'ha de tancar i reobrir. Els altres errors d'escriptura descarten la transacció i es pot continuar.
 - Abans de reutilitzar res, `commit` ha de saber que la meta actual és al disc (`durable`); si no, `secureMeta` la **reescriu** i fa `fsync`. Només amb l'`fsync` no n'hi ha prou: després d'un de fallit, Linux dona la pàgina per neta.
+- `Create` omple un fitxer temporal i el posa al seu lloc amb un enllaç, que no sobreescriu mai res; només sense enllaços (FAT) el crea directament. Pot deixar un `.tmp` si el procés mor.
 - Tot accés a les dades passa per `p.d` (interfície `disk`), no per `p.f`: així el simulador de [pager/crash_test.go](pager/crash_test.go) el pot interceptar.
 - Els **primers 4 bytes** de cada pàgina (`PageHeader`) són del pager: hi posa el checksum al `Commit`. La capa superior no els ha de fer servir.
 - Una pàgina amb checksum incorrecte dona `pager.ErrCorrupt` en llegir-la.

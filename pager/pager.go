@@ -67,6 +67,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -335,41 +336,69 @@ func newPager(f *os.File, o Options, m Meta, fileSize int64) *Pager {
 	}
 }
 
+// link és os.Link; els tests el canvien per provar sistemes que no en tenen.
+var link = os.Link
+
 // Create crea un fitxer nou. Falla (os.ErrExist) si ja existeix.
+//
+// L'omple amb un altre nom i només li posa el definitiu quan és complet i al
+// disc: si el procés mor o se'n va la llum, path no queda mai a mitges, i cap
+// altre procés no l'hi pot trobar. El que pot quedar és el fitxer temporal.
 func Create(path string, opts *Options) (*Pager, error) {
 	o := opts.resolve()
 	if !validPageSize(o.PageSize) {
 		return nil, fmt.Errorf("pager: mida de pàgina invàlida: %d", o.PageSize)
 	}
-	if o.Shared {
-		return createShared(path, o)
+	if o.FileMode&0o600 != 0o600 {
+		return nil, fmt.Errorf("pager: amb els permisos %v no es podria obrir", o.FileMode)
 	}
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, o.FileMode)
+	if o.Shared {
+		if err := sharedSupported(); err != nil {
+			return nil, err
+		}
+	}
+	tmp := fmt.Sprintf("%s.%016x.tmp", path, rand.Uint64())
+	if err := initFile(tmp, o); err != nil {
+		return nil, err
+	}
+	// Un enllaç, a diferència d'un canvi de nom, no sobreescriu mai res.
+	err := link(tmp, path)
+	os.Remove(tmp)
+	if err != nil && !errors.Is(err, os.ErrExist) {
+		// Hi ha sistemes de fitxers sense enllaços, com FAT: s'hi crea
+		// directament, sense aquesta garantia.
+		err = initFile(path, o)
+	}
 	if err != nil {
 		return nil, err
 	}
-	fail := func(err error) (*Pager, error) {
-		f.Close()
-		os.Remove(path)
-		return nil, err
+	if !o.NoSync {
+		SyncDir(path)
 	}
-	if err := lockFile(f, false); err != nil {
-		return fail(err)
+	return Open(path, opts) // les originals: resolve no es pot aplicar dos cops
+}
+
+// initFile crea un fitxer sense cap pàgina de dades.
+func initFile(path string, o Options) error {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, o.FileMode)
+	if err != nil {
+		return err
 	}
 	m := Meta{PageSize: uint32(o.PageSize), NumPages: MetaPages}
 	buf := make([]byte, MetaPages*o.PageSize)
 	m.marshal(buf[:o.PageSize])
 	m.marshal(buf[o.PageSize:])
-	if _, err := f.WriteAt(buf, 0); err != nil {
-		return fail(err)
+	_, err = f.WriteAt(buf, 0)
+	if err == nil && !o.NoSync {
+		err = f.Sync()
 	}
-	if !o.NoSync {
-		if err := f.Sync(); err != nil {
-			return fail(err)
-		}
-		SyncDir(path)
+	if e := f.Close(); err == nil {
+		err = e
 	}
-	return newPager(f, o, m, int64(len(buf))), nil
+	if err != nil {
+		os.Remove(path)
+	}
+	return err
 }
 
 // Open obre un fitxer existent. La mida de pàgina es llegeix del fitxer.

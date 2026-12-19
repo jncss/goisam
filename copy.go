@@ -34,14 +34,18 @@ func (db *DB) CopyTo(path string) (err error) {
 		return err
 	}
 	tmp := path + ".tmp"
-	p, err := pager.Create(tmp, &pager.Options{PageSize: db.p.PageSize(), FileMode: mode})
+	p, err := pager.Create(tmp, &pager.Options{PageSize: db.p.PageSize(), FileMode: mode | 0o600})
 	if errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("goisam: hi ha una altra còpia en marxa, o en va quedar una a mitges: %w", err)
 	}
 	if err != nil {
 		return err
 	}
-	err = table.Copy(tx, p)
+	// Els permisos de l'original poden ser de només lectura. El fitxer ja és
+	// obert, i se li poden posar ara.
+	if err = os.Chmod(tmp, mode); err == nil {
+		err = table.Copy(tx, p)
+	}
 	if e := p.Close(); err == nil {
 		err = e
 	}

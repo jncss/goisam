@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"os"
 	"time"
 )
@@ -54,32 +53,6 @@ type shared struct {
 	f     *os.File
 	slot  int64  // posició de la nostra casella
 	value uint64 // el que hi ha escrit
-}
-
-// createShared crea el fitxer amb un altre nom i després l'hi canvia: un altre
-// procés que l'obri no l'ha de trobar mai a mitges.
-func createShared(path string, o Options) (*Pager, error) {
-	if err := sharedSupported(); err != nil {
-		return nil, err
-	}
-	tmp := fmt.Sprintf("%s.%016x.tmp", path, rand.Uint64())
-	private := o
-	private.Shared = false
-	p, err := Create(tmp, &private)
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(tmp)
-	if err := p.Close(); err != nil {
-		return nil, err
-	}
-	if err := os.Link(tmp, path); err != nil { // falla si path ja existeix
-		return nil, err
-	}
-	if !o.NoSync {
-		SyncDir(path)
-	}
-	return Open(path, &o)
 }
 
 func openShared(path string, mode os.FileMode) (*shared, error) {
