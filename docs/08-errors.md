@@ -1,0 +1,75 @@
+# 8. Errors i límits
+
+Els errors es comproven amb `errors.Is`, mai amb `==`, perquè solen portar més
+detalls:
+
+```go
+_, err := clients.Get(7)
+switch {
+case err == nil:
+	// hi és
+case errors.Is(err, goisam.ErrNotFound):
+	// no hi és
+default:
+	return err
+}
+```
+
+## Els que trobareu cada dia
+
+| Error | Vol dir |
+|---|---|
+| `ErrNotFound` | No hi ha cap registre amb aquesta clau, o `First` no ha trobat res |
+| `ErrDuplicate` | La clau primària o un valor `unique` ja hi són |
+| `ErrBusy` | S'ha esperat massa per escriure |
+| `ErrLocked` | Un altre procés té el fitxer obert |
+
+**Si `ErrBusy` surt sempre al mateix lloc**, gairebé segur que hi falta un
+[`With(tx)`](05-transaccions.md#feu-servir-sempre-with) dins d'un `Update`. Si només
+surt de tant en tant, hi ha algun `Update` molt llarg.
+
+## Errors del programa
+
+Surten de seguida, la primera vegada que s'executa aquell codi:
+
+| Error | Vol dir |
+|---|---|
+| `ErrSchema` | Un tag està mal escrit, o l'estructura no encaixa amb la taula que hi ha |
+| `ErrNoIndex` | `By` amb un índex que no existeix |
+| `ErrKeyType` | Es cerca un valor d'un tipus que no és el del camp |
+| `ErrRow` | El registre no es pot desar, o `Query.Update` n'ha canviat la clau primària |
+| `ErrReadOnly` | S'intenta escriure dins d'un `View` |
+| `ErrTxDone`, `ErrClosed` | Es fa servir una transacció acabada o una base de dades tancada |
+| `ErrNoShared` | `Options.Shared` no és en aquest sistema |
+| `ErrNoTable`, `ErrTableExists`, `ErrIndexExists`, `ErrNoSerial` | Només amb [taules sense estructures](10-taules-dinamiques.md) |
+
+## Límits
+
+| Límit | Valor | Error |
+|---|---|---|
+| Un registre | 16 MB | `ErrValueTooLarge` |
+| Una clau primària, o els camps d'un índex més la clau primària | 1024 bytes | `ErrKeyTooLarge` |
+| El nom d'una taula, camp o índex | 64 bytes | `ErrSchema` |
+| El `serial` més gran | 9.223.372.036.854.775.807 | `ErrSerialFull` |
+
+El de les claus és el que es pot trobar sense voler: si poseu un índex a un camp de
+text, limiteu-ne la llargada abans de desar-lo. Amb pàgines de menys de 4096 bytes,
+el límit és un quart de pàgina.
+
+## Problemes amb el disc
+
+| Error | Vol dir | Què cal fer |
+|---|---|---|
+| `ErrFailed` | El disc ha fallat just en confirmar | Tancar i tornar a obrir |
+| `ErrCorrupt` | El fitxer està malmès | Restaurar una còpia |
+| `ErrTxBroken` | Una operació ha fallat a mitges dins d'una transacció | La transacció es descarta sola |
+
+Quan el disc falla en plena confirmació, no es pot saber si els canvis s'hi han
+desat. En reobrir el fitxer hi trobareu tots els d'aquella transacció o cap, i tots
+els anteriors.
+
+Cada pàgina del fitxer porta un codi de comprovació. Si el disc retorna dades
+equivocades, tindreu `ErrCorrupt` en lloc de dades falses. Per recuperar el que es
+pugui d'un fitxer malmès, proveu `goisam dump` taula per taula.
+
+Següent: [Receptes](09-receptes.md).

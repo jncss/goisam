@@ -44,7 +44,7 @@ Mòdul: `github.com/jncss/goisam`.
 - [x] Camps `Serial` (autoincrementals), amb el comptador al catàleg.
 - [x] API pública al paquet arrel ([goisam.go](goisam.go)): `Open`, `Update`, `View`, `Check`, `Stats`. Exemple a [example_test.go](example_test.go).
 - [x] Eina [cmd/goisam](cmd/goisam/main.go): `check fitxer`, `dump fitxer [taula]` (JSON per línies), `load fitxer [entrada]` i `compact fitxer nou`.
-- [x] Estructures amb tags: `OpenStore[T]`, `Store` i `Query` ([store.go](store.go), [model.go](model.go)). Documentació d'ús al [README.md](README.md).
+- [x] Estructures amb tags: `OpenStore[T]`, `Store` i `Query` ([store.go](store.go), [model.go](model.go)). La guia d'ús és a [docs/](docs/README.md), i el README només n'és la portada.
 
 Pendent: mode compartit a Windows i macOS.
 
@@ -140,4 +140,5 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - Si un test pot quedar-se penjat amb una `WriteTx` oberta, assegura un `Rollback` automàtic amb `t.Cleanup`.
 - Llicència MIT. La CI ([.github/workflows/test.yml](.github/workflows/test.yml)) prova Go 1.23 i l'última versió a Linux, macOS i Windows. En local: `GOTOOLCHAIN=go1.23.0 go test ./...` i `GOARCH=386 go test ./...`.
 - Qualsevol canvi al commit o a la llista de lliures s'ha de passar pel simulador de talls de corrent una bona estona: `GOISAM_STRESS=30s go test -run PowerLoss ./pager`.
+- Si canvia l'API o el comportament, actualitza la guia. [docs/docs_test.go](docs/docs_test.go) compila tots els fragments (amb `Client`, `Factura` i `Linia` predefinits), executa els programes complets, en compara la sortida amb el bloc `text` que els segueix i comprova els enllaços.
 - Dependències: només la llibreria estàndard de Go.
