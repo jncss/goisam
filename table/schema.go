@@ -25,6 +25,13 @@ type Field struct {
 	// Default és el valor que prenen els registres ja existents quan el camp
 	// s'afegeix amb AddField. A Insert s'han de donar sempre tots els valors.
 	Default any
+
+	// Serial fa que el camp sigui autoincremental: en inserir-hi nil pren el
+	// valor següent a l'últim fet servir (el primer és 1). També s'hi pot donar
+	// un valor; si és més gran que l'últim, la numeració continua des d'allà.
+	// Ha de ser Int64, sense Nullable ni Default, n'hi pot haver un per taula i
+	// només es pot definir en crear-la.
+	Serial bool
 }
 
 // KeyField és un camp d'una clau, primària o d'índex.
@@ -59,12 +66,14 @@ type tableMeta struct {
 	Key     []partMeta
 	Root    pager.PageID
 	Indexes []indexMeta
+	Serial  int64 `json:",omitempty"` // últim valor del camp Serial
 }
 
 type fieldMeta struct {
 	Name     string
 	Kind     keyenc.Kind
 	Nullable bool   `json:",omitempty"`
+	Serial   bool   `json:",omitempty"`
 	Default  []byte `json:",omitempty"` // registre d'un sol camp, versió 0
 	Added    uint16
 	Dropped  uint16 `json:",omitempty"`
@@ -99,7 +108,7 @@ func (f fieldMeta) defaultValue() (any, error) {
 }
 
 func newFieldMeta(f Field, version uint16) (fieldMeta, error) {
-	m := fieldMeta{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable, Added: version}
+	m := fieldMeta{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable, Serial: f.Serial, Added: version}
 	if f.Default == nil {
 		return m, nil
 	}
@@ -179,6 +188,10 @@ func (m *tableMeta) validate() error {
 	if m.Version == 0 {
 		return fmt.Errorf("versió 0")
 	}
+	if m.Serial < 0 {
+		return fmt.Errorf("comptador Serial negatiu")
+	}
+	serial := false
 	names := map[string]bool{}
 	for _, f := range m.Fields {
 		if err := checkName("camp", f.Name); err != nil {
@@ -189,6 +202,15 @@ func (m *tableMeta) validate() error {
 		}
 		if f.Added == 0 || f.Added > m.Version || f.Dropped > m.Version || f.Dropped != 0 && f.Dropped <= f.Added {
 			return fmt.Errorf("versions incoherents al camp %q", f.Name)
+		}
+		if f.Serial {
+			if f.Kind != keyenc.Int64 || f.Nullable || f.Default != nil || f.Added != 1 {
+				return fmt.Errorf("el camp Serial %q ha de ser int64, sense Nullable ni Default, i només es pot definir en crear la taula", f.Name)
+			}
+			if serial {
+				return fmt.Errorf("hi ha més d'un camp Serial")
+			}
+			serial = true
 		}
 		def, err := f.defaultValue()
 		if err != nil {
@@ -279,7 +301,7 @@ func (m *tableMeta) def() (Def, error) {
 		if err != nil {
 			return d, err
 		}
-		d.Fields = append(d.Fields, Field{f.Name, f.Kind, f.Nullable, v})
+		d.Fields = append(d.Fields, Field{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable, Default: v, Serial: f.Serial})
 	}
 	key := func(parts []partMeta) (out []KeyField) {
 		for _, p := range parts {

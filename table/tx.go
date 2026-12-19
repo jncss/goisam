@@ -35,6 +35,8 @@ var (
 	ErrRow         = errors.New("table: registre incorrecte")
 	ErrNotFound    = errors.New("table: el registre no existeix")
 	ErrDuplicate   = errors.New("table: valor duplicat")
+	ErrNoSerial    = errors.New("table: la taula no té cap camp Serial")
+	ErrSerialFull  = errors.New("table: s'han exhaurit els valors del camp Serial")
 	ErrTxBroken    = errors.New("table: la transacció ha fallat a mitges i s'ha de descartar")
 )
 
@@ -77,7 +79,7 @@ func (tx *Tx) Commit() error {
 	}
 	err := tx.err
 	for _, t := range tx.tables {
-		if err == nil && t.rootsChanged() {
+		if err == nil && t.changed() {
 			err = t.save()
 		}
 	}
@@ -149,7 +151,7 @@ func (tx *Tx) Table(name string) (*Table, error) {
 }
 
 func (tx *Tx) open(m tableMeta) (*Table, error) {
-	t := &Table{tx: tx, primary: tx.tree(m.Root)}
+	t := &Table{tx: tx, primary: tx.tree(m.Root), serial: m.Serial}
 	for _, im := range m.Indexes {
 		t.indexes = append(t.indexes, &index{tree: tx.tree(im.Root)})
 	}

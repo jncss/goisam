@@ -25,6 +25,7 @@ Mòdul: `github.com/jncss/goisam`.
 | Claus | Acotades a `keyenc.MaxKeySize` = 1024 bytes. Duplicats: s'afegeix la clau primària com a sufix implícit perquè cada entrada sigui única. |
 | Format de registre | Camps fixos primer, després els variables amb taula d'offsets. **Versió d'esquema a la capçalera** de cada registre per a l'evolució d'esquema. El registre inclou també els camps de la clau primària. |
 | `NULL` | Admès als camps `Nullable`. Ordena abans que qualsevol valor (després, si `Desc`). No pot ser a la clau primària, i no compta com a duplicat en un índex únic. |
+| `Serial` | Camp `Int64` autoincremental, un per taula i definit en crear-la. `nil` demana el valor següent; un valor explícit més gran fa avançar el comptador; els esborrats no es reutilitzen; una inserció fallida o un rollback no gasta números. |
 | Evolució d'esquema | Afegir o treure un camp no reescriu cap registre. La definició conserva tots els camps que hi ha hagut, amb les versions on són vàlids. |
 | Nom | `goisam` (paquet i mòdul, minúscules, sense guió). |
 
@@ -37,7 +38,9 @@ Mòdul: `github.com/jncss/goisam`.
 - [x] Checksum CRC32C a totes les pàgines (format de fitxer versió 2).
 - [x] `record/`: codificació de registres amb `NULL` (mapa de bits) i accés directe a cada camp.
 - [x] `table/`: catàleg, taules, índexs secundaris (únics o no) dins la mateixa transacció, evolució d'esquema (`AddField`/`DropField`), cursors per índex i `Tx.Check` de tot el fitxer.
-- [ ] **Següent:** API pública (`Open`, `Update`, `View`, cursors) i eines (`check`, `dump`).
+- [x] Camps `Serial` (autoincrementals), amb el comptador al catàleg.
+- [x] API pública al paquet arrel ([goisam.go](goisam.go)): `Open`, `Update`, `View`, `Check`, `Stats`. Exemple a [example_test.go](example_test.go).
+- [x] Eina [cmd/goisam](cmd/goisam/main.go): `check fitxer` i `dump fitxer [taula]` (JSON per línies).
 
 ## Contracte del pager (cal respectar-lo des del B+tree)
 
@@ -76,6 +79,13 @@ Mòdul: `github.com/jncss/goisam`.
 - `Update` no pot canviar la clau primària: cal `Delete` + `Insert`.
 - Una `Tx` és d'una sola goroutine; per llegir en paral·lel, una `BeginRead` a cadascuna.
 - Si mentre es recorre un índex se'n modifiquen els camps, un registre pot tornar a aparèixer.
+
+## Contracte de l'API pública
+
+- El paquet arrel només hi posa `DB` i `Tx`; `Table`, `Cursor`, `Def`... són àlies dels tipus de `table`. Un error nou que l'usuari hagi de comprovar s'ha de reexportar a `goisam.go`.
+- `goisam.ErrCorrupt` cobreix els errors de corrupció de totes les capes, però només en els errors que tornen `Open`, `Update`, `View` i `Check` (`wrap`). Dins d'una transacció, un `Table.Get` torna encara l'error de la seva capa.
+- Cridar `Update`, `Check`, `Stats` o `Close` des de dins d'un `Update` es bloqueja per sempre.
+- El `dump` és per inspeccionar o exportar; no hi ha cap ordre per tornar-lo a carregar.
 
 ## Convenció de `keyenc`
 

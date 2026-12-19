@@ -62,6 +62,9 @@ func (t *Table) check(visit func(pager.PageID)) error {
 		if !bytes.Equal(pk, c.Key()) {
 			return fmt.Errorf("%w: un registre no correspon a la seva clau primària", ErrCorrupt)
 		}
+		if t.serialPos >= 0 && row[t.serialPos].(int64) > t.serial {
+			return fmt.Errorf("%w: un valor Serial és més gran que el comptador (%d)", ErrCorrupt, t.serial)
+		}
 		for _, ix := range t.indexes {
 			entry, n, err := t.entry(ix, row, pk)
 			if err != nil {

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -326,6 +327,107 @@ func TestSchemaEvolution(t *testing.T) {
 	get(6, int64(6), "Ferran", nil, int64(40), []byte("jpg"), nil)
 }
 
+func TestSerial(t *testing.T) {
+	p, _ := newPager(t, 512)
+	tx := begin(t, p)
+	d := clients()
+	d.Fields[0].Serial = true
+	tb, err := tx.CreateTable(d)
+	must(t, err)
+	if got, err := tb.Def(); err != nil || !reflect.DeepEqual(got, d) {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	insert := func(want int64, row ...any) {
+		t.Helper()
+		if id, err := tb.InsertSerial(row...); err != nil || id != want {
+			t.Fatalf("%d, %v; esperava %d", id, err, want)
+		}
+		if _, err := tb.Get(want); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row := []any{nil, "Anna", nil, "A1"}
+	insert(1, row...)
+	if row[0] != nil {
+		t.Fatal("no s'ha de modificar el slice del cridant")
+	}
+	// Una inserció fallida no gasta cap número.
+	wantErr(t, tb.Insert(nil, "Z", nil, "A1"), ErrDuplicate)
+	insert(2, nil, "Bernat", nil, nil)
+	insert(10, int8(10), "Carla", nil, nil) // explícit: la numeració hi salta
+	insert(5, 5, "David", nil, nil)
+	insert(-3, -3, "Emma", nil, nil)
+	insert(11, nil, "Ferran", nil, nil)
+	must(t, tb.Delete(11))
+	insert(12, nil, "Gemma", nil, nil) // els esborrats no es reutilitzen
+	must(t, tb.Upsert(nil, "Hug", nil, nil))
+	must(t, tb.Upsert(20, "Iris", nil, nil))
+	wantErr(t, tb.Update(nil, "Z", nil, nil), ErrRow)
+	_, err = tb.InsertSerial(nil, "Z")
+	wantErr(t, err, ErrRow)
+	_, err = tb.InsertSerial()
+	wantErr(t, err, ErrRow)
+	// AddIndex desa la taula; la inserció següent modifica l'arrel in-place i
+	// només canvia el comptador.
+	must(t, tb.AddIndex(Index{Name: "nom", Fields: []KeyField{{Name: "nom"}}}))
+	must(t, tb.Delete(20))
+	insert(21, nil, "Jan", nil, nil)
+	must(t, tb.Delete(21))
+	must(t, tx.Check(nil))
+	must(t, tx.Commit())
+
+	tx = begin(t, p)
+	tb = open(t, tx, "clients")
+	insert(22, nil, "Kai", nil, nil)
+	must(t, tx.Rollback())
+	tx = begin(t, p)
+	tb = open(t, tx, "clients")
+	insert(22, nil, "Laia", nil, nil) // el rollback també desfà el comptador
+	insert(math.MaxInt64, math.MaxInt64, "Mar", nil, nil)
+	wantErr(t, tb.Insert(nil, "Z", nil, nil), ErrSerialFull)
+	_, err = tb.InsertSerial(nil, "Z", nil, nil)
+	wantErr(t, err, ErrSerialFull)
+	tb.serial = 3
+	wantErr(t, tx.Check(nil), ErrCorrupt)
+	must(t, tx.Rollback())
+	checkFile(t, p)
+}
+
+func TestSerialDefs(t *testing.T) {
+	p, _ := newPager(t, 512)
+	tx, tb := clientsTable(t, p)
+	_, err := tb.InsertSerial(nil, "Z", nil, nil)
+	wantErr(t, err, ErrNoSerial)
+	wantErr(t, tb.AddField(Field{Name: "n", Kind: keyenc.Int64, Serial: true}), ErrSchema)
+	for name, f := range map[string]Field{
+		"tipus":    {Name: "n", Kind: keyenc.Uint64, Serial: true},
+		"nullable": {Name: "n", Kind: keyenc.Int64, Serial: true, Nullable: true},
+		"default":  {Name: "n", Kind: keyenc.Int64, Serial: true, Default: 1},
+		"dos":      {Name: "n", Kind: keyenc.Int64, Serial: true},
+	} {
+		d := clients()
+		d.Name = "altra"
+		d.Fields[0].Serial = name == "dos"
+		d.Fields = append(d.Fields, f)
+		if _, err := tx.CreateTable(d); !errors.Is(err, ErrSchema) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// També pot ser fora de la clau, i llavors es pot esborrar.
+	d := clients()
+	d.Name = "altra"
+	d.Fields = append(d.Fields, Field{Name: "n", Kind: keyenc.Int64, Serial: true})
+	tb, err = tx.CreateTable(d)
+	must(t, err)
+	if n, err := tb.InsertSerial(7, "Anna", nil, nil, nil); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	must(t, tb.DropField("n"))
+	must(t, tb.Insert(8, "Bernat", nil, nil))
+	must(t, tx.Commit())
+	checkFile(t, p)
+}
+
 func TestSchemaVersionLimit(t *testing.T) {
 	p, _ := newPager(t, 512)
 	_, tb := clientsTable(t, p)
@@ -497,6 +599,7 @@ func TestCorruptCatalog(t *testing.T) {
 		"esborrat": func(m *tableMeta) { m.Fields[1].Dropped = 1 },
 		"default":  func(m *tableMeta) { m.Fields[1].Default = []byte{1} },
 		"part":     func(m *tableMeta) { m.Key = []partMeta{{Field: 50}} },
+		"serial":   func(m *tableMeta) { m.Serial = -1 },
 		"negatiu":  func(m *tableMeta) { m.Key = []partMeta{{Field: -1}} },
 	} {
 		tx := begin(t, p)

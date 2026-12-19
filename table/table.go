@@ -3,6 +3,7 @@ package table
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/jncss/goisam/btree"
@@ -20,12 +21,15 @@ type Table struct {
 	primary *btree.Tree
 	indexes []*index
 	dropped bool
+	serial  int64 // últim valor del camp Serial; meta.Serial és el desat
 
 	// Derivats de meta per setMeta. Les posicions són dins d'un registre.
 	live     []int // posició a meta.Fields de cada camp viu
 	layout   *record.Layout
 	pk       keySpec
 	decoders map[uint16]*decoder
+
+	serialPos int // -1 si no n'hi ha
 }
 
 type index struct {
@@ -66,10 +70,14 @@ type decoder struct {
 func (t *Table) setMeta(m tableMeta) error {
 	t.meta = m
 	t.live = nil
+	t.serialPos = -1
 	pos := make([]int, len(m.Fields)) // posició dins del registre
 	for i, f := range m.Fields {
 		if f.Dropped == 0 {
 			pos[i] = len(t.live)
+			if f.Serial {
+				t.serialPos = pos[i]
+			}
 			t.live = append(t.live, i)
 		}
 	}
@@ -168,8 +176,10 @@ func (t *Table) writable() error {
 	return t.usable()
 }
 
-func (t *Table) rootsChanged() bool {
-	if t.meta.Root != t.primary.Root() {
+// changed indica si cal tornar a desar la definició. El comptador es mira a
+// part: si l'arrel ja era d'aquesta transacció, inserir no la canvia.
+func (t *Table) changed() bool {
+	if t.meta.Root != t.primary.Root() || t.meta.Serial != t.serial {
 		return true
 	}
 	for i, ix := range t.indexes {
@@ -182,7 +192,7 @@ func (t *Table) rootsChanged() bool {
 
 // save escriu la definició, amb les arrels actuals, al catàleg.
 func (t *Table) save() error {
-	t.meta.Root = t.primary.Root()
+	t.meta.Root, t.meta.Serial = t.primary.Root(), t.serial
 	for i, ix := range t.indexes {
 		t.meta.Indexes[i].Root = ix.tree.Root()
 	}
@@ -265,17 +275,60 @@ const (
 // d'un índex únic ja hi són.
 func (t *Table) Insert(row ...any) error { return t.write(row, modeInsert) }
 
+// InsertSerial és com Insert i retorna el valor que ha quedat al camp Serial.
+// Si la taula no en té cap, retorna ErrNoSerial.
+func (t *Table) InsertSerial(row ...any) (int64, error) {
+	if t.serialPos < 0 {
+		return 0, ErrNoSerial
+	}
+	row, err := t.assignSerial(row)
+	if err != nil {
+		return 0, err
+	}
+	if err := t.write(row, modeInsert); err != nil {
+		return 0, err
+	}
+	return serialValue(row[t.serialPos]), nil
+}
+
+// assignSerial retorna row amb el valor següent al camp Serial si hi ha nil. El
+// comptador no avança fins que el registre s'ha escrit.
+func (t *Table) assignSerial(row []any) ([]any, error) {
+	p := t.serialPos
+	if p < 0 || p >= len(row) || row[p] != nil {
+		return row, nil
+	}
+	if t.serial == math.MaxInt64 {
+		return nil, ErrSerialFull
+	}
+	row = slices.Clone(row) // el slice és del cridant
+	row[p] = t.serial + 1
+	return row, nil
+}
+
+// serialValue converteix un valor que ja s'ha comprovat que és Int64.
+func serialValue(v any) int64 {
+	n, _ := keyenc.Int64.Normalize(v)
+	return n.(int64)
+}
+
 // Update substitueix el registre amb la mateixa clau primària, o retorna
 // ErrNotFound. Per canviar la clau primària cal esborrar i inserir.
 func (t *Table) Update(row ...any) error { return t.write(row, modeUpdate) }
 
 // Upsert insereix el registre o substitueix el que tingui la mateixa clau
-// primària.
+// primària. Un nil al camp Serial demana un valor nou, com a Insert.
 func (t *Table) Upsert(row ...any) error { return t.write(row, modeUpsert) }
 
 func (t *Table) write(row []any, mode writeMode) error {
 	if err := t.writable(); err != nil {
 		return err
+	}
+	if mode != modeUpdate {
+		var err error
+		if row, err = t.assignSerial(row); err != nil {
+			return err
+		}
 	}
 	rec, err := t.layout.Append(nil, row)
 	if err != nil {
@@ -345,6 +398,9 @@ func (t *Table) write(row []any, mode writeMode) error {
 		if err := ch.ix.tree.Put(ch.new, nil); err != nil {
 			return t.tx.fail(err)
 		}
+	}
+	if t.serialPos >= 0 {
+		t.serial = max(t.serial, serialValue(row[t.serialPos]))
 	}
 	return nil
 }
