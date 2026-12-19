@@ -76,6 +76,20 @@ q.First()  // el primer, o ErrNotFound
 q.Count()
 ```
 
+Per filtrar o ordenar per qualsevol altra cosa, encara que no tingui índex:
+
+```go
+clients.Where(func(c *Client) bool { return strings.HasPrefix(c.Nom, "A") }).
+	OrderBy(
+		goisam.Desc(func(c *Client) string { return c.Ciutat }),
+		goisam.Asc(func(c *Client) string { return c.Nom })).
+	Limit(10).Slice()
+```
+
+`Where` llegeix tots els registres que no s'hagin descartat amb un índex, i
+`OrderBy` els ha de llegir tots abans de donar el primer. Amb taules grans, és
+millor acotar primer: `clients.By("ciutat").Eq("Girona").Where(...)`.
+
 ## Transaccions
 
 Cada operació és una transacció. Per agrupar-ne diverses:

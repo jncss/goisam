@@ -1,10 +1,12 @@
 package goisam
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"iter"
 	"reflect"
+	"slices"
 )
 
 // Store és una taula vista com una col·lecció d'estructures T.
@@ -324,6 +326,14 @@ func (s *Store[T]) All() iter.Seq2[T, error] { return s.By("").All() }
 // By comença una consulta en l'ordre d'un índex ("" = clau primària).
 func (s *Store[T]) By(index string) Query[T] { return Query[T]{s: s, index: index, limit: -1} }
 
+// Where comença una consulta amb els registres que compleixen f, en l'ordre de
+// la clau primària. Vegeu Query.Where.
+func (s *Store[T]) Where(f func(*T) bool) Query[T] { return s.By("").Where(f) }
+
+// OrderBy comença una consulta amb tots els registres ordenats. Vegeu
+// Query.OrderBy.
+func (s *Store[T]) OrderBy(cmps ...func(a, b *T) int) Query[T] { return s.By("").OrderBy(cmps...) }
+
 // Query és una consulta sobre un índex. Els mètodes que l'afinen en retornen una
 // còpia, i no es llegeix res fins que es crida All, Slice, First o Count:
 //
@@ -336,6 +346,8 @@ type Query[T any] struct {
 	s        *Store[T]
 	index    string
 	from, to *bound
+	where    []func(*T) bool
+	order    []func(a, b *T) int
 	reverse  bool
 	limit    int
 }
@@ -360,13 +372,50 @@ func (q Query[T]) To(vals ...any) Query[T] { q.to = &bound{vals, false}; return 
 // Before tria els registres anteriors a vals.
 func (q Query[T]) Before(vals ...any) Query[T] { q.to = &bound{vals, true}; return q }
 
-// Reverse inverteix el sentit del recorregut; els límits no canvien.
+// Where tria, d'entre els registres de la consulta, els que compleixen f. Si es
+// crida més d'un cop, s'han de complir totes.
+//
+// Serveix per a qualsevol condició, també sobre camps sense índex, però llegeix
+// tots els registres que hi ha entre els límits: si n'hi ha molts, convé acotar
+// primer amb un índex. f no ha de modificar el registre ni la base de dades.
+func (q Query[T]) Where(f func(*T) bool) Query[T] {
+	q.where = append(q.where[:len(q.where):len(q.where)], f)
+	return q
+}
+
+// OrderBy ordena els registres amb cmps, que són com les funcions de
+// slices.SortFunc. Cada una desfà els empats de l'anterior, i els que queden
+// segueixen l'ordre de l'índex. Asc i Desc en fan a partir d'un camp:
+//
+//	clients.OrderBy(
+//		goisam.Desc(func(c *Client) int { return c.Edat }),
+//		goisam.Asc(func(c *Client) string { return c.Nom }))
+//
+// Substitueix l'ordre que hi hagués. Abans de donar el primer registre els ha de
+// llegir tots i tenir-los en memòria; amb Limit(n), només uns 2n. Si hi ha un
+// índex amb l'ordre que cal, By no té cap d'aquests costos.
+func (q Query[T]) OrderBy(cmps ...func(a, b *T) int) Query[T] { q.order = cmps; return q }
+
+// Asc compara dos registres pel valor que en treu key, de petit a gran.
+func Asc[T any, K cmp.Ordered](key func(*T) K) func(a, b *T) int {
+	return func(a, b *T) int { return cmp.Compare(key(a), key(b)) }
+}
+
+// Desc compara dos registres pel valor que en treu key, de gran a petit.
+func Desc[T any, K cmp.Ordered](key func(*T) K) func(a, b *T) int {
+	return func(a, b *T) int { return cmp.Compare(key(b), key(a)) }
+}
+
+// Reverse inverteix l'ordre dels resultats, sigui el de l'índex o el d'OrderBy.
+// Els límits From, To, etc. no canvien.
 func (q Query[T]) Reverse() Query[T] { q.reverse = !q.reverse; return q }
 
-// Limit retorna com a màxim n registres.
+// Limit retorna com a màxim n registres, els primers després de filtrar i
+// ordenar.
 func (q Query[T]) Limit(n int) Query[T] { q.limit = max(n, 0); return q }
 
-// each crida f amb el cursor a cada registre fins que retorna false.
+// each crida f amb el cursor a cada registre entre els límits fins que retorna
+// false. No mira Where, OrderBy ni Limit.
 func (q Query[T]) each(f func(t *Table, c *Cursor) (bool, error)) error {
 	bounds := [2]*bound{q.from, q.to}
 	for i, b := range bounds {
@@ -399,7 +448,7 @@ func (q Query[T]) each(f func(t *Table, c *Cursor) (bool, error)) error {
 		default:
 			ok = closed(start.vals...)
 		}
-		for n := 0; ok && n != q.limit; n++ {
+		for ok {
 			if end != nil {
 				d, err := c.Compare(end.vals...)
 				if err != nil {
@@ -418,22 +467,88 @@ func (q Query[T]) each(f func(t *Table, c *Cursor) (bool, error)) error {
 	})
 }
 
+// scan crida f amb cada registre que compleix Where, fins al límit o fins que f
+// retorna false. No mira OrderBy.
+func (q Query[T]) scan(f func(*T) bool) error {
+	if q.limit == 0 {
+		return q.each(func(*Table, *Cursor) (bool, error) { return false, nil }) // només els errors
+	}
+	n := 0
+	return q.each(func(t *Table, c *Cursor) (bool, error) {
+		row, err := c.Row()
+		if err != nil {
+			return false, err
+		}
+		rec := new(T)
+		if err := q.s.m.toStruct(t, row, reflect.ValueOf(rec).Elem()); err != nil {
+			return false, err
+		}
+		for _, ok := range q.where {
+			if !ok(rec) {
+				return true, nil
+			}
+		}
+		n++
+		return f(rec) && n != q.limit, nil
+	})
+}
+
+// sorted llegeix els registres i els retorna en l'ordre d'OrderBy.
+func (q Query[T]) sorted() ([]*T, error) {
+	// En sentit invers el recorregut ja és al revés, i per tant els empats també.
+	compare := func(a, b *T) int {
+		for _, f := range q.order {
+			if d := f(a, b); d != 0 {
+				if q.reverse {
+					return -d
+				}
+				return d
+			}
+		}
+		return 0
+	}
+	var recs []*T
+	limit := q.limit
+	trim := func() {
+		slices.SortStableFunc(recs, compare)
+		if limit >= 0 && len(recs) > limit {
+			clear(recs[limit:]) // perquè es puguin alliberar
+			recs = recs[:limit]
+		}
+	}
+	if limit != 0 {
+		q.limit = -1 // cal veure'ls tots per saber quins són els primers
+	}
+	err := q.scan(func(rec *T) bool {
+		recs = append(recs, rec)
+		// Els que ja queden fora del límit es van llençant.
+		if limit > 0 && len(recs) >= 64 && len(recs)/2 >= limit {
+			trim()
+		}
+		return true
+	})
+	trim()
+	return recs, err
+}
+
 // All recorre els registres de la consulta. Si hi ha un error, el dona a l'última
 // volta. Fora d'una transacció, el recorregut veu les dades tal com eren en
 // començar, i dins del bucle es pot modificar el Store.
 func (q Query[T]) All() iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
-		err := q.each(func(t *Table, c *Cursor) (bool, error) {
-			var rec T
-			row, err := c.Row()
-			if err == nil {
-				err = q.s.m.toStruct(t, row, reflect.ValueOf(&rec).Elem())
+		var err error
+		if len(q.order) == 0 {
+			err = q.scan(func(rec *T) bool { return yield(*rec, nil) })
+		} else {
+			var recs []*T
+			if recs, err = q.sorted(); err == nil {
+				for _, rec := range recs {
+					if !yield(*rec, nil) {
+						return
+					}
+				}
 			}
-			if err != nil {
-				return false, err
-			}
-			return yield(rec, nil), nil
-		})
+		}
 		if err != nil {
 			var zero T
 			yield(zero, err)
@@ -455,6 +570,9 @@ func (q Query[T]) Slice() ([]T, error) {
 
 // First retorna el primer registre de la consulta, o ErrNotFound.
 func (q Query[T]) First() (T, error) {
+	if q.limit != 0 {
+		q.limit = 1 // amb OrderBy, així no cal guardar els altres
+	}
 	for rec, err := range q.All() {
 		return rec, err
 	}
@@ -462,9 +580,19 @@ func (q Query[T]) First() (T, error) {
 	return zero, ErrNotFound
 }
 
-// Count compta els registres de la consulta sense llegir-los.
+// Count compta els registres de la consulta. Només els llegeix si hi ha Where.
 func (q Query[T]) Count() (int, error) {
 	n := 0
-	err := q.each(func(*Table, *Cursor) (bool, error) { n++; return true, nil })
+	if len(q.where) > 0 {
+		err := q.scan(func(*T) bool { n++; return true })
+		return n, err
+	}
+	err := q.each(func(*Table, *Cursor) (bool, error) {
+		if n == q.limit {
+			return false, nil
+		}
+		n++
+		return true, nil
+	})
 	return n, err
 }

@@ -108,6 +108,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - Els camps es relacionen per nom amb `Table.Columns()` a cada operació, perquè l'esquema pot canviar amb el `Store` obert.
 - `time.Time` es desa com a `Int64` en **microsegons** (en nanosegons el valor zero no hi cabria) i es llegeix en UTC.
 - Un serial a zero vol dir "assigna'n un" a `Insert`/`Upsert`, i "conserva el que hi ha" si és fora de la clau i el registre ja existeix.
+- `Query` és immutable: cada mètode en retorna una còpia (compte amb compartir `where`). Primer s'apliquen els límits de l'índex, després `Where`, `OrderBy` (estable) i al final `Limit`; `Reverse` inverteix el resultat sencer, empats inclosos. Amb `OrderBy`, `All` ja ha tancat la seva transacció quan dona el primer registre.
 - Cada mètode obre la seva transacció, tret que el `Store` vingui de `With(tx)`.
 
 ## Contracte de l'API pública
