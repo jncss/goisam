@@ -45,7 +45,7 @@ n, err := clients.Where(func(c *Client) bool { return c.NIF == nil }).Delete()
 - **Resistent als talls**: si el programa mor o se'n va la llum, hi ha tot el que
   s'havia confirmat. Es prova amb un simulador de talls de corrent.
 - **Diversos processos** alhora sobre el mateix fitxer (només a Linux).
-- **Còpies de seguretat** amb la base de dades en ús.
+- **Còpies de seguretat** comprovades, amb la base de dades en ús.
 
 ## Documentació
 
@@ -62,7 +62,7 @@ go get github.com/jncss/goisam
 ```
 
 Cal Go 1.23 o posterior. També hi ha una [eina](docs/07-fitxer.md#leina-goisam) per
-comprovar, exportar, importar i compactar fitxers:
+comprovar, exportar, importar, compactar i copiar fitxers:
 
 ```
 go install github.com/jncss/goisam/cmd/goisam@latest

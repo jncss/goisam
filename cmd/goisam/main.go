@@ -4,16 +4,19 @@
 //	goisam dump fitxer [taula]    bolca les taules en JSON, un objecte per línia
 //	goisam load fitxer [entrada]  carrega el que ha escrit dump
 //	goisam compact fitxer nou     copia el fitxer a un de nou sense espai lliure
+//	goisam backup fitxer carpeta [n]  en fa una còpia de seguretat a la carpeta
 package main
 
 import (
 	"bufio"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
+	"strconv"
 	"unicode/utf8"
 
 	"github.com/jncss/goisam"
@@ -25,6 +28,8 @@ const usage = `Ús:
   goisam dump fitxer [taula]    bolca les taules en JSON, un objecte per línia
   goisam load fitxer [entrada]  carrega el que ha escrit dump
   goisam compact fitxer nou     copia el fitxer a un de nou sense espai lliure
+  goisam backup fitxer carpeta [n]
+                                en fa una còpia de seguretat a la carpeta
 
 dump escriu, per a cada taula, una línia {"taula": ..., "definicio": ...} i
 després una línia per registre. Els camps bytes van en base64. Els textos que no
@@ -37,6 +42,10 @@ Un camp que no surt en un registre queda a NULL o, si és serial, pren el valor
 següent.
 
 compact no toca el fitxer original, i comprova el nou abans d'acabar.
+
+backup posa la data al nom de la còpia i la comprova. La carpeta ha d'existir. Amb
+n, conserva les n còpies més noves d'aquest fitxer i esborra les altres. Si un
+programa té el fitxer obert, només es pot fer si l'obre en mode compartit.
 `
 
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
@@ -51,6 +60,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		f = func(db *goisam.DB) error { return dump(db, out, args[2:]) }
 	case len(args) == 3 && args[0] == "compact":
 		f = func(db *goisam.DB) error { return compact(db, out, args[2]) }
+	case (len(args) == 3 || len(args) == 4) && args[0] == "backup":
+		keep := 0
+		if len(args) == 4 {
+			var err error
+			if keep, err = strconv.Atoi(args[3]); err != nil || keep < 1 {
+				fmt.Fprintf(stderr, "goisam: %q no és un nombre de còpies vàlid\n", args[3])
+				return 2
+			}
+		}
+		f = func(db *goisam.DB) error { return backup(db, out, args[2], keep) }
 	case (len(args) == 2 || len(args) == 3) && args[0] == "load":
 		if err := runLoad(args[1:], stdin, stdout); err != nil {
 			fmt.Fprintln(stderr, "goisam:", err)
@@ -71,6 +90,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "goisam:", err)
+		if args[0] == "backup" && errors.Is(err, goisam.ErrLocked) {
+			fmt.Fprintln(stderr, "Per fer còpies amb el programa en marxa, ha d'obrir el fitxer amb Options.Shared, o cridar ell mateix DB.Backup.")
+		}
 		return 1
 	}
 	return 0
@@ -93,6 +115,14 @@ func runLoad(args []string, in io.Reader, out io.Writer) error {
 		in = f
 	}
 	return load(args[0], in, out)
+}
+
+func backup(db *goisam.DB, out io.Writer, dir string, keep int) error {
+	path, err := db.Backup(dir, keep)
+	if path != "" {
+		fmt.Fprintln(out, "correcte:", path)
+	}
+	return err
 }
 
 func compact(db *goisam.DB, out io.Writer, path string) error {

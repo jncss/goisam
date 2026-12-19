@@ -11,6 +11,9 @@ I obriu <http://127.0.0.1:8080>. Les dades queden a `botiga.db`; amb `-db` i `-a
 es canvien el fitxer i l'adreça. No té usuaris ni contrasenyes: no el poseu a
 internet tal com és.
 
+Amb `-copies carpeta` en fa una còpia de seguretat en engegar i una cada dia. La
+carpeta ha d'existir.
+
 | Fitxer | Què hi ha |
 |---|---|
 | [botiga.go](botiga.go) | Les taules i les regles. No sap res de la web |
@@ -30,4 +33,5 @@ internet tal com és.
 | No esborrar un client que té factures | `ref` i `ErrInUse` | `clientEsborrar` |
 | Esborrar les línies amb la factura | `ref=factures:cascade` | `Linia` |
 | Les factures d'un client, de més nova a més antiga | Un índex de dos camps | `client_data` |
+| Fer còpies de seguretat amb la web en marxa | `Backup` | `ferCopies` |
 | Passar pàgines | `After` amb la data i l'ID | `UltimesFactures` |

@@ -177,7 +177,8 @@ func (o *Options) pager() *pager.Options {
 
 // DB és un fitxer obert. El poden fer servir diverses goroutines alhora.
 type DB struct {
-	p *pager.Pager
+	p    *pager.Pager
+	path string // com es va donar a Open
 
 	// updater és la goroutine que és dins d'un Update, o 0. Només serveix per
 	// avisar de seguida d'un error que, si no, s'hauria d'esperar o no es veuria.
@@ -200,7 +201,7 @@ func Open(path string, opts *Options) (*DB, error) {
 	if err != nil {
 		return nil, wrap(err)
 	}
-	return &DB{p: p}, nil
+	return &DB{p: p, path: path}, nil
 }
 
 // Close tanca el fitxer. Espera que acabi l'Update en curs; si triga massa

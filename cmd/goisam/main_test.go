@@ -160,7 +160,7 @@ func TestToolOnSharedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, args := range [][]string{{"check", path}, {"dump", path}, {"compact", path, path + "2"}} {
+	for _, args := range [][]string{{"check", path}, {"dump", path}, {"compact", path, path + "2"}, {"backup", path, t.TempDir()}} {
 		if code, _, errOut := exec(args...); code != 0 {
 			t.Fatalf("%v: %s", args, errOut)
 		}
@@ -179,5 +179,50 @@ func TestUsage(t *testing.T) {
 		if code, _, errOut := exec(args...); code != 2 || errOut != usage {
 			t.Fatal(args, code)
 		}
+	}
+}
+
+func TestBackup(t *testing.T) {
+	path, dir := makeFile(t), t.TempDir()
+	for range 3 {
+		code, out, errOut := exec("backup", path, dir, "2")
+		name := strings.TrimSpace(strings.TrimPrefix(out, "correcte:"))
+		if code != 0 || errOut != "" || filepath.Dir(name) != dir {
+			t.Fatalf("%d\n%s\n%s", code, out, errOut)
+		}
+		_, a, _ := exec("dump", path)
+		if _, b, _ := exec("dump", name); a != b {
+			t.Fatalf("%s\n%s", a, b)
+		}
+	}
+	if es, err := os.ReadDir(dir); err != nil || len(es) != 2 {
+		t.Fatal(es, err)
+	}
+	if code, _, _ := exec("backup", path, dir); code != 0 { // sense n, no n'esborra cap
+		t.Fatal(code)
+	}
+	if es, _ := os.ReadDir(dir); len(es) != 3 {
+		t.Fatal(es)
+	}
+	for _, n := range []string{"0", "-1", "x"} {
+		if code, _, _ := exec("backup", path, dir, n); code != 2 {
+			t.Fatal(n, code)
+		}
+	}
+	if code, out, errOut := exec("backup", path, filepath.Join(dir, "no")); code != 1 || out != "" || errOut == "" {
+		t.Fatal(code, out, errOut)
+	}
+
+	db, err := goisam.Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if again, err := goisam.Open(path, nil); err == nil {
+		again.Close()
+		t.Skip("aquest sistema no bloqueja els fitxers")
+	}
+	if code, _, errOut := exec("backup", path, dir); code != 1 || !strings.Contains(errOut, "Options.Shared") {
+		t.Fatal(code, errOut)
 	}
 }

@@ -63,19 +63,47 @@ continuen des de l'últim commit.
 ## Còpies de seguretat
 
 ```go
-nom := time.Now().Format("copia-2006-01-02.db")
-if err := db.CopyTo(nom); err != nil {
+nom, err := db.Backup("copies", 30)
+if err != nil {
 	return err
 }
+fmt.Println("còpia feta:", nom) // copies/dades-20261231-235959Z.db
 ```
 
-`CopyTo` fa una còpia del moment en què es crida, i no atura les escriptures. No
-sobreescriu mai cap fitxer. La còpia és una base de dades normal, que es pot obrir.
+`Backup` fa una còpia a la carpeta, **la comprova sencera** i deixa només les 30 més
+noves. Amb un 0 no n'esborra cap. No atura les escriptures, i la còpia és del moment
+en què es crida. Amb un fitxer de 2 GB triga entre un i dos minuts.
+
+- La carpeta ha d'existir. No la crea perquè, si fos en un disc que no està muntat, les
+  còpies anirien a parar a un altre lloc sense avisar.
+- La data del nom és en UTC.
+- Si la còpia falla, no en queda res i les antigues no es toquen. Si l'error és
+  `ErrCorrupt`, segurament el que està malmès és l'original: no n'esborreu cap còpia.
+- Només esborra fitxers amb el nom d'aquesta base de dades. Si en teniu dues que es
+  diuen igual, poseu-les en carpetes diferents.
+- Una còpia al mateix disc no serveix de res si s'espatlla el disc.
+
+Per fer-ne una cada dia, l'[exemple de la botiga](../examples/botiga/main.go) ho fa amb
+la funció `ferCopies`. També hi ha l'ordre `goisam backup dades.db copies 30`, per
+posar-la al `cron`, però **si el programa és en marxa només funciona si obre el fitxer
+amb `Shared`**.
+
+`db.CopyTo(nom)` fa només la còpia, amb el nom que vulgueu i sense comprovar-la. No
+sobreescriu mai cap fitxer.
 
 **No copieu el fitxer amb `cp` mentre un programa hi escriu**: la còpia podria sortir
 barrejada.
 
-Per restaurar una còpia, atureu el programa i poseu-la al lloc del fitxer.
+### Restaurar
+
+Una còpia és una base de dades normal, que es pot obrir i consultar. Per tornar-hi,
+atureu tots els programes que facin servir el fitxer i, llavors:
+
+```
+mv dades.db dades-espatllada.db
+cp copies/dades-20261231-235959Z.db dades.db
+goisam check dades.db
+```
 
 ## Espai
 
@@ -96,6 +124,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam dump dades.db clients` | Només una taula |
 | `goisam load nou.db dades.json` | Carrega el que ha escrit `dump` |
 | `goisam compact dades.db nou.db` | En fa una còpia sense espai lliure |
+| `goisam backup dades.db copies 30` | En fa una [còpia de seguretat](#còpies-de-seguretat) i conserva les 30 més noves |
 
 `load` crea el fitxer i les taules que faltin. Si una taula ja hi és, ha de tenir la
 mateixa definició, i s'hi afegeixen els registres. Si hi ha cap error, diu a quina

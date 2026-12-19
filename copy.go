@@ -18,7 +18,11 @@ import (
 // compta com un View. path no ha d'existir (os.ErrExist). Les dades s'escriuen
 // primer a path + ".tmp", i path només apareix quan la còpia és completa i al
 // disc.
-func (db *DB) CopyTo(path string) (err error) {
+func (db *DB) CopyTo(path string) error { return db.copyTo(path, nil) }
+
+// copyTo és CopyTo. Si check no és nil, la crida amb el fitxer temporal acabat, i la
+// còpia només es conserva si no retorna cap error.
+func (db *DB) copyTo(path string, check func(tmp string) error) (err error) {
 	if _, err := os.Lstat(path); err == nil {
 		return &fs.PathError{Op: "copy", Path: path, Err: os.ErrExist}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -41,13 +45,15 @@ func (db *DB) CopyTo(path string) (err error) {
 	if err != nil {
 		return err
 	}
-	// Els permisos de l'original poden ser de només lectura. El fitxer ja és
-	// obert, i se li poden posar ara.
-	if err = os.Chmod(tmp, mode); err == nil {
-		err = table.Copy(tx, p)
-	}
+	err = table.Copy(tx, p)
 	if e := p.Close(); err == nil {
 		err = e
+	}
+	if err == nil && check != nil {
+		err = check(tmp)
+	}
+	if err == nil {
+		err = os.Chmod(tmp, mode) // al final: poden ser de només lectura
 	}
 	if err == nil {
 		err = os.Rename(tmp, path)

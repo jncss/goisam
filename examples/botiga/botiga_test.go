@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -186,5 +187,30 @@ func TestDiners(t *testing.T) {
 		if got := euros(in); got != want {
 			t.Errorf("euros(%d) = %q", in, got)
 		}
+	}
+}
+
+func TestFerCopies(t *testing.T) {
+	db, err := goisam.Open(filepath.Join(t.TempDir(), "botiga.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	carpeta := t.TempDir()
+	ctx, atura := context.WithCancel(context.Background())
+	acabat := make(chan struct{})
+	go func() {
+		defer close(acabat)
+		ferCopies(ctx, db, carpeta, 10*time.Millisecond)
+	}()
+	fetes := 0
+	for limit := time.Now().Add(20 * time.Second); fetes < 3 && time.Now().Before(limit); time.Sleep(5 * time.Millisecond) {
+		noms, _ := filepath.Glob(filepath.Join(carpeta, "botiga-*.db"))
+		fetes = len(noms)
+	}
+	atura()
+	<-acabat
+	if fetes < 3 {
+		t.Fatalf("només ha fet %d còpies", fetes)
 	}
 }
