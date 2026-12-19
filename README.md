@@ -93,10 +93,31 @@ de 30 segons; es canvia amb `Options.BusyTimeout`). Llegir-hi sense fer-ho no ve
 els canvis encara no confirmats.
 
 Hi ha un sol escriptor alhora i tants lectors com calgui (`db.View`), que no es
-bloquegen entre ells. Només un procés pot tenir el fitxer obert.
+bloquegen entre ells.
 
 Un `db.View` llarg reté l'espai que alliberen les escriptures mentre dura: el
 fitxer creix i els commits s'alenteixen. Convé que siguin curts.
+
+## Diversos processos
+
+Normalment només un procés pot tenir el fitxer obert, i els altres reben
+`ErrLocked`. Perquè el comparteixin, tots l'han d'obrir amb `Shared`:
+
+```go
+db, err := goisam.Open("dades.db", &goisam.Options{Shared: true})
+```
+
+Tot funciona igual que dins d'un sol procés: un escriptor alhora entre tots, i
+lectors que no bloquegen ningú. Si un procés mor a mitja escriptura, els altres
+continuen des de l'últim commit. Cal tenir en compte que:
+
+- De moment només és a Linux; a la resta dona `ErrNoShared`.
+- Tots els processos han de ser a la mateixa màquina. No serveix per a discos de
+  xarxa.
+- Crea un fitxer `dades.db-readers`. **No l'esborreu mentre algun procés tingui
+  la base de dades oberta.**
+- Cada transacció costa uns microsegons més. Per fer moltes lectures seguides,
+  val la pena agrupar-les en un `View`.
 
 ## Velocitat
 

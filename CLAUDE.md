@@ -5,8 +5,8 @@ Mòdul: `github.com/jncss/goisam`.
 
 ## Objectius
 
-- Motor **embegut en un sol procés** (com bbolt / SQLite). Un fitxer bloqueja l'altre
-  procés amb `flock` (`pager.ErrLocked`).
+- Motor **embegut** (com bbolt / SQLite). Per defecte, el fitxer és d'un sol procés (`flock`,
+  `pager.ErrLocked`); amb `Options.Shared`, de diversos de la mateixa màquina.
 - **Un sol fitxer** amb dades i índexs dins el mateix espai de pàgines.
 - **Registres de mida variable**, amb esquema opcional de camps tipats.
 - API amb **cursors explícits** (sense l'estat ocult de "registre actual").
@@ -37,15 +37,16 @@ Mòdul: `github.com/jncss/goisam`.
 - [x] `pager/`: fitxer de pàgines, 2 meta-pages alternades (`txid%2`) amb CRC32C, llista de lliures persistent amb checksum, transaccions `ReadTx`/`WriteTx`, cache LRU, `flock`.
 - [x] `btree/`: B+tree COW sobre `WriteTx`/`ReadTx` (slotted pages, `Get/Put/Delete`, splits, fusions, cursor `First/Last/Seek/SeekLT/Next/Prev`, `Check` d'invariants).
 - [x] Overflow per a valors grans ([btree/overflow.go](btree/overflow.go)), fins a 16 MB (`MaxValue`).
-- [x] Checksum CRC32C a totes les pàgines (format de fitxer versió 2).
+- [x] Checksum CRC32C a totes les pàgines (format de fitxer versió 3).
 - [x] `record/`: codificació de registres amb `NULL` (mapa de bits) i accés directe a cada camp.
 - [x] `table/`: catàleg, taules, índexs secundaris (únics o no) dins la mateixa transacció, evolució d'esquema (`AddField`/`DropField`), cursors per índex i `Tx.Check` de tot el fitxer.
+- [x] Mode compartit entre processos, només a Linux ([pager/shared.go](pager/shared.go)), provat matant processos a l'atzar.
 - [x] Camps `Serial` (autoincrementals), amb el comptador al catàleg.
 - [x] API pública al paquet arrel ([goisam.go](goisam.go)): `Open`, `Update`, `View`, `Check`, `Stats`. Exemple a [example_test.go](example_test.go).
 - [x] Eina [cmd/goisam](cmd/goisam/main.go): `check fitxer`, `dump fitxer [taula]` (JSON per línies), `load fitxer [entrada]` i `compact fitxer nou`.
 - [x] Estructures amb tags: `OpenStore[T]`, `Store` i `Query` ([store.go](store.go), [model.go](model.go)). Documentació d'ús al [README.md](README.md).
 
-Cap pas pendent decidit.
+Pendent: mode compartit a Windows i macOS.
 
 ## Contracte del pager (cal respectar-lo des del B+tree)
 
@@ -54,13 +55,25 @@ Cap pas pendent decidit.
 - `ReadTx.Read` retorna un `[]byte` **immutable** compartit amb la cache: no el modifiquis.
 - Els buffers de `WriteTx.Alloc` es poden modificar fins al `Commit`; després són immutables.
 - Només una pàgina amb `WriteTx.IsDirty(id)` es pot modificar in-place; la resta s'ha de copiar.
-- Una pàgina alliberada per la transacció T només es reutilitza quan cap lector amb txid < T és viu. Excepció: la cadena de la llista de lliures antiga (`oldFreelist`), que cap lector llegeix, es reutilitza a la transacció següent; si esperés els lectors, el fitxer creixeria exponencialment.
+- Una pàgina alliberada per la transacció T només es reutilitza quan cap lector amb txid < T és viu. Excepció: la cadena de la llista de lliures antiga (clau `reusable` de `pending`), que cap lector llegeix, es reutilitza a la transacció següent; si esperés els lectors, el fitxer creixeria exponencialment.
 - Cada commit reescriu tota la llista de lliures: el cost és proporcional a les pàgines lliures o pendents (uns 0,5 ms amb 50.000). No s'ha d'ordenar al commit; ho fa `loadFreelist`.
 - Amb una `WriteTx` oberta, `BeginWrite()` i `Close()` esperen com a màxim `BusyTimeout` i llavors donen `ErrBusy` (al pager, 0 = sense límit). `Stats()` no espera mai: dona els comptadors publicats per l'últim escriptor, coherents amb `TxID`.
 - Si `fsync` falla, el pager queda en `ErrFailed` i s'ha de tancar i reobrir.
 - Els **primers 4 bytes** de cada pàgina (`PageHeader`) són del pager: hi posa el checksum al `Commit`. La capa superior no els ha de fer servir.
 - Una pàgina amb checksum incorrecte dona `pager.ErrCorrupt` en llegir-la.
 - A Windows no hi ha bloqueig de fitxer (`lock_other.go` és un stub).
+
+## Mode compartit (`Options.Shared`)
+
+El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'ha de trencar:
+
+- L'estat en memòria (`meta`, `free`, `pending`, `flPages`, cache) pot ser vell. `refresh` posa al dia la meta i buida la cache; `free`/`pending`/`flPages` només valen amb el torn d'escriptura i si `flTxID == meta.TxID`.
+- Cada tram de la llista de lliures porta el txid que el va alliberar: un altre procés ha de saber què pot reutilitzar.
+- Llegir la meta i apuntar-se (lector), i mirar qui hi ha apuntat (escriptor), es fa amb la taula de lectors bloquejada. Sense això, un escriptor podria reciclar pàgines d'un lector que tot just comença.
+- El torn d'escriptura té una cua (`queueLock`): sense, un procés que no para d'escriure deixa els altres esperant segons.
+- Abans de reutilitzar res, `commit` fa un `fsync` si no consta que la meta actual sigui al disc (`durable`): la pot haver escrit un procés que va morir abans del seu. Això no ho cobreix cap test.
+- Bloquejos OFD (per `Open`, no per procés): dos `Open` del mateix procés serveixen per provar-ho. Prova llarga: `GOISAM_STRESS=60s go test -run SharedProcesses .`
+- `cmd/goisam` obre en mode compartit si hi ha el fitxer `-readers`.
 
 ## Contracte del B+tree (cal respectar-lo des de les capes superiors)
 

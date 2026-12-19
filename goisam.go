@@ -29,10 +29,12 @@
 // Update no pot funcionar, perquè s'esperarien a ells mateixos: retornen ErrBusy
 // quan passa Options.BusyTimeout.
 //
-// # Procés únic
+// # Diversos processos
 //
-// Només un procés pot tenir el fitxer obert; els altres reben ErrLocked. (A
-// Windows encara no es comprova.)
+// Normalment només un procés pot tenir el fitxer obert, i els altres reben
+// ErrLocked. (A Windows encara no es comprova.) Amb Options.Shared el poden
+// tenir obert tots els que també ho demanin, amb les mateixes regles que dins
+// d'un sol procés: un Update alhora, i tants View com calgui.
 package goisam
 
 import (
@@ -88,6 +90,7 @@ var (
 	ErrKeyTooLarge   = btree.ErrKeyTooLarge
 	ErrValueTooLarge = btree.ErrValueTooLarge
 	ErrLocked        = pager.ErrLocked
+	ErrNoShared      = pager.ErrNoShared
 	ErrClosed        = pager.ErrClosed
 	ErrTxDone        = pager.ErrTxDone
 	ErrFailed        = pager.ErrFailed
@@ -124,6 +127,13 @@ type Options struct {
 	// l'Update en curs abans de retornar ErrBusy (0 = DefaultBusyTimeout,
 	// negatiu = sense límit). Convé apujar-lo si hi ha Updates molt llargs.
 	BusyTimeout time.Duration
+
+	// Shared permet que altres processos de la mateixa màquina tinguin el
+	// fitxer obert alhora, si també el demanen. Crea un fitxer auxiliar amb el
+	// nom acabat en "-readers", que no s'ha d'esborrar mentre algú el tingui
+	// obert. No serveix en discos de xarxa. Ara només és a Linux; a la resta,
+	// Open retorna ErrNoShared.
+	Shared bool
 }
 
 // pager tradueix les opcions a les del pager.
@@ -134,7 +144,7 @@ func (o *Options) pager() *pager.Options {
 	}
 	return &pager.Options{
 		PageSize: o.PageSize, CachePages: o.CachePages, NoSync: o.NoSync,
-		FileMode: o.FileMode, BusyTimeout: busy,
+		FileMode: o.FileMode, BusyTimeout: busy, Shared: o.Shared,
 	}
 }
 

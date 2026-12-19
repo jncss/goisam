@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jncss/goisam"
+	"github.com/jncss/goisam/pager"
 )
 
 const usage = `Ús:
@@ -60,7 +61,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
-	db, err := goisam.Open(args[1], &goisam.Options{MustExist: true})
+	db, err := open(args[1], true)
 	if err == nil {
 		err = f(db)
 		if e := out.Flush(); err == nil {
@@ -73,6 +74,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// open obre el fitxer. Si algun programa el fa servir en mode compartit, hi ha el
+// fitxer de lectors i s'obre igual, per no destorbar-lo.
+func open(path string, mustExist bool) (*goisam.DB, error) {
+	_, err := os.Stat(path + pager.ReadersSuffix)
+	return goisam.Open(path, &goisam.Options{MustExist: mustExist, Shared: err == nil})
 }
 
 func runLoad(args []string, in io.Reader, out io.Writer) error {

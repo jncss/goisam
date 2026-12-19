@@ -149,6 +149,24 @@ func TestCompactChecksTheCopy(t *testing.T) {
 	}
 }
 
+// L'eina ha de poder obrir un fitxer que un programa té en mode compartit.
+func TestToolOnSharedFile(t *testing.T) {
+	path := makeFile(t)
+	db, err := goisam.Open(path, &goisam.Options{Shared: true})
+	if errors.Is(err, goisam.ErrNoShared) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, args := range [][]string{{"check", path}, {"dump", path}, {"compact", path, path + "2"}} {
+		if code, _, errOut := exec(args...); code != 0 {
+			t.Fatalf("%v: %s", args, errOut)
+		}
+	}
+}
+
 func TestUsage(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "no")
 	if code, _, _ := exec("check", missing); code != 1 {

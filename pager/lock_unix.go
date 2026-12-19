@@ -8,11 +8,15 @@ import (
 	"syscall"
 )
 
-// lockFile agafa un lock exclusiu (flock) per evitar que dos processos (o
-// dos Open del mateix procés) escriguin alhora al mateix fitxer.
-func lockFile(f *os.File) error {
+// lockFile agafa un flock per evitar que dos processos (o dos Open del mateix
+// procés) obrin alhora el mateix fitxer, tret que tots ho facin amb Shared.
+func lockFile(f *os.File, shared bool) error {
+	how := syscall.LOCK_EX
+	if shared {
+		how = syscall.LOCK_SH
+	}
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB)
 		switch {
 		case err == nil:
 			return nil

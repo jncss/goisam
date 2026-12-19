@@ -26,7 +26,7 @@ func TestLongReaderGrowsLinearly(t *testing.T) {
 	first = bytes.Clone(first)
 	firstRoot := root
 
-	limit := uint64(MetaPages + 2 + commits + 2*(commits/p.flCapacity()+2))
+	limit := uint64(MetaPages + 2 + commits + 2*(3*commits/p.flCapacity()+2)) // 3 paraules per tram
 	for i := range commits {
 		prev := root
 		tx := mustBegin(t, p)

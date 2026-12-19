@@ -20,7 +20,10 @@
 //	24  root      u64   pàgina arrel de la capa superior (0 = buit)
 //	32  freelist  u64   primera pàgina de la cadena de lliures (0 = cap)
 //	40  numPages  u64   pàgines existents: [0, numPages)
-//	48  crc32c    u32   dels bytes [0,48)
+//	48  free      u64   pàgines lliures, només informatiu
+//	56  pending   u64   pàgines alliberades que pot veure algun lector, ídem
+//	64  flPages   u64   pàgines de la llista de lliures, ídem
+//	72  crc32c    u32   dels bytes [0,72)
 //
 // Totes les altres pàgines comencen amb PageHeader bytes reservats al pager:
 //
@@ -34,15 +37,21 @@
 // Pàgina de la llista de lliures:
 //
 //	0  crc32c  u32
-//	4  count   u32
+//	4  runs    u32
 //	8  next    u64   següent pàgina de la cadena (0 = final)
-//	16 ids     u64 * count
+//	16 trams, cadascun: txid u64, count u64, ids u64 * count
+//
+// txid és la transacció que va alliberar les pàgines del tram: no es poden
+// reutilitzar mentre hi hagi un lector anterior. 0 vol dir que ja es pot.
 //
 // # Model de concurrència
 //
 // Un sol escriptor alhora (BeginWrite espera que l'anterior acabi, com a màxim
 // Options.BusyTimeout) i molts lectors amb snapshot (BeginRead). Una pàgina alliberada per la
 // transacció T només es reutilitza quan cap lector amb txid < T és viu.
+//
+// Amb Options.Shared, els escriptors i els lectors poden ser de processos
+// diferents: vegeu shared.go.
 //
 // # Propietat dels buffers
 //
@@ -69,6 +78,9 @@ import (
 // retornen a la capa superior; l'ID 0 es fa servir com a "cap pàgina".
 type PageID uint64
 
+// unknownTxID és un txid que no té cap meta.
+const unknownTxID = ^uint64(0)
+
 const (
 	MetaPages         = 2
 	DefaultPageSize   = 4096
@@ -79,13 +91,14 @@ const (
 	// PageHeader són els bytes inicials de cada pàgina reservats al pager.
 	PageHeader = 4
 
-	version  = 2
-	metaSize = 52
+	version  = 3
+	metaSize = 76
 	flHeader = 16
 
-	// oldFreelist és la clau de Pager.pending per a la cadena de lliures de la
-	// meta anterior. Cap transacció que alliberi pàgines té el txid 0.
-	oldFreelist = 0
+	// reusable és el txid de les pàgines que no han d'esperar cap lector. Cap
+	// transacció que alliberi pàgines el té. A Pager.pending hi ha la cadena de
+	// lliures de la meta anterior.
+	reusable = 0
 )
 
 var (
@@ -112,6 +125,10 @@ type Options struct {
 	// BusyTimeout és el temps màxim que BeginWrite i Close esperen l'escriptor
 	// actual abans de retornar ErrBusy (<=0 = sense límit).
 	BusyTimeout time.Duration
+
+	// Shared deixa que altres processos tinguin el fitxer obert alhora, si
+	// també el demanen. Vegeu shared.go.
+	Shared bool
 }
 
 func (o *Options) resolve() Options {
@@ -145,6 +162,8 @@ type Meta struct {
 	Root     PageID
 	Freelist PageID
 	NumPages PageID
+
+	counts counts
 }
 
 func (m Meta) marshal(page []byte) {
@@ -157,7 +176,10 @@ func (m Meta) marshal(page []byte) {
 	le.PutUint64(page[24:], uint64(m.Root))
 	le.PutUint64(page[32:], uint64(m.Freelist))
 	le.PutUint64(page[40:], uint64(m.NumPages))
-	le.PutUint32(page[48:], crc32.Checksum(page[:48], crcTable))
+	le.PutUint64(page[48:], uint64(m.counts.free))
+	le.PutUint64(page[56:], uint64(m.counts.pending))
+	le.PutUint64(page[64:], uint64(m.counts.freelist))
+	le.PutUint32(page[72:], crc32.Checksum(page[:72], crcTable))
 }
 
 func parseMeta(b []byte) (Meta, error) {
@@ -171,7 +193,7 @@ func parseMeta(b []byte) (Meta, error) {
 	if v := le.Uint32(b[8:]); v != version {
 		return Meta{}, fmt.Errorf("versió %d no suportada", v)
 	}
-	if le.Uint32(b[48:]) != crc32.Checksum(b[:48], crcTable) {
+	if le.Uint32(b[72:]) != crc32.Checksum(b[:72], crcTable) {
 		return Meta{}, errors.New("checksum de meta-pàgina incorrecte")
 	}
 	m := Meta{
@@ -180,6 +202,11 @@ func parseMeta(b []byte) (Meta, error) {
 		Root:     PageID(le.Uint64(b[24:])),
 		Freelist: PageID(le.Uint64(b[32:])),
 		NumPages: PageID(le.Uint64(b[40:])),
+		counts: counts{
+			free:     int(le.Uint64(b[48:])),
+			pending:  int(le.Uint64(b[56:])),
+			freelist: int(le.Uint64(b[64:])),
+		},
 	}
 	switch {
 	case !validPageSize(int(m.PageSize)):
@@ -255,6 +282,7 @@ type Pager struct {
 	noSync   bool
 	busy     time.Duration
 	cache    *cache
+	shared   *shared // nil si el fitxer és només d'aquest procés
 
 	mu      sync.Mutex // protegeix meta, counts, readers, closed, failed
 	meta    Meta
@@ -262,11 +290,14 @@ type Pager struct {
 	readers map[uint64]int // txid -> nombre de lectors
 	closed  bool
 	failed  error
+	writing bool // hi ha un escriptor d'aquest procés: ningú més pot fer commits
 
 	writer   chan struct{} // capacitat 1: ple si hi ha escriptor; protegeix els camps següents
 	free     []PageID
 	pending  map[uint64][]PageID // alliberades per la tx T, esperant lectors < T
 	flPages  []PageID            // cadena de la llista de lliures de la meta actual
+	flTxID   uint64              // meta a què corresponen free, pending i flPages
+	durable  uint64              // última meta que se sap del cert que és al disc
 	fileSize int64
 }
 
@@ -282,6 +313,8 @@ func newPager(f *os.File, o Options, m Meta, fileSize int64) *Pager {
 		readers:  make(map[uint64]int),
 		pending:  make(map[uint64][]PageID),
 		fileSize: fileSize,
+		flTxID:   m.TxID,
+		durable:  unknownTxID,
 	}
 }
 
@@ -290,6 +323,9 @@ func Create(path string, opts *Options) (*Pager, error) {
 	o := opts.resolve()
 	if !validPageSize(o.PageSize) {
 		return nil, fmt.Errorf("pager: mida de pàgina invàlida: %d", o.PageSize)
+	}
+	if o.Shared {
+		return createShared(path, o)
 	}
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, o.FileMode)
 	if err != nil {
@@ -300,7 +336,7 @@ func Create(path string, opts *Options) (*Pager, error) {
 		os.Remove(path)
 		return nil, err
 	}
-	if err := lockFile(f); err != nil {
+	if err := lockFile(f, false); err != nil {
 		return fail(err)
 	}
 	m := Meta{PageSize: uint32(o.PageSize), NumPages: MetaPages}
@@ -331,11 +367,15 @@ func Open(path string, opts *Options) (*Pager, error) {
 		f.Close()
 		return nil, err
 	}
-	if err := lockFile(f); err != nil {
+	if err := lockFile(f, o.Shared); err != nil {
 		f.Close()
 		return nil, err
 	}
 	m, err := loadMeta(f)
+	for i := 0; err != nil && o.Shared && i < metaRetries; i++ {
+		time.Sleep(time.Millisecond) // un altre procés l'estava escrivint
+		m, err = loadMeta(f)
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -347,6 +387,15 @@ func Open(path string, opts *Options) (*Pager, error) {
 		return fail(fmt.Errorf("%w: el fitxer fa %d bytes i en calen %d", ErrCorrupt, st.Size(), need))
 	}
 	p := newPager(f, o, m, st.Size())
+	p.counts = m.counts
+	if o.Shared {
+		// La llista de lliures només es pot llegir tenint el torn d'escriptura.
+		p.flTxID = unknownTxID
+		if p.shared, err = openShared(path, st.Mode().Perm()); err != nil {
+			return fail(err)
+		}
+		return p, nil
+	}
 	if err := p.loadFreelist(); err != nil {
 		return fail(err)
 	}
@@ -386,50 +435,6 @@ func SyncDir(path string) {
 	}
 }
 
-func (p *Pager) flCapacity() int { return (p.pageSize - flHeader) / 8 }
-
-func (p *Pager) loadFreelist() error {
-	le := binary.LittleEndian
-	buf := make([]byte, p.pageSize)
-	n := p.meta.NumPages
-	for id, steps := p.meta.Freelist, PageID(0); id != 0; steps++ {
-		if steps > n {
-			return fmt.Errorf("%w: cicle a la llista de lliures", ErrCorrupt)
-		}
-		if id < MetaPages || id >= n {
-			return fmt.Errorf("%w: pàgina %d de la llista de lliures fora de rang", ErrCorrupt, id)
-		}
-		if _, err := p.f.ReadAt(buf, int64(id)*int64(p.pageSize)); err != nil {
-			return fmt.Errorf("pager: llegint llista de lliures: %w", err)
-		}
-		if !pageIntact(id, buf) {
-			return fmt.Errorf("%w: checksum incorrecte a la pàgina de lliures %d", ErrCorrupt, id)
-		}
-		count := int(le.Uint32(buf[4:]))
-		if count > p.flCapacity() {
-			return fmt.Errorf("%w: pàgina de lliures %d amb massa entrades", ErrCorrupt, id)
-		}
-		for i := 0; i < count; i++ {
-			x := PageID(le.Uint64(buf[flHeader+8*i:]))
-			if x < MetaPages || x >= n {
-				return fmt.Errorf("%w: pàgina lliure %d fora de rang", ErrCorrupt, x)
-			}
-			p.free = append(p.free, x)
-		}
-		p.flPages = append(p.flPages, id)
-		id = PageID(le.Uint64(buf[8:]))
-	}
-	slices.Sort(p.free)
-	all := append(slices.Clone(p.free), p.flPages...)
-	slices.Sort(all)
-	for i := 1; i < len(all); i++ {
-		if all[i] == all[i-1] {
-			return fmt.Errorf("%w: pàgina %d duplicada a la llista de lliures", ErrCorrupt, all[i])
-		}
-	}
-	return nil
-}
-
 // PageSize retorna la mida de pàgina en bytes.
 func (p *Pager) PageSize() int { return p.pageSize }
 
@@ -457,6 +462,9 @@ func (p *Pager) Close() error {
 	}
 	p.closed = true
 	p.mu.Unlock()
+	if p.shared != nil {
+		p.shared.close()
+	}
 	unlockFile(p.f)
 	return p.f.Close()
 }
@@ -488,6 +496,9 @@ func (p *Pager) count() counts {
 // l'última transacció d'escriptura, i corresponen sempre a TxID.
 func (p *Pager) Stats() Stats {
 	p.mu.Lock()
+	if !p.closed {
+		p.refresh() // si falla, es dona l'últim estat conegut
+	}
 	m, c := p.meta, p.counts
 	p.mu.Unlock()
 	return Stats{
@@ -553,6 +564,9 @@ func (p *Pager) BeginRead() (*ReadTx, error) {
 	if p.closed {
 		return nil, ErrClosed
 	}
+	if err := p.enterReader(); err != nil {
+		return nil, err
+	}
 	m := p.meta
 	p.readers[m.TxID]++
 	return &ReadTx{p: p, meta: m}, nil
@@ -581,6 +595,7 @@ func (t *ReadTx) Close() error {
 	defer p.mu.Unlock()
 	if p.readers[t.meta.TxID]--; p.readers[t.meta.TxID] <= 0 {
 		delete(p.readers, t.meta.TxID)
+		return p.leaveReader()
 	}
 	return nil
 }
@@ -617,19 +632,18 @@ func (p *Pager) BeginWrite() (*WriteTx, error) {
 		p.unlockWriter()
 		return nil, err
 	}
-	m := p.meta
-	minR, hasReaders := uint64(0), false
-	for txid := range p.readers {
-		if !hasReaders || txid < minR {
-			minR, hasReaders = txid, true
-		}
-	}
 	p.mu.Unlock()
+	minR, err := p.enterWriter()
+	if err != nil {
+		p.unlockWriter()
+		return nil, err
+	}
+	m := p.meta // amb el torn d'escriptura, no la canvia ningú més
 
 	// Una pàgina alliberada per la tx T només és visible per a lectors < T.
-	// oldFreelist passa sempre, hi hagi els lectors que hi hagi.
+	// reusable passa sempre, hi hagi els lectors que hi hagi.
 	for txid, ids := range p.pending {
-		if !hasReaders || txid <= minR {
+		if txid <= minR {
 			p.free = append(p.free, ids...)
 			delete(p.pending, txid)
 		}
@@ -749,7 +763,11 @@ func (t *WriteTx) finish() {
 	c := p.count()
 	p.mu.Lock()
 	p.counts = c
+	p.writing = false
 	p.mu.Unlock()
+	if p.shared != nil {
+		unlockWrite(p.f)
+	}
 	p.unlockWriter()
 }
 
@@ -797,36 +815,43 @@ func (t *WriteTx) commit() error {
 	// commit deixaria pendent una cadena sencera i el fitxer creixeria
 	// exponencialment.
 	if len(p.flPages) > 0 {
-		newPending[oldFreelist] = p.flPages
+		newPending[reusable] = p.flPages
 	}
-	pendingCount := 0
-	for _, v := range newPending {
-		pendingCount += len(v)
+	// Pàgines per guardar la llista de lliures. Es treuen de newFree, i això
+	// només pot fer que en calguin menys.
+	numPages := t.numPages
+	var fl []PageID
+	var pages [][]freeRun
+	for {
+		runs := make([]freeRun, 0, len(newPending)+1)
+		runs = append(runs, freeRun{reusable, newFree})
+		for k, v := range newPending {
+			runs = append(runs, freeRun{k, v})
+		}
+		if pages = p.packFreelist(runs); len(pages) <= len(fl) {
+			break
+		}
+		for len(fl) < len(pages) {
+			var id PageID
+			if n := len(newFree); n > 0 {
+				id = newFree[n-1]
+				newFree = newFree[:n-1]
+			} else {
+				id = numPages
+				numPages++
+			}
+			fl = append(fl, id)
+		}
 	}
 
-	// Pàgines per guardar la llista de lliures (la inclou a ella mateixa
-	// com a no-lliures: es treuen de newFree abans de serialitzar).
-	numPages := t.numPages
-	perPage := p.flCapacity()
-	var fl []PageID
-	for len(fl)*perPage < len(newFree)+pendingCount {
-		var id PageID
-		if n := len(newFree); n > 0 {
-			id = newFree[n-1]
-			newFree = newFree[:n-1]
-		} else {
-			id = numPages
-			numPages++
+	// Es poden reutilitzar pàgines de la meta anterior a l'actual, i per tant
+	// l'actual ja ha de ser al disc. Si l'ha escrit un procés que va morir abans
+	// de l'fsync, o un altre que encara hi és, no se sap.
+	if p.durable != t.meta.TxID {
+		if err := p.sync(); err != nil {
+			return err
 		}
-		fl = append(fl, id)
 	}
-	ids := make([]PageID, 0, len(newFree)+pendingCount)
-	ids = append(ids, newFree...)
-	for _, v := range newPending {
-		ids = append(ids, v...)
-	}
-	// Es desen sense ordenar: amb moltes pàgines lliures, fer-ho a cada commit
-	// és el més car de tot. Les ordena loadFreelist.
 
 	// El fitxer ha de cobrir totes les pàgines abans d'escriure.
 	if need := int64(numPages) * ps; need > p.fileSize {
@@ -850,15 +875,12 @@ func (t *WriteTx) commit() error {
 	le := binary.LittleEndian
 	buf := make([]byte, p.pageSize)
 	for i, id := range fl {
-		lo := min(i*perPage, len(ids))
-		hi := min(lo+perPage, len(ids))
 		clear(buf)
-		le.PutUint32(buf[4:], uint32(hi-lo))
+		if i < len(pages) {
+			marshalFreelist(buf, pages[i])
+		}
 		if i+1 < len(fl) {
 			le.PutUint64(buf[8:], uint64(fl[i+1]))
-		}
-		for j, x := range ids[lo:hi] {
-			le.PutUint64(buf[flHeader+8*j:], uint64(x))
 		}
 		sealPage(id, buf)
 		if _, err := p.f.WriteAt(buf, int64(id)*ps); err != nil {
@@ -874,6 +896,10 @@ func (t *WriteTx) commit() error {
 	if len(fl) > 0 {
 		m.Freelist = fl[0]
 	}
+	m.counts = counts{free: len(newFree), freelist: len(fl)}
+	for _, v := range newPending {
+		m.counts.pending += len(v)
+	}
 	mb := make([]byte, p.pageSize)
 	m.marshal(mb)
 	if _, err := p.f.WriteAt(mb, int64(txid%2)*ps); err != nil {
@@ -885,12 +911,12 @@ func (t *WriteTx) commit() error {
 
 	// Publicació.
 	p.free, p.pending, p.flPages = newFree, newPending, fl
+	p.flTxID, p.durable = txid, txid
 	for id, b := range t.dirty {
 		p.cache.put(id, b)
 	}
-	c := p.count()
 	p.mu.Lock()
-	p.meta, p.counts = m, c // alhora: Stats no els ha de veure mai barrejats
+	p.meta, p.counts = m, m.counts // alhora: Stats no els ha de veure mai barrejats
 	p.mu.Unlock()
 	return nil
 }

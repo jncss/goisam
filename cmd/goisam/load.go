@@ -40,7 +40,7 @@ func load(path string, in io.Reader, out io.Writer) (err error) {
 			return fmt.Errorf("ja existeix %s: hi ha una altra càrrega en marxa, o en va quedar una a mitges", target)
 		}
 	}
-	db, err := goisam.Open(target, &goisam.Options{MustExist: !isNew})
+	db, err := open(target, !isNew)
 	if err != nil {
 		return err
 	}
