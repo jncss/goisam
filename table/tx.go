@@ -19,6 +19,7 @@ package table
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jncss/goisam/btree"
 	"github.com/jncss/goisam/pager"
@@ -216,7 +217,8 @@ func (tx *Tx) DropTable(name string) error {
 	}
 	for _, o := range from {
 		if o != t {
-			return fmt.Errorf("%w: la taula %q té un camp que fa referència a %q", ErrInUse, o.meta.Name, name)
+			i := slices.IndexFunc(o.refs, func(r ref) bool { return r.to == name })
+			return o.conflict(ErrInUse, o.refs[i], nil)
 		}
 	}
 	if err := t.primary.Drop(); err != nil {

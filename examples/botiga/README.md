@@ -25,6 +25,7 @@ internet tal com és.
 | Cercar un client pel començament del nom, sense accents | `index:text` i `Prefix` | `clients` |
 | No repetir correus, però deixar-ne de buits | `*string` amb `unique:text` | `Client` |
 | Avisar del que està mal omplert | `Validate` i un tipus d'error propi (`Avis`) | `desaClient` |
+| Saber quin camp és repetit | `goisam.Conflict` | `desaClient` |
 | Desar la factura i les línies, o res | `Update` | `Facturar` |
 | No esborrar un client que té factures | `ref` i `ErrInUse` | `clientEsborrar` |
 | Esborrar les línies amb la factura | `ref=factures:cascade` | `Linia` |

@@ -61,6 +61,7 @@ type (
 	Table    = table.Table
 	Cursor   = table.Cursor
 	Prefix   = table.Prefix
+	Conflict = table.Conflict
 	Kind     = keyenc.Kind
 	Stats    = pager.Stats
 )
@@ -75,7 +76,8 @@ const (
 	Bool    = keyenc.Bool
 )
 
-// Errors que es poden comprovar amb errors.Is.
+// Errors que es poden comprovar amb errors.Is. ErrDuplicate, ErrNoRef i ErrInUse
+// porten un *Conflict, que diu la taula i els camps.
 var (
 	ErrNotFound      = table.ErrNotFound
 	ErrDuplicate     = table.ErrDuplicate

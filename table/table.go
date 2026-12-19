@@ -248,7 +248,7 @@ func (t *Table) checkUnique(ix *index, row []any, entry []byte, n int) error {
 	c := ix.tree.Cursor()
 	for ok := c.Seek(entry[:n]); ok && bytes.HasPrefix(c.Key(), entry[:n]); ok = c.Next() {
 		if !bytes.Equal(c.Key(), entry) {
-			return fmt.Errorf("%w a l'índex %q", ErrDuplicate, ix.name)
+			return t.duplicate(ix, row)
 		}
 	}
 	return c.Err()
@@ -375,7 +375,7 @@ func (t *Table) write(row []any, mode writeMode) error {
 	case err != nil:
 		return err
 	case exists && mode == modeInsert:
-		return fmt.Errorf("%w a la clau primària", ErrDuplicate)
+		return t.duplicate(nil, row)
 	case !exists && mode == modeUpdate:
 		return ErrNotFound
 	}

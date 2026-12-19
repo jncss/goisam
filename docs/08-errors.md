@@ -30,6 +30,34 @@ default:
 Si surt `ErrBusy`, hi ha algun `Update` molt llarg. Si surt sempre al mateix lloc,
 potser un `Update` espera una altra goroutine que també vol escriure.
 
+### Saber què ha fallat
+
+`ErrDuplicate`, `ErrNoRef` i `ErrInUse` porten un `*goisam.Conflict`, que s'obté amb
+`errors.As`:
+
+```go
+err := factures.Insert(&Factura{ClientID: 99})
+var c *goisam.Conflict
+if errors.As(err, &c) {
+	fmt.Println(c.Err, c.Table, c.Fields, c.Values)
+}
+```
+
+| Camp | `ErrDuplicate` | `ErrNoRef` i `ErrInUse` |
+|---|---|---|
+| `Table` | La taula on es desava | La taula que té el camp `ref` |
+| `Fields` | Els camps repetits | El camp `ref` |
+| `Values` | Els valors repetits | La clau que no existeix, o que encara es fa servir |
+| `Index` | L'índex, o `""` si és la clau primària | `""` |
+| `Ref` | `""` | L'altra taula |
+
+Els noms són els dels tags, no els de Go. Si no es pot esborrar un client perquè té
+factures, per exemple, `Table` és `factures`, `Fields` és `[client]` i `Ref` és
+`clients`.
+
+El text de l'error també porta els valors. Tingueu-ho en compte si el deseu en un
+registre i són dades personals.
+
 ## Errors del programa
 
 Surten de seguida, la primera vegada que s'executa aquell codi:

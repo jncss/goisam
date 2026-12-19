@@ -76,7 +76,7 @@ func (t *Table) checkRef(r ref, row []any, pk []byte) error {
 	if err := c.Err(); err != nil {
 		return err
 	}
-	return fmt.Errorf("%w: el camp %q de %q val %#v, i no és a %q", ErrNoRef, r.name, t.meta.Name, v, r.to)
+	return t.conflict(ErrNoRef, r, v)
 }
 
 // doomed és un registre que s'ha d'esborrar.
@@ -141,7 +141,7 @@ func (t *Table) closure(row []any, pk []byte) ([]doomed, error) {
 						return nil
 					}
 					if !r.cascade {
-						err := fmt.Errorf("%w: el registre %#v de %q surt al camp %q de %q", ErrInUse, row[t.pk.pos[0]], t.meta.Name, r.name, o.meta.Name)
+						err := o.conflict(ErrInUse, r, row[t.pk.pos[0]])
 						if !slices.ContainsFunc(o.refs, func(r ref) bool { return r.cascade }) {
 							return err // no s'esborrarà per cap altre camí
 						}

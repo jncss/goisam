@@ -99,6 +99,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - Entrada d'índex = camps indexats + clau primària, amb valor buit. Tota sencera ha de cabre en `btree.MaxKey`.
 - Els errors previsibles (duplicats, tipus, mides, esquema) es detecten **abans** de modificar res i la transacció continua sent vàlida. Si una modificació falla a mitges, la `Tx` retorna `ErrTxBroken` i `Commit` s'hi nega.
 - Referències ([table/ref.go](table/ref.go)): només les desa la taula que té el camp. Qui fa referència a qui surt de recórrer el catàleg, un cop per transacció i només si s'esborra alguna cosa (`Tx.refs`, uns 0,1 ms amb 20 taules amb referències); tot canvi d'esquema l'ha de buidar. `Delete` calcula primer tot el que ha de caure (`closure`, en memòria: claus i entrades d'índex) i després ho esborra; una referència sense `Cascade` només és un error si el registre que la té no cau també per un altre camí.
+- `ErrDuplicate`, `ErrNoRef` i `ErrInUse` es retornen sempre dins d'un `*Conflict` ([table/conflict.go](table/conflict.go)), que diu la taula, els camps i els valors.
 - `Default` només s'aplica als registres anteriors a `AddField`; a `Insert` s'han de donar tots els valors.
 - `Update` no pot canviar la clau primària: cal `Delete` + `Insert`.
 - Una `Tx` és d'una sola goroutine; per llegir en paral·lel, una `BeginRead` a cadascuna.

@@ -149,12 +149,13 @@ func llegeixClient(r *http.Request, c *Client) {
 // desaClient respon segons com ha anat desar c.
 func desaClient(w http.ResponseWriter, r *http.Request, c *Client, err error) error {
 	var avis Avis
+	var conflicte *goisam.Conflict
 	switch {
 	case err == nil:
 		http.Redirect(w, r, fmt.Sprintf("/clients/%d", c.ID), http.StatusSeeOther)
 		return nil
 	case errors.As(err, &avis):
-	case errors.Is(err, goisam.ErrDuplicate):
+	case errors.As(err, &conflicte) && conflicte.Index == "correu":
 		avis = "Aquest correu ja és d'un altre client."
 	default:
 		return err

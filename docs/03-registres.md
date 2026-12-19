@@ -114,16 +114,19 @@ Per modificar o esborrar molts registres alhora, vegeu
 
 ## Repetits
 
-`ErrDuplicate` surt tant si es repeteix la clau primària com un camp `unique`. El
-text de l'error diu quin:
+`ErrDuplicate` surt tant si es repeteix la clau primària com un camp `unique`. Per
+saber quin, demaneu el `goisam.Conflict` que porta l'error:
 
 ```go
 nif := "12345678Z"
 err := clients.Insert(&Client{Nom: "Eva", NIF: &nif})
-if errors.Is(err, goisam.ErrDuplicate) {
-	return fmt.Errorf("aquest NIF ja és d'un altre client: %w", err)
+var c *goisam.Conflict
+if errors.As(err, &c) && c.Index == "nif" {
+	return fmt.Errorf("el NIF %v ja és d'un altre client", c.Values[0])
 }
 ```
+
+Vegeu [Saber què ha fallat](08-errors.md#saber-què-ha-fallat).
 
 ## Validar abans de desar
 
