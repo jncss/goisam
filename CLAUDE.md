@@ -1,0 +1,81 @@
+# goisam
+
+Motor d'emmagatzematge embegut en Go, amb un format de fitxer propi.
+Mòdul: `github.com/jncss/goisam`.
+
+## Objectius
+
+- Motor **embegut en un sol procés** (com bbolt / SQLite). Un fitxer bloqueja l'altre
+  procés amb `flock` (`pager.ErrLocked`).
+- **Un sol fitxer** amb dades i índexs dins el mateix espai de pàgines.
+- **Registres de mida variable**, amb esquema opcional de camps tipats.
+- API amb **cursors explícits** (sense l'estat ocult de "registre actual").
+
+## Decisions de disseny preses
+
+| Tema | Decisió |
+|---|---|
+| Estructura | B+tree **clustered**: el registre viu dins el B+tree primari. Els índexs secundaris apunten a la clau primària. |
+| Escriptura | **Copy-on-write**: es escriuen pàgines noves i es canvia de meta-page. Sense WAL. |
+| Concurrència | **Un escriptor** + molts lectors amb **snapshot** (MVCC simple, estil LMDB/bbolt). Sense locks de registre. |
+| Accés a disc | `ReadAt/WriteAt` amb cache LRU pròpia. **No** mmap de moment (es pot afegir com a optimització). |
+| Pàgines de fulla | *Slotted page* (taula de slots al principi, registres des del final) amb compactació. |
+| Registres grans | **Overflow** amb llindar **fix** (no configurable per taula): si clau + valor > `MaxInline` = pàgina/4 + 32, la fulla guarda clau + longitud total + punter a una cadena de pàgines. Límit de valor: 16 MB. |
+| Integritat | CRC32C de cada pàgina (inclou l'ID), calculat al `Commit` i verificat en llegir de disc, no de la cache. |
+| Claus | Acotades a `keyenc.MaxKeySize` = 1024 bytes. Duplicats: s'afegeix la clau primària com a sufix implícit perquè cada entrada sigui única. |
+| Format de registre | Camps fixos primer, després els variables amb taula d'offsets. **Versió d'esquema a la capçalera** de cada registre per a l'evolució d'esquema. |
+| Nom | `goisam` (paquet i mòdul, minúscules, sense guió). |
+
+## Estat actual
+
+- [x] `keyenc/`: codificació de claus ordenable amb `bytes.Compare` (int64, uint64, float64, string, bytes, bool; descendent; claus compostes; claus parcials com a prefix; `PrefixEnd`).
+- [x] `pager/`: fitxer de pàgines, 2 meta-pages alternades (`txid%2`) amb CRC32C, llista de lliures persistent amb checksum, transaccions `ReadTx`/`WriteTx`, cache LRU, `flock`.
+- [x] `btree/`: B+tree COW sobre `WriteTx`/`ReadTx` (slotted pages, `Get/Put/Delete`, splits, fusions, cursor `First/Last/Seek/SeekLT/Next/Prev`, `Check` d'invariants).
+- [x] Overflow per a valors grans ([btree/overflow.go](btree/overflow.go)), fins a 16 MB (`MaxValue`).
+- [x] Checksum CRC32C a totes les pàgines (format de fitxer versió 2).
+- [ ] **Següent:** taules, esquema i índexs secundaris mantinguts dins la mateixa transacció.
+- [ ] API pública (`Open`, `Update`, `View`, cursors) i eines (`check`, `dump`).
+
+## Contracte del pager (cal respectar-lo des del B+tree)
+
+- Les pàgines **0 i 1 són meta-pages**; l'ID 0 vol dir "cap pàgina". Mai es retornen a la capa superior.
+- Patró COW: `Alloc()` → escriure → `SetRoot(nou)` → `Free(antic)` → `Commit()`.
+- `ReadTx.Read` retorna un `[]byte` **immutable** compartit amb la cache: no el modifiquis.
+- Els buffers de `WriteTx.Alloc` es poden modificar fins al `Commit`; després són immutables.
+- Només una pàgina amb `WriteTx.IsDirty(id)` es pot modificar in-place; la resta s'ha de copiar.
+- Una pàgina alliberada per la transacció T només es reutilitza quan cap lector amb txid < T és viu.
+- Una `WriteTx` oberta **bloqueja `Close()` i `Stats()`**: no els cridis des de la mateixa goroutine.
+- Si `fsync` falla, el pager queda en `ErrFailed` i s'ha de tancar i reobrir.
+- Els **primers 4 bytes** de cada pàgina (`PageHeader`) són del pager: hi posa el checksum al `Commit`. La capa superior no els ha de fer servir.
+- Una pàgina amb checksum incorrecte dona `pager.ErrCorrupt` en llegir-la.
+- A Windows no hi ha bloqueig de fitxer (`lock_other.go` és un stub).
+
+## Contracte del B+tree (cal respectar-lo des de les capes superiors)
+
+- `btree.View(tx, arrel)` per llegir, `btree.Edit(tx, arrel)` per modificar. El `Tree` **no desa la seva arrel**: després de modificar, cal guardar `Root()` (amb `SetRoot` o en un catàleg).
+- Claus úniques. Límits: clau `MaxKey` = min(1024, pàgina/4), valor `MaxValue` = 16 MB. Amb pàgines de menys de 4096 la clau màxima és, doncs, inferior a `keyenc.MaxKeySize`.
+- Si `Put`/`Delete` falla per un error que no és de mida, cal fer `Rollback`; si ha fallat a mitges, el `Tree` es nega a continuar.
+- En un arbre d'`Edit`, el que retornen `Get` i `Cursor.Value` només val fins a la següent modificació. Amb `View` són immutables.
+- Es pot modificar l'arbre mentre es recorre amb un cursor: `Next`/`Prev` continuen des de l'última clau.
+- Un rang `[lo, hi)` es recorre endavant amb `Seek(lo)` i enrere amb `SeekLT(hi)` (o `Last` si `PrefixEnd` ha retornat nil).
+- Els nodes poc plens (< 1/4) es fusionen només si caben amb un germà; si no, es deixen així expressament.
+- Una pàgina amb estructura impossible dona `btree.ErrCorrupt`, mai un panic.
+- `Cursor.Value()` retorna `([]byte, error)` i llegeix l'overflow en aquell moment, a cada crida: recórrer només claus no carrega els valors grans.
+- Les cadenes d'overflow són immutables: canviar un valor gran el reescriu sencer.
+
+## Convenció de `keyenc`
+
+- Cap valor codificat és prefix d'un altre del mateix tipus: per això es poden concatenar sense separadors i l'ordre descendent és complementar els bytes.
+- `-0` i `+0` codifiquen igual; tots els `NaN` també i ordenen després de `+Inf`.
+- Strings/bytes: `0x00` s'escapa com `0x00 0xFF`; terminador `0x00 0x01`.
+- `Spec.Encode` amb menys valors que camps dona un prefix de clau (per a `Seek` i recorreguts per rang).
+- No hi ha `NULL` ni tipus de data (una data pot anar com a `Int64` en nanosegons).
+
+## Com treballar-hi
+
+- Idioma dels comentaris, errors i missatges: **català**.
+- Tests: `go test ./...`. Abans de donar res per bo: `go vet ./...` i `go test -race ./...`.
+- Fuzzing: `go test ./keyenc -run xxx -fuzz FuzzBytes -fuzztime 30s`.
+- Cada capa nova s'ha de validar com les anteriors: tests unitaris + **test amb model aleatori** contra un model simple en memòria + **caigudes simulades** (restaurar la meta-page antiga després d'un commit). Per comprovar que els tests serveixen, trenca el codi a propòsit (mutació) i verifica que algun test falla.
+- Si un test pot quedar-se penjat amb una `WriteTx` oberta, assegura un `Rollback` automàtic amb `t.Cleanup`.
+- Dependències: només la llibreria estàndard de Go.

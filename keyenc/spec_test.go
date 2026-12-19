@@ -1,0 +1,137 @@
+package keyenc
+
+import (
+	"bytes"
+	"cmp"
+	"errors"
+	"math/rand"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+type tuple struct {
+	ciutat string
+	edat   int64
+	saldo  float64
+}
+
+var specClients = Spec{
+	{Name: "ciutat", Kind: String},
+	{Name: "edat", Kind: Int64, Desc: true},
+	{Name: "saldo", Kind: Float64},
+}
+
+func cmpTuple(a, b tuple) int {
+	if c := cmp.Compare(a.ciutat, b.ciutat); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(b.edat, a.edat); c != 0 { // descendent
+		return c
+	}
+	return cmpFloat(a.saldo, b.saldo)
+}
+
+func randTuple(rng *rand.Rand) tuple {
+	ciutats := []string{"", "A", "Igualada", "Igualada\x00", "Igualadb", "Barcelona", "Zaragoza"}
+	return tuple{
+		ciutat: ciutats[rng.Intn(len(ciutats))],
+		edat:   int64(rng.Intn(5) - 2),
+		saldo:  float64(rng.Intn(5)-2) / 2,
+	}
+}
+
+func TestCompositeOrder(t *testing.T) {
+	rng := rand.New(rand.NewSource(3))
+	for i := 0; i < 20000; i++ {
+		a, b := randTuple(rng), randTuple(rng)
+		ka, err := specClients.Encode(nil, a.ciutat, a.edat, a.saldo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kb, _ := specClients.Encode(nil, b.ciutat, b.edat, b.saldo)
+		if got, want := sign(bytes.Compare(ka, kb)), sign(cmpTuple(a, b)); got != want {
+			t.Fatalf("%+v vs %+v: got %d want %d", a, b, got, want)
+		}
+	}
+}
+
+func TestDecodeRoundTrip(t *testing.T) {
+	key, err := specClients.Encode(nil, "Igualada", 42, 12.5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := specClients.Decode(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []any{"Igualada", int64(42), 12.5}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %#v want %#v", got, want)
+	}
+}
+
+func TestAllKindsRoundTrip(t *testing.T) {
+	s := Spec{
+		{Name: "a", Kind: Int64}, {Name: "b", Kind: Uint64, Desc: true},
+		{Name: "c", Kind: Float64, Desc: true}, {Name: "d", Kind: String},
+		{Name: "e", Kind: Bytes, Desc: true}, {Name: "f", Kind: Bool},
+	}
+	vals := []any{int64(-5), uint64(7), -2.5, "hola", []byte{0, 1, 0}, true}
+	key, err := s.Encode(nil, vals...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Decode(key)
+	if err != nil || !reflect.DeepEqual(got, vals) {
+		t.Fatalf("got %#v err %v", got, err)
+	}
+}
+
+func TestPartialKeyIsPrefix(t *testing.T) {
+	full, _ := specClients.Encode(nil, "Igualada", 30, 1.0)
+	part, err := specClients.Encode(nil, "Igualada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(full, part) {
+		t.Fatal("la clau parcial hauria de ser prefix de la completa")
+	}
+	// Un altre string que té "Igualada" com a prefix NO ha de col·lidir.
+	other, _ := specClients.Encode(nil, "Igualadaa", 30, 1.0)
+	if bytes.HasPrefix(other, part) {
+		t.Fatal("\"Igualadaa\" no hauria de tenir el prefix de \"Igualada\"")
+	}
+	dec, err := specClients.Decode(part)
+	if err != nil || !reflect.DeepEqual(dec, []any{"Igualada"}) {
+		t.Fatalf("decode parcial: %#v %v", dec, err)
+	}
+}
+
+func TestEncodeErrors(t *testing.T) {
+	if _, err := specClients.Encode(nil, 5); !errors.Is(err, ErrType) {
+		t.Fatalf("esperava ErrType, rebut %v", err)
+	}
+	if _, err := specClients.Encode(nil, "x", 1, 1.0, "extra"); !errors.Is(err, ErrTooManyVals) {
+		t.Fatalf("esperava ErrTooManyVals, rebut %v", err)
+	}
+	if _, err := specClients.Encode(nil, strings.Repeat("x", MaxKeySize+1)); !errors.Is(err, ErrKeyTooLarge) {
+		t.Fatalf("esperava ErrKeyTooLarge, rebut %v", err)
+	}
+	// en cas d'error, dst no ha de quedar amb brossa afegida
+	base := []byte("pre")
+	out, err := specClients.Encode(base, "ok", "malament")
+	if err == nil || string(out) != "pre" {
+		t.Fatalf("dst hauria de quedar intacte: %q %v", out, err)
+	}
+}
+
+func TestDecodeErrors(t *testing.T) {
+	key, _ := specClients.Encode(nil, "x", 1, 1.0)
+	if _, err := specClients.Decode(key[:len(key)-1]); err == nil {
+		t.Fatal("esperava error amb clau truncada")
+	}
+	if _, err := specClients.Decode(append(key, 0)); err == nil {
+		t.Fatal("esperava error amb bytes sobrants")
+	}
+}
