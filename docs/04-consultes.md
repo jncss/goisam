@@ -46,6 +46,7 @@ de la clau primària. Amb aquests mètodes s'acota:
 | Mètode | Tria |
 |---|---|
 | `Eq(v)` | Els que valen `v` |
+| `Prefix(v)` | Els textos que comencen per `v` |
 | `From(v)`, `To(v)` | Des de `v` i fins a `v`, inclosos |
 | `After(v)`, `Before(v)` | Després de `v` i abans de `v`, exclosos |
 
@@ -77,6 +78,7 @@ ix := clients.By("ciutat_nom")
 tots, err := ix.Eq("Girona").Slice()                            // ordenats per nom
 annes, err := ix.Eq("Girona", "Anna").Slice()                   // només les Annes
 alguns, err := ix.From("Girona", "A").To("Girona", "M").Slice() // de la A a la M
+bes, err := ix.Prefix("Girona", "B").Slice()                    // comencen per B
 ```
 
 ### Cercar `nil`

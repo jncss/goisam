@@ -9,6 +9,11 @@ import (
 	"github.com/jncss/goisam/keyenc"
 )
 
+// Prefix és el començament d'un text. Serveix per cercar amb un Cursor:
+//
+//	for ok := c.Seek(Prefix("An")); ok && c.Matches(Prefix("An")); ok = c.Next()
+type Prefix string
+
 // Cursor recorre una taula en l'ordre de la clau primària o d'un índex. Els
 // mètodes de cerca accepten només els primers camps de la clau, i llavors
 // tracten totes les entrades que hi coincideixen com una de sola. Per exemple,
@@ -19,6 +24,9 @@ import (
 //		...
 //	}
 //	if err := c.Err(); err != nil { ... }
+//
+// En un camp String, l'últim valor pot ser un Prefix: llavors hi coincideixen tots
+// els textos que comencen així.
 //
 // "Abans" i "després" es refereixen sempre a l'ordre de la clau, que en un camp
 // Desc és de més gran a més petit.
@@ -69,11 +77,22 @@ func (c *Cursor) reset(err error) bool {
 	return false
 }
 
+// encode codifica els valors d'una cerca.
+func (c *Cursor) encode(vals []any) ([]byte, error) {
+	if n := len(vals); n > 0 {
+		if p, ok := vals[n-1].(Prefix); ok {
+			vals = append(vals[:n-1:n-1], string(p)) // el slice és del cridant
+			return c.spec.EncodePrefix(nil, vals...)
+		}
+	}
+	return c.spec.Encode(nil, vals...)
+}
+
 func (c *Cursor) seek(vals []any, f func(prefix []byte) bool) bool {
 	if err := c.t.usable(); err != nil {
 		return c.reset(err)
 	}
-	prefix, err := c.spec.Encode(nil, vals...)
+	prefix, err := c.encode(vals)
 	if err != nil {
 		return c.reset(err)
 	}
@@ -124,7 +143,7 @@ func (c *Cursor) Matches(vals ...any) bool {
 	if !c.Valid() {
 		return false
 	}
-	prefix, err := c.spec.Encode(nil, vals...)
+	prefix, err := c.encode(vals)
 	if err != nil {
 		return c.reset(err)
 	}
@@ -138,7 +157,7 @@ func (c *Cursor) Compare(vals ...any) (int, error) {
 	if !c.Valid() {
 		return 0, ErrNotFound
 	}
-	prefix, err := c.spec.Encode(nil, vals...)
+	prefix, err := c.encode(vals)
 	if err != nil || bytes.HasPrefix(c.c.Key(), prefix) {
 		return 0, err
 	}

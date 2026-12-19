@@ -364,10 +364,24 @@ func (f *modelField) decode(dst reflect.Value, v any) error {
 	return nil
 }
 
+// prefixOf és l'últim valor de Query.Prefix.
+type prefixOf struct{ v any }
+
 // arg converteix un valor de cerca al tipus del camp. Els números es poden
 // donar en qualsevol tipus enter mentre el valor hi càpiga, perquè Get(1)
 // funcioni també amb un camp uint o float.
 func arg(v any, kind Kind) (any, error) {
+	if p, ok := v.(Prefix); ok {
+		v = prefixOf{string(p)}
+	}
+	if p, ok := v.(prefixOf); ok {
+		x, _ := toValue(reflect.ValueOf(p.v))
+		s, ok := x.(string)
+		if !ok {
+			return nil, fmt.Errorf("%w: Prefix vol un text, i no un %T", ErrKeyType, p.v)
+		}
+		return Prefix(s), nil
+	}
 	x, ok := toValue(reflect.ValueOf(v))
 	if !ok {
 		return nil, fmt.Errorf("%w: no es pot cercar un valor %T", ErrKeyType, v)

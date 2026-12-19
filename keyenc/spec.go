@@ -104,6 +104,22 @@ func (s Spec) Encode(dst []byte, vals ...any) ([]byte, error) {
 	return dst, nil
 }
 
+// EncodePrefix és com Encode, però l'últim valor és només el començament d'un camp
+// String: el resultat és prefix de les claus que hi comencen, i només d'aquestes.
+// Amb "" ho és de totes les que no tenen NULL en aquest camp.
+func (s Spec) EncodePrefix(dst []byte, vals ...any) ([]byte, error) {
+	if n := len(vals); n > len(s) {
+		return dst, ErrTooManyVals
+	} else if n == 0 || s[n-1].Kind != String || vals[n-1] == nil {
+		return dst, fmt.Errorf("%w: un prefix ha de ser el començament d'un camp string", ErrType)
+	}
+	dst, err := s.Encode(dst, vals...)
+	if err != nil {
+		return dst, err
+	}
+	return dst[:len(dst)-2], nil // sense el terminador
+}
+
 // Decode descodifica una clau (completa o prefix) en els seus valors.
 // Retorna int64, uint64, float64, string, []byte o bool segons el Kind.
 func (s Spec) Decode(key []byte) ([]any, error) {

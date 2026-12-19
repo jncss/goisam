@@ -184,3 +184,39 @@ func TestPrefixLen(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestEncodePrefix(t *testing.T) {
+	words := []string{"", "a", "an", "an\x00", "an\x00b", "ana", "an\xff", "an\xff\xff", "b", "à", "An", "\xff"}
+	for _, f := range []Field{{Kind: String}, {Kind: String, Desc: true}, {Kind: String, Nullable: true}, {Kind: String, Text: true, Desc: true, Nullable: true}} {
+		s := Spec{{Name: "n", Kind: Int64}, f, {Name: "z", Kind: Bool}}
+		fold := func(s string) string {
+			if f.Text {
+				return Fold(s)
+			}
+			return s
+		}
+		for _, p := range words {
+			prefix, err := s.EncodePrefix([]byte("x"), 7, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range words {
+				key, _ := s.Encode([]byte("x"), 7, w, true)
+				if got, want := bytes.HasPrefix(key, prefix), strings.HasPrefix(fold(w), fold(p)); got != want {
+					t.Errorf("%+v: %q comença per %q: %v", f, w, p, got)
+				}
+			}
+			if key, err := s.Encode([]byte("x"), 7, nil, true); err == nil && bytes.HasPrefix(key, prefix) {
+				t.Errorf("NULL no comença per %q", p)
+			}
+		}
+		for _, vals := range [][]any{{}, {7}, {7, nil}, {7, 1}, {7, "a", true}} {
+			if _, err := s.EncodePrefix(nil, vals...); !errors.Is(err, ErrType) {
+				t.Errorf("%v: %v", vals, err)
+			}
+		}
+		if _, err := s.EncodePrefix(nil, 7, "a", true, "x"); !errors.Is(err, ErrTooManyVals) {
+			t.Error(err)
+		}
+	}
+}

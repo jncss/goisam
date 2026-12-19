@@ -60,6 +60,7 @@ type (
 	Index    = table.Index
 	Table    = table.Table
 	Cursor   = table.Cursor
+	Prefix   = table.Prefix
 	Kind     = keyenc.Kind
 	Stats    = pager.Stats
 )

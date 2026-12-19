@@ -133,6 +133,7 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - `Spec.Encode` amb menys valors que camps dona un prefix de clau (per a `Seek` i recorreguts per rang).
 - `Field.Nullable` posa un byte de marca davant del valor (`0x00` = NULL, `0x01` = valor); sense `Nullable`, la codificació no canvia.
 - `Field.Text` codifica un `String` simplificat amb `Fold` ([keyenc/fold.go](keyenc/fold.go)): minúscules, sense accents. **`Fold` no pot canviar mai** per a cap caràcter, perquè els índexs desats en depenen; `TestFoldIsStable` ho comprova, també entre versions de Go. Per això només passa a minúscules els blocs Unicode tancats. Text no pot ser a la clau primària ni servir per a un camp amb `Ref`.
+- `Spec.EncodePrefix` treu el terminador de l'últim camp `String`: és prefix de les claus amb un text que comença així, també si és descendent. Els cursors l'apliquen quan l'últim valor és un `table.Prefix`; `Get` i `Delete` el rebutgen.
 - `Spec.PrefixLen` diu on acaben els camps: serveix per separar la clau primària del final d'una entrada d'índex.
 - No hi ha tipus de data: `Store` desa `time.Time` com a `Int64` en microsegons.
 

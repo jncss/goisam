@@ -26,12 +26,12 @@ func paginaPerCiutat(clients *goisam.Store[Client], ultim *Client) ([]Client, er
 
 ## Cercar per prefix
 
-Amb un índex que comenci pel camp de text:
+Amb un índex que comenci pel camp de text, o que el tingui després dels camps que es
+donen sencers:
 
 ```go
 func perPrefix(clients *goisam.Store[Client], ciutat, prefix string) ([]Client, error) {
-	const ultim = "\U0010FFFF" // va després de qualsevol lletra
-	return clients.By("ciutat_nom").From(ciutat, prefix).To(ciutat, prefix+ultim).Slice()
+	return clients.By("ciutat_nom").Prefix(ciutat, prefix).Slice()
 }
 ```
 
@@ -48,7 +48,7 @@ type Persona struct {
 }
 
 func completar(gent *goisam.Store[Persona], escrit string) ([]Persona, error) {
-	return gent.By("nom").From(escrit).To(escrit + "\U0010FFFF").Limit(10).Slice()
+	return gent.By("nom").Prefix(escrit).Limit(10).Slice()
 }
 ```
 

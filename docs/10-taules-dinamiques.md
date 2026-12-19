@@ -175,5 +175,9 @@ acabar el bucle, comproveu sempre `c.Err()`.
 
 `Row` llegeix el registre i `Key` només la clau de l'índex, que és més ràpid. En un
 camp de l'índex amb `KeyField.Text`, `Key` dona el text simplificat.
+
 `Matches(v)` diu si el registre actual té aquests valors als primers camps de
 l'índex.
+
+Per cercar per prefix, l'últim valor ha de ser un `goisam.Prefix`:
+`c.Seek(goisam.Prefix("An"))` i `c.Matches(goisam.Prefix("An"))`.

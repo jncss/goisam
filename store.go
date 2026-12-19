@@ -406,6 +406,18 @@ type bound struct {
 // Eq tria els registres amb aquests valors.
 func (q Query[T]) Eq(vals ...any) Query[T] { return q.From(vals...).To(vals...) }
 
+// Prefix tria els registres que tenen un text que comença com l'últim valor de vals.
+// Els altres valors han de ser iguals, com a Eq:
+//
+//	clients.By("nom").Prefix("An")
+//	clients.By("ciutat_nom").Prefix("Girona", "An")
+func (q Query[T]) Prefix(vals ...any) Query[T] {
+	if n := len(vals); n > 0 {
+		vals = append(vals[:n-1:n-1], prefixOf{vals[n-1]})
+	}
+	return q.Eq(vals...)
+}
+
 // From tria els registres a partir de vals, inclosos.
 func (q Query[T]) From(vals ...any) Query[T] { q.from = &bound{vals, false}; return q }
 
