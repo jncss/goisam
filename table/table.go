@@ -25,6 +25,7 @@ type Table struct {
 
 	// Derivats de meta per setMeta. Les posicions són dins d'un registre.
 	live     []int // posició a meta.Fields de cada camp viu
+	columns  []string
 	layout   *record.Layout
 	pk       keySpec
 	decoders map[uint16]*decoder
@@ -69,7 +70,7 @@ type decoder struct {
 // com m.Indexes.
 func (t *Table) setMeta(m tableMeta) error {
 	t.meta = m
-	t.live = nil
+	t.live, t.columns = nil, nil
 	t.serialPos = -1
 	pos := make([]int, len(m.Fields)) // posició dins del registre
 	for i, f := range m.Fields {
@@ -79,6 +80,7 @@ func (t *Table) setMeta(m tableMeta) error {
 				t.serialPos = pos[i]
 			}
 			t.live = append(t.live, i)
+			t.columns = append(t.columns, f.Name)
 		}
 	}
 	key := func(parts []partMeta) (k keySpec) {
@@ -158,6 +160,10 @@ func (t *Table) decode(rec []byte) ([]any, error) {
 	}
 	return row, nil
 }
+
+// Columns retorna els noms dels camps en l'ordre dels registres. No s'ha de
+// modificar.
+func (t *Table) Columns() []string { return t.columns }
 
 // Def retorna la definició actual.
 func (t *Table) Def() (Def, error) { return t.meta.def() }

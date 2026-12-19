@@ -1,0 +1,469 @@
+package goisam
+
+import (
+	"errors"
+	"fmt"
+	"iter"
+	"reflect"
+)
+
+// Store és una taula vista com una col·lecció d'estructures T.
+//
+// Cada mètode s'executa en una transacció pròpia. Per fer diverses operacions
+// en una de sola, dins d'un Update o un View cal fer servir With:
+//
+//	err := db.Update(func(tx *goisam.Tx) error {
+//		clients := clients.With(tx)
+//		...
+//	})
+//
+// Dins d'un Update, modificar un Store sense With es bloqueja per sempre, perquè
+// espera que acabi la transacció on és.
+type Store[T any] struct {
+	db *DB
+	tx *Tx // nil = una transacció per operació
+	m  *model
+}
+
+// OpenStore obre la taula name per desar-hi estructures T, i la crea si no
+// existeix.
+//
+// Cada camp exportat de T és un camp de la taula. El tag goisam:"nom,opcions"
+// en canvia el nom (per defecte, el de Go) i hi afegeix opcions; goisam:"-"
+// l'ignora. Les opcions són:
+//
+//	key          forma part de la clau primària (com a mínim un camp)
+//	serial       si val 0 en inserir, pren el número següent (int o int64)
+//	index        té un índex
+//	index=nom    forma part de l'índex nom, que pot tenir diversos camps
+//	unique       com index, però sense valors repetits; també unique=nom
+//	json         es desa com a JSON; serveix per a qualsevol tipus
+//
+// A key, index i unique s'hi pot afegir la posició dins la clau (si no, l'ordre
+// és el de l'estructura) i :desc per a l'ordre descendent. Per exemple:
+// index=ciutat_nom:2 o key:desc.
+//
+// S'admeten els enters, els reals, string, bool, []byte, time.Time i els tipus
+// definits a partir d'aquests. Un punter a qualsevol d'ells admet nil (NULL).
+// time.Time es desa amb precisió de microsegons i es llegeix en UTC. Un []byte
+// nil es llegeix com a buit. Els camps de les estructures incrustades compten
+// com si fossin de T.
+//
+// Si la taula ja existeix, s'adapta a T: s'hi afegeixen els camps nous (amb el
+// valor zero als registres existents) i es creen, es refan o s'esborren índexs.
+// Els camps de la taula que no són a T es conserven. Canviar la clau primària,
+// el tipus d'un camp o si és punter dona ErrSchema.
+func OpenStore[T any](db *DB, name string) (*Store[T], error) {
+	m, err := newModel(name, reflect.TypeFor[T]())
+	if err != nil {
+		return nil, err
+	}
+	if err := db.Update(m.sync); err != nil {
+		return nil, err
+	}
+	return &Store[T]{db: db, m: m}, nil
+}
+
+// With retorna el mateix Store lligat a una transacció.
+func (s *Store[T]) With(tx *Tx) *Store[T] { return &Store[T]{db: s.db, tx: tx, m: s.m} }
+
+func (s *Store[T]) run(own func(func(*Tx) error) error, f func(t *Table) error) error {
+	g := func(tx *Tx) error {
+		t, err := tx.Table(s.m.def.Name)
+		if err != nil {
+			return err
+		}
+		return f(t)
+	}
+	if s.tx != nil {
+		return g(s.tx)
+	}
+	return own(g)
+}
+
+// columns diu quin camp de T és cada camp de la taula; -1 si no en té.
+func (m *model) columns(t *Table) ([]int, error) {
+	names := t.Columns()
+	cols, found := make([]int, len(names)), 0
+	for i, name := range names {
+		if p, ok := m.byName[name]; ok {
+			cols[i] = p
+			found++
+		} else {
+			cols[i] = -1
+		}
+	}
+	if found != len(m.fields) {
+		return nil, fmt.Errorf("%w: a la taula %q li falten camps de %v", ErrSchema, m.def.Name, m.typ)
+	}
+	return cols, nil
+}
+
+func (m *model) toStruct(t *Table, row []any, dst reflect.Value) error {
+	cols, err := m.columns(t)
+	if err != nil {
+		return err
+	}
+	for i, p := range cols {
+		if p >= 0 {
+			f := &m.fields[p]
+			if err := f.decode(dst.FieldByIndex(f.path), row[i]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// toRow converteix una estructura en registre. Els camps que no són a T queden
+// nil i se'n retornen les posicions.
+func (m *model) toRow(t *Table, v reflect.Value) (row []any, unknown []int, err error) {
+	cols, err := m.columns(t)
+	if err != nil {
+		return nil, nil, err
+	}
+	row = make([]any, len(cols))
+	for i, p := range cols {
+		if p < 0 {
+			unknown = append(unknown, i)
+			continue
+		}
+		f := &m.fields[p]
+		if row[i], err = f.encode(v.FieldByIndex(f.path)); err != nil {
+			return nil, nil, err
+		}
+	}
+	return row, unknown, nil
+}
+
+// serialField retorna el camp serial de v si n'hi ha i encara val zero.
+func (m *model) serialField(v reflect.Value) (reflect.Value, bool) {
+	if m.serial < 0 {
+		return v, false
+	}
+	f := v.FieldByIndex(m.fields[m.serial].path)
+	return f, f.IsZero()
+}
+
+func (m *model) insert(t *Table, v reflect.Value) error {
+	row, unknown, err := m.toRow(t, v)
+	if err != nil {
+		return err
+	}
+	if len(unknown) > 0 {
+		d, err := t.Def()
+		if err != nil {
+			return err
+		}
+		for _, i := range unknown {
+			if f := d.Fields[i]; !f.Nullable && !f.Serial {
+				row[i] = zeroValue(f.Kind)
+			}
+		}
+	}
+	field, auto := m.serialField(v)
+	if !auto {
+		return t.Insert(row...)
+	}
+	for i, name := range t.Columns() {
+		if name == m.fields[m.serial].name {
+			row[i] = nil
+		}
+	}
+	id, err := t.InsertSerial(row...)
+	if err != nil {
+		return err
+	}
+	field.SetInt(id)
+	return nil
+}
+
+func zeroValue(k Kind) any {
+	switch k {
+	case Int64:
+		return int64(0)
+	case Uint64:
+		return uint64(0)
+	case Float64:
+		return float64(0)
+	case String:
+		return ""
+	case Bytes:
+		return []byte{}
+	}
+	return false
+}
+
+// replace substitueix el registre amb la mateixa clau. Els camps que T no
+// coneix conserven el valor, i un serial de fora de la clau que valgui zero,
+// també.
+func (m *model) replace(t *Table, v reflect.Value) error {
+	row, unknown, err := m.toRow(t, v)
+	if err != nil {
+		return err
+	}
+	field, keepSerial := m.serialField(v)
+	if len(unknown) == 0 && !keepSerial {
+		return t.Update(row...)
+	}
+	names := t.Columns()
+	pk := make([]any, len(m.def.Key))
+	for i, k := range m.def.Key {
+		for j, name := range names {
+			if name == k.Name {
+				pk[i] = row[j]
+			}
+		}
+	}
+	old, err := t.Get(pk...)
+	if err != nil {
+		return err
+	}
+	for _, i := range unknown {
+		row[i] = old[i]
+	}
+	var serial int64
+	if keepSerial {
+		for i, name := range names {
+			if name == m.fields[m.serial].name {
+				row[i] = old[i]
+				serial, _ = old[i].(int64)
+			}
+		}
+	}
+	if err := t.Update(row...); err != nil {
+		return err
+	}
+	if keepSerial {
+		field.SetInt(serial)
+	}
+	return nil
+}
+
+// write aplica f a cada registre dins d'una sola transacció. Si la transacció
+// és pròpia i falla, torna a posar a zero els serials que s'havien assignat.
+func (s *Store[T]) write(recs []*T, f func(t *Table, v reflect.Value) error) error {
+	var assigned []reflect.Value
+	err := s.run(s.db.Update, func(t *Table) error {
+		for i, r := range recs {
+			if r == nil {
+				return fmt.Errorf("%w: el registre %d és nil", ErrRow, i)
+			}
+			v := reflect.ValueOf(r).Elem()
+			field, auto := s.m.serialField(v)
+			if err := f(t, v); err != nil {
+				return err
+			}
+			if auto {
+				assigned = append(assigned, field)
+			}
+		}
+		return nil
+	})
+	if err != nil && s.tx == nil {
+		for _, field := range assigned {
+			field.SetZero()
+		}
+	}
+	return err
+}
+
+// Insert afegeix registres, tots o cap si la transacció és pròpia. Si tenen un
+// camp serial a zero, hi escriu el número assignat. Retorna ErrDuplicate si la
+// clau primària o un valor unique ja hi són.
+func (s *Store[T]) Insert(recs ...*T) error { return s.write(recs, s.m.insert) }
+
+// Update substitueix els registres que tenen la mateixa clau primària. Si algun
+// no hi és, retorna ErrNotFound.
+func (s *Store[T]) Update(recs ...*T) error { return s.write(recs, s.m.replace) }
+
+// Upsert substitueix els registres que ja hi són i insereix els altres.
+func (s *Store[T]) Upsert(recs ...*T) error {
+	return s.write(recs, func(t *Table, v reflect.Value) error {
+		err := s.m.replace(t, v)
+		if errors.Is(err, ErrNotFound) {
+			err = s.m.insert(t, v)
+		}
+		return err
+	})
+}
+
+// Delete esborra el registre amb aquesta clau primària, o retorna ErrNotFound.
+func (s *Store[T]) Delete(key ...any) error {
+	key, err := s.m.args("", key)
+	if err != nil {
+		return err
+	}
+	return s.run(s.db.Update, func(t *Table) error { return t.Delete(key...) })
+}
+
+// Get retorna el registre amb aquesta clau primària, o ErrNotFound.
+func (s *Store[T]) Get(key ...any) (T, error) {
+	var rec, zero T
+	key, err := s.m.args("", key)
+	if err != nil {
+		return zero, err
+	}
+	err = s.run(s.db.View, func(t *Table) error {
+		row, err := t.Get(key...)
+		if err != nil {
+			return err
+		}
+		return s.m.toStruct(t, row, reflect.ValueOf(&rec).Elem())
+	})
+	if err != nil {
+		return zero, err
+	}
+	return rec, nil
+}
+
+// All recorre tots els registres per ordre de clau primària. Vegeu Query.All.
+func (s *Store[T]) All() iter.Seq2[T, error] { return s.By("").All() }
+
+// By comença una consulta en l'ordre d'un índex ("" = clau primària).
+func (s *Store[T]) By(index string) Query[T] { return Query[T]{s: s, index: index, limit: -1} }
+
+// Query és una consulta sobre un índex. Els mètodes que l'afinen en retornen una
+// còpia, i no es llegeix res fins que es crida All, Slice, First o Count:
+//
+//	for c, err := range clients.By("ciutat").Eq("Girona").All() { ... }
+//
+// Els límits accepten només els primers camps de l'índex, i llavors inclouen (o
+// exclouen) tots els registres que hi coincideixen. Segueixen l'ordre de
+// l'índex: en un camp desc, From és el valor més gran.
+type Query[T any] struct {
+	s        *Store[T]
+	index    string
+	from, to *bound
+	reverse  bool
+	limit    int
+}
+
+type bound struct {
+	vals []any
+	open bool // el límit queda fora
+}
+
+// Eq tria els registres amb aquests valors.
+func (q Query[T]) Eq(vals ...any) Query[T] { return q.From(vals...).To(vals...) }
+
+// From tria els registres a partir de vals, inclosos.
+func (q Query[T]) From(vals ...any) Query[T] { q.from = &bound{vals, false}; return q }
+
+// After tria els registres posteriors a vals.
+func (q Query[T]) After(vals ...any) Query[T] { q.from = &bound{vals, true}; return q }
+
+// To tria els registres fins a vals, inclosos.
+func (q Query[T]) To(vals ...any) Query[T] { q.to = &bound{vals, false}; return q }
+
+// Before tria els registres anteriors a vals.
+func (q Query[T]) Before(vals ...any) Query[T] { q.to = &bound{vals, true}; return q }
+
+// Reverse inverteix el sentit del recorregut; els límits no canvien.
+func (q Query[T]) Reverse() Query[T] { q.reverse = !q.reverse; return q }
+
+// Limit retorna com a màxim n registres.
+func (q Query[T]) Limit(n int) Query[T] { q.limit = max(n, 0); return q }
+
+// each crida f amb el cursor a cada registre fins que retorna false.
+func (q Query[T]) each(f func(t *Table, c *Cursor) (bool, error)) error {
+	bounds := [2]*bound{q.from, q.to}
+	for i, b := range bounds {
+		if b != nil {
+			vals, err := q.s.m.args(q.index, b.vals)
+			if err != nil {
+				return err
+			}
+			bounds[i] = &bound{vals, b.open}
+		}
+	}
+	return q.s.run(q.s.db.View, func(t *Table) error {
+		c, err := t.Cursor(q.index)
+		if err != nil {
+			return err
+		}
+		// En sentit invers es comença pel límit superior i tot es gira.
+		start, end, dir := bounds[0], bounds[1], 1
+		edge, closed, open, next := c.First, c.Seek, c.SeekGT, c.Next
+		if q.reverse {
+			start, end, dir = end, start, -1
+			edge, closed, open, next = c.Last, c.SeekLE, c.SeekLT, c.Prev
+		}
+		var ok bool
+		switch {
+		case start == nil:
+			ok = edge()
+		case start.open:
+			ok = open(start.vals...)
+		default:
+			ok = closed(start.vals...)
+		}
+		for n := 0; ok && n != q.limit; n++ {
+			if end != nil {
+				d, err := c.Compare(end.vals...)
+				if err != nil {
+					return err
+				}
+				if d *= dir; d > 0 || d == 0 && end.open {
+					return nil
+				}
+			}
+			if more, err := f(t, c); err != nil || !more {
+				return err
+			}
+			ok = next()
+		}
+		return c.Err()
+	})
+}
+
+// All recorre els registres de la consulta. Si hi ha un error, el dona a l'última
+// volta. Fora d'una transacció, el recorregut veu les dades tal com eren en
+// començar, i dins del bucle es pot modificar el Store.
+func (q Query[T]) All() iter.Seq2[T, error] {
+	return func(yield func(T, error) bool) {
+		err := q.each(func(t *Table, c *Cursor) (bool, error) {
+			var rec T
+			row, err := c.Row()
+			if err == nil {
+				err = q.s.m.toStruct(t, row, reflect.ValueOf(&rec).Elem())
+			}
+			if err != nil {
+				return false, err
+			}
+			return yield(rec, nil), nil
+		})
+		if err != nil {
+			var zero T
+			yield(zero, err)
+		}
+	}
+}
+
+// Slice retorna tots els registres de la consulta.
+func (q Query[T]) Slice() ([]T, error) {
+	var out []T
+	for rec, err := range q.All() {
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+// First retorna el primer registre de la consulta, o ErrNotFound.
+func (q Query[T]) First() (T, error) {
+	for rec, err := range q.All() {
+		return rec, err
+	}
+	var zero T
+	return zero, ErrNotFound
+}
+
+// Count compta els registres de la consulta sense llegir-los.
+func (q Query[T]) Count() (int, error) {
+	n := 0
+	err := q.each(func(*Table, *Cursor) (bool, error) { n++; return true, nil })
+	return n, err
+}

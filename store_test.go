@@ -1,0 +1,653 @@
+package goisam
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"math/rand"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func emptyDB(t testing.TB) *DB {
+	t.Helper()
+	db, err := Open(filepath.Join(t.TempDir(), "t.db"), &Options{NoSync: true})
+	must(t, err)
+	t.Cleanup(func() {
+		if err := db.Check(); err != nil {
+			t.Error(err)
+		}
+		db.Close()
+	})
+	return db
+}
+
+func store[T any](t testing.TB, db *DB, name string) *Store[T] {
+	t.Helper()
+	s, err := OpenStore[T](db, name)
+	must(t, err)
+	return s
+}
+
+func ptr[T any](v T) *T { return &v }
+
+type client struct {
+	ID     int64   `goisam:"id,key,serial"`
+	Nom    string  `goisam:"nom,index=ciutat_nom:2"`
+	Ciutat string  `goisam:"ciutat,index=ciutat_nom:1"`
+	NIF    *string `goisam:"nif,unique"`
+	Edat   int     `goisam:"edat,index:desc"`
+	cau    int
+}
+
+func clientStore(t testing.TB) *Store[client] {
+	s := store[client](t, emptyDB(t), "clients")
+	must(t, s.Insert(
+		&client{Nom: "Carla", Ciutat: "Girona", Edat: 30, NIF: ptr("C")},
+		&client{Nom: "Bernat", Ciutat: "Reus", Edat: 50},
+		&client{Nom: "Anna", Ciutat: "Girona", Edat: 40},
+		&client{Nom: "David", Ciutat: "Vic", Edat: 30},
+	))
+	return s
+}
+
+func TestStoreCRUD(t *testing.T) {
+	s := clientStore(t)
+	c := client{Nom: "Emma", Ciutat: "Vic", NIF: ptr("E"), cau: 7}
+	must(t, s.Insert(&c))
+	if c.ID != 5 || c.cau != 7 {
+		t.Fatalf("%+v", c)
+	}
+	got, err := s.Get(5)
+	if c.cau = 0; err != nil || !reflect.DeepEqual(got, c) {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	got.Edat = 33
+	must(t, s.Update(&got))
+	if again, _ := s.Get(int8(5)); again.Edat != 33 {
+		t.Fatalf("%+v", again)
+	}
+	wantErr(t, s.Update(&client{ID: 99}), ErrNotFound)
+	wantErr(t, s.Update(&client{}), ErrNotFound)
+	must(t, s.Upsert(&client{ID: 5, Nom: "Emma2"}, &client{ID: 50, Nom: "nou"}))
+	f := client{Nom: "Ferran"}
+	must(t, s.Upsert(&f))
+	if f.ID != 51 {
+		t.Fatalf("%+v", f)
+	}
+	must(t, s.Delete(5))
+	wantErr(t, s.Delete(5), ErrNotFound)
+	_, err = s.Get(5)
+	wantErr(t, err, ErrNotFound)
+	_, err = s.Get("cinc")
+	wantErr(t, err, ErrKeyType)
+	_, err = s.Get(struct{}{})
+	wantErr(t, err, ErrKeyType)
+	_, err = s.Get()
+	wantErr(t, err, ErrRow)
+	wantErr(t, s.Insert(nil), ErrRow)
+}
+
+func TestStoreInsertIsAllOrNothing(t *testing.T) {
+	s := clientStore(t)
+	a, b := client{Nom: "X"}, client{Nom: "Y", NIF: ptr("C")}
+	wantErr(t, s.Insert(&a, &b), ErrDuplicate)
+	if n, err := s.By("").Count(); n != 4 || err != nil || a.ID != 0 || b.ID != 0 {
+		t.Fatal(n, err, a.ID, b.ID)
+	}
+	b.NIF = nil
+	must(t, s.Insert(&a, &b))
+	if a.ID != 5 || b.ID != 6 {
+		t.Fatal(a.ID, b.ID)
+	}
+}
+
+func names(t testing.TB, q Query[client]) string {
+	t.Helper()
+	cs, err := q.Slice()
+	must(t, err)
+	n, err := q.Count()
+	must(t, err)
+	if n != len(cs) {
+		t.Fatalf("Count %d, Slice %d", n, len(cs))
+	}
+	var out []string
+	for _, c := range cs {
+		out = append(out, c.Nom[:1])
+	}
+	return strings.Join(out, "")
+}
+
+func TestStoreQueries(t *testing.T) {
+	s := clientStore(t)
+	ciutat, edat, id := s.By("ciutat_nom"), s.By("edat"), s.By("")
+	for i, tc := range []struct {
+		q    Query[client]
+		want string
+	}{
+		{id, "CBAD"},
+		{id.Reverse(), "DABC"},
+		{id.Reverse().Reverse(), "CBAD"},
+		{id.After(1).Before(4), "BA"},
+		{id.From(2).To(3).Reverse(), "AB"},
+		{id.Limit(2), "CB"},
+		{id.Limit(0), ""},
+		{id.Reverse().Limit(1), "D"},
+		{ciutat, "ACBD"},
+		{ciutat.Eq("Girona"), "AC"},
+		{ciutat.Eq("Girona").Reverse(), "CA"},
+		{ciutat.Eq("Girona", "Carla"), "C"},
+		{ciutat.After("Girona"), "BD"},
+		{ciutat.After("Girona").Reverse(), "DB"},
+		{ciutat.Before("Reus"), "AC"},
+		{ciutat.Before("Reus").Reverse(), "CA"},
+		{ciutat.From("H").To("S"), "B"},
+		{ciutat.Eq("Lleida"), ""},
+		{edat, "BACD"}, // descendent
+		{edat.From(40), "ACD"},
+		{edat.From(45).To(30), "ACD"},
+		{edat.After(40.0 - 10), ""},
+	} {
+		if i == 21 { // un real no val per a un camp enter
+			_, err := tc.q.Slice()
+			wantErr(t, err, ErrKeyType)
+			_, err = tc.q.Count()
+			wantErr(t, err, ErrKeyType)
+			continue
+		}
+		if got := names(t, tc.q); got != tc.want {
+			t.Errorf("cas %d: %q, esperava %q", i, got, tc.want)
+		}
+	}
+	if c, err := s.By("nif").Eq("C").First(); err != nil || c.Nom != "Carla" {
+		t.Fatal(c, err)
+	}
+	if got := names(t, s.By("nif").Eq(nil)); got != "BAD" {
+		t.Fatal(got)
+	}
+	_, err := s.By("nif").Eq("Z").First()
+	wantErr(t, err, ErrNotFound)
+	_, err = s.By("res").First()
+	wantErr(t, err, ErrNoIndex)
+	_, err = id.To("x").Slice()
+	wantErr(t, err, ErrKeyType)
+}
+
+func TestStoreModifyInsideLoop(t *testing.T) {
+	s := clientStore(t)
+	loop := func(s *Store[client]) {
+		for c, err := range s.All() {
+			must(t, err)
+			c.Edat++
+			must(t, s.Update(&c))
+		}
+	}
+	loop(s)
+	must(t, s.db.Update(func(tx *Tx) error { loop(s.With(tx)); return nil }))
+	for range s.All() {
+		break
+	}
+	if c, _ := s.Get(1); c.Edat != 32 {
+		t.Fatal(c)
+	}
+}
+
+func TestStoreWith(t *testing.T) {
+	s := clientStore(t)
+	boom := errors.New("boom")
+	wantErr(t, s.db.Update(func(tx *Tx) error {
+		s := s.With(tx)
+		must(t, s.Delete(1))
+		must(t, s.Insert(&client{Nom: "Z"}))
+		if n, _ := s.By("").Count(); n != 4 {
+			t.Fatal(n)
+		}
+		_, err := s.Get(1)
+		wantErr(t, err, ErrNotFound)
+		return boom
+	}), boom)
+	if _, err := s.Get(1); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, s.db.View(func(tx *Tx) error { return s.With(tx).Delete(1) }), ErrReadOnly)
+}
+
+type estat string
+
+type base struct {
+	Creat time.Time
+}
+
+type adreca struct {
+	Carrer string
+	Num    int
+}
+
+type tot struct {
+	base
+	K1   uint16 `goisam:",key:2"`
+	K2   estat  `goisam:",key:1:desc"`
+	I    int
+	I8   int8
+	U    uint64
+	F32  float32
+	F64  float64
+	S    string
+	B    bool
+	Y    []byte
+	D    time.Duration
+	PI   *int32
+	PT   *time.Time
+	PY   *[]byte
+	PB   *bool
+	J    []adreca          `goisam:"adreces,json"`
+	M    map[string]int    `goisam:",json"`
+	Any  any               `goisam:",json"`
+	Fora map[string]string `goisam:"-"`
+}
+
+func TestStoreAllTypesRoundTrip(t *testing.T) {
+	s := store[tot](t, emptyDB(t), "tot")
+	rng := rand.New(rand.NewSource(1))
+	randTime := func() time.Time { return time.UnixMicro(rng.Int63n(1 << 52)).UTC() }
+	var want []tot
+	for i := range 200 {
+		v := tot{
+			base: base{randTime()}, K1: uint16(i), K2: estat(fmt.Sprint(rng.Intn(3))),
+			I: -rng.Int(), I8: int8(rng.Intn(256)), U: rng.Uint64(), F32: rng.Float32(), F64: rng.NormFloat64(),
+			S: fmt.Sprint(rng.Int()), B: rng.Intn(2) == 0, Y: []byte{byte(i)}, D: time.Duration(i) * time.Hour,
+			J: []adreca{{"Major", i}}, M: map[string]int{"a": i}, Any: "x",
+		}
+		if i%2 == 0 {
+			v.PI, v.PT, v.PY, v.PB = ptr(int32(i)), ptr(randTime()), ptr([]byte("p")), ptr(false)
+		}
+		want = append(want, v)
+		must(t, s.Insert(&v))
+	}
+	for _, w := range want {
+		if got, err := s.Get(w.K2, w.K1); err != nil || !reflect.DeepEqual(got, w) {
+			t.Fatalf("%v\n%+v\n%+v", err, got, w)
+		}
+	}
+	slices.SortFunc(want, func(a, b tot) int {
+		if c := strings.Compare(string(b.K2), string(a.K2)); c != 0 {
+			return c
+		}
+		return int(a.K1) - int(b.K1)
+	})
+	if got, err := s.By("").Slice(); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatal("ordre incorrecte", err)
+	}
+	// Valors zero: només []byte nil torna diferent (buit).
+	must(t, s.Insert(&tot{}))
+	got, err := s.Get("", 0)
+	if !got.Creat.IsZero() || got.Y == nil {
+		t.Fatalf("%+v", got)
+	}
+	if got.Y = nil; err != nil || !reflect.DeepEqual(got, tot{}) {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	wantErr(t, s.Insert(&tot{K1: 999, Any: func() {}}), ErrRow)
+}
+
+func TestStoreKeyArgs(t *testing.T) {
+	type r struct {
+		U uint64    `goisam:",key"`
+		F float64   `goisam:",index"`
+		T time.Time `goisam:",index"`
+		I int64     `goisam:",index"`
+	}
+	s := store[r](t, emptyDB(t), "r")
+	now := time.Now()
+	must(t, s.Insert(&r{7, 2, now, 3}))
+	for name, q := range map[string]Query[r]{
+		"uint amb int":      s.By("").Eq(7),
+		"float amb int":     s.By("F").Eq(2),
+		"float amb uint":    s.By("F").Eq(uint(2)),
+		"temps":             s.By("T").Eq(now),
+		"int amb uint":      s.By("I").Eq(uint8(3)),
+		"punter":            s.By("I").Eq(ptr(3)),
+		"amb clau al final": s.By("I").Eq(3, 7),
+	} {
+		if n, err := q.Count(); n != 1 || err != nil {
+			t.Errorf("%s: %d, %v", name, n, err)
+		}
+	}
+	_, err := s.Get(-7)
+	wantErr(t, err, ErrKeyType)
+	_, err = s.By("I").Eq(uint64(math.MaxUint64)).Count()
+	wantErr(t, err, ErrKeyType)
+}
+
+func TestBadModels(t *testing.T) {
+	db := emptyDB(t)
+	open := map[string]func() error{
+		"no struct": func() error { _, err := OpenStore[int](db, "x"); return err },
+		"temps":     func() error { _, err := OpenStore[time.Time](db, "x"); return err },
+		"sense clau": func() error {
+			_, err := OpenStore[struct{ A int }](db, "x")
+			return err
+		},
+		"opció": func() error {
+			_, err := OpenStore[struct {
+				A int `goisam:",kye"`
+			}](db, "x")
+			return err
+		},
+		"opció buida": func() error {
+			_, err := OpenStore[struct {
+				A int `goisam:",key,"`
+			}](db, "x")
+			return err
+		},
+		"no exportat": func() error {
+			_, err := OpenStore[struct {
+				A int `goisam:",key"`
+				b int `goisam:"b"`
+			}](db, "x")
+			return err
+		},
+		"repetit": func() error {
+			_, err := OpenStore[struct {
+				A int `goisam:",key"`
+				B int `goisam:"A"`
+			}](db, "x")
+			return err
+		},
+		"tipus": func() error {
+			_, err := OpenStore[struct {
+				A int `goisam:",key"`
+				B []string
+			}](db, "x")
+			return err
+		},
+		"serial string": func() error {
+			_, err := OpenStore[struct {
+				A string `goisam:",key,serial"`
+			}](db, "x")
+			return err
+		},
+		"dos serials": func() error {
+			_, err := OpenStore[struct {
+				A int `goisam:",key,serial"`
+				B int `goisam:",serial"`
+			}](db, "x")
+			return err
+		},
+		"json clau": func() error {
+			_, err := OpenStore[struct {
+				A int `goisam:",key,json"`
+			}](db, "x")
+			return err
+		},
+		"index i unique": func() error {
+			_, err := OpenStore[struct {
+				A int `goisam:",key,index=i"`
+				B int `goisam:",unique=i"`
+			}](db, "x")
+			return err
+		},
+		"clau punter": func() error {
+			_, err := OpenStore[struct {
+				A *int `goisam:",key"`
+			}](db, "x")
+			return err
+		},
+	}
+	for name, f := range open {
+		if err := f(); !errors.Is(err, ErrSchema) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, s := range []string{"", "key=x", "index=", "serial:1", "json:desc", "key:0", "key:1:2", "key:desc:desc", "key:asc"} {
+		if _, err := parseOption(s); err == nil {
+			t.Errorf("%q no hauria de ser vàlida", s)
+		}
+	}
+}
+
+func TestStoreMigration(t *testing.T) {
+	type v1 struct {
+		ID   int    `goisam:",key,serial"`
+		Nom  string `goisam:",index"`
+		Codi string `goisam:",unique"`
+		Vell int
+	}
+	type v2 struct {
+		Nou   string `goisam:",index"`
+		ID    int    `goisam:",key,serial"`
+		Nom   string `goisam:",index:desc"` // l'índex canvia
+		Codi  string // ja no és únic
+		Opt   *int
+		Quan  time.Time
+		Dades []byte
+		J     []int `goisam:",json"`
+	}
+	db := emptyDB(t)
+	old := store[v1](t, db, "t")
+	must(t, old.Insert(&v1{Nom: "Anna", Codi: "a", Vell: 9}, &v1{Nom: "Bernat", Codi: "b", Vell: 8}))
+
+	s := store[v2](t, db, "t")
+	want := v2{ID: 1, Nom: "Anna", Codi: "a", Dades: []byte{}}
+	got, err := s.Get(1)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	if r, err := s.By("Nom").First(); err != nil || r.Nom != "Bernat" {
+		t.Fatal(r, err)
+	}
+	if n, err := s.By("Nou").Eq("").Count(); n != 2 || err != nil {
+		t.Fatal(n, err)
+	}
+	_, err = s.By("Codi").Count()
+	wantErr(t, err, ErrNoIndex)
+
+	// "Vell" no és a v2, però no es perd en actualitzar.
+	got.Nom = "Anna M."
+	got.Nou = "x"
+	must(t, s.Update(&got))
+	must(t, s.Upsert(&got))
+	third := v2{Nom: "Carla", Codi: "b"}
+	must(t, s.Insert(&third))
+	if r, err := old.Get(1); err != nil || r != (v1{1, "Anna M.", "a", 9}) {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	if r, err := old.Get(3); err != nil || r != (v1{3, "Carla", "b", 0}) {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	// Tornar a obrir amb la mateixa estructura no escriu res.
+	before := db.Stats().TxID
+	store[v2](t, db, "t")
+	if after := db.Stats().TxID; after != before {
+		t.Fatal("no calia escriure")
+	}
+	// Tornar a v1 demana l'índex únic, i ara hi ha duplicats: no canvia res.
+	_, err = OpenStore[v1](db, "t")
+	wantErr(t, err, ErrDuplicate)
+	if db.Stats().TxID != before {
+		t.Fatal("una migració fallida no ha de deixar rastre")
+	}
+	// Un índex de camps desconeguts es conserva.
+	type curta struct {
+		ID int `goisam:",key,serial"`
+	}
+	c := store[curta](t, db, "t")
+	must(t, c.Insert(&curta{}))
+	if n, err := s.By("Nou").Count(); n != 4 || err != nil {
+		t.Fatal(n, err)
+	}
+
+	for name, f := range map[string]func() error{
+		"tipus": func() error {
+			_, err := OpenStore[struct {
+				ID  int `goisam:",key,serial"`
+				Nom int
+			}](db, "t")
+			return err
+		},
+		"punter": func() error {
+			_, err := OpenStore[struct {
+				ID  int `goisam:",key,serial"`
+				Nom *string
+			}](db, "t")
+			return err
+		},
+		"serial": func() error {
+			_, err := OpenStore[struct {
+				ID int `goisam:",key"`
+			}](db, "t")
+			return err
+		},
+		"serial nou": func() error {
+			store[struct {
+				K string `goisam:",key"`
+			}](t, db, "u")
+			_, err := OpenStore[struct {
+				K string `goisam:",key"`
+				N int    `goisam:",serial"`
+			}](db, "u")
+			return err
+		},
+		"clau": func() error {
+			_, err := OpenStore[struct {
+				Nom string `goisam:",key"`
+			}](db, "t")
+			return err
+		},
+	} {
+		if err := f(); !errors.Is(err, ErrSchema) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestStoreIndexRedefined(t *testing.T) {
+	type v1 struct {
+		K int `goisam:",key"`
+		A int `goisam:",index=x"`
+		B int `goisam:",index=x"`
+	}
+	type v2 struct {
+		K int `goisam:",key"`
+		A int `goisam:",unique=x"`
+		B int `goisam:",unique=x"`
+	}
+	type v3 struct { // no coneix A, però fa servir el nom x
+		K int `goisam:",key"`
+		B int `goisam:",index=x"`
+	}
+	db := emptyDB(t)
+	must(t, store[v1](t, db, "t").Insert(&v1{1, 1, 1}, &v1{2, 1, 2}))
+	s := store[v2](t, db, "t")
+	wantErr(t, s.Insert(&v2{3, 1, 2}), ErrDuplicate)
+	if r, err := store[v3](t, db, "t").By("x").Eq(2).First(); err != nil || r.K != 2 {
+		t.Fatal(r, err)
+	}
+}
+
+// Un serial de fora de la clau es conserva si l'estructura el porta a zero.
+func TestStoreSerialOutsideKey(t *testing.T) {
+	type r struct {
+		K string `goisam:",key"`
+		N int    `goisam:",serial"`
+		V int
+	}
+	s := store[r](t, emptyDB(t), "r")
+	a, b := r{K: "a"}, r{K: "b"}
+	must(t, s.Insert(&a, &b))
+	u := r{K: "b", V: 5}
+	must(t, s.Update(&u))
+	w := r{K: "b", V: 6}
+	must(t, s.Upsert(&w))
+	x := r{K: "c"}
+	must(t, s.Upsert(&x))
+	if got, err := s.Get("b"); err != nil || got != (r{"b", 2, 6}) || u.N != 2 || w.N != 2 || x.N != 3 {
+		t.Fatal(got, err, u, w, x)
+	}
+}
+
+// Si la taula canvia mentre hi ha un Store obert, s'ha de veure un error i no
+// dades barrejades.
+func TestStoreTableChangedUnderneath(t *testing.T) {
+	s := clientStore(t)
+	table := func(f func(tb *Table) error) {
+		t.Helper()
+		must(t, s.db.Update(func(tx *Tx) error {
+			tb, err := tx.Table("clients")
+			must(t, err)
+			return f(tb)
+		}))
+	}
+	table(func(tb *Table) error { return tb.AddField(Field{Name: "extra", Kind: Bytes, Default: []byte("e")}) })
+	c, err := s.Get(1)
+	must(t, err)
+	must(t, s.Update(&c))
+	must(t, s.Insert(&client{Nom: "Z"}))
+	table(func(tb *Table) error {
+		if row, err := tb.Get(1); err != nil || string(row[5].([]byte)) != "e" {
+			t.Fatal(row, err)
+		}
+		must(t, tb.DropIndex("edat"))
+		return tb.DropField("edat")
+	})
+	_, err = s.Get(1)
+	wantErr(t, err, ErrSchema)
+	wantErr(t, s.Insert(&client{}), ErrSchema)
+	table(func(tb *Table) error { return tb.AddField(Field{Name: "edat", Kind: String, Nullable: true}) })
+	must(t, s.db.Update(func(tx *Tx) error {
+		tb, _ := tx.Table("clients")
+		row, _ := tb.Get(1)
+		row[5] = "vell"
+		return tb.Update(row...)
+	}))
+	_, err = s.Get(1)
+	wantErr(t, err, ErrSchema)
+	_, err = s.Get(2) // NULL en un camp que no és punter
+	wantErr(t, err, ErrSchema)
+	_, err = s.By("").Slice()
+	wantErr(t, err, ErrSchema)
+	must(t, s.db.Update(func(tx *Tx) error { return tx.DropTable("clients") }))
+	_, err = s.Get(1)
+	wantErr(t, err, ErrNoTable)
+}
+
+func TestStoreOverflowOnRead(t *testing.T) {
+	type gran struct {
+		K int `goisam:",key"`
+		V int
+		U uint64
+	}
+	type petit struct {
+		K int `goisam:",key"`
+		V int8
+		U uint8
+	}
+	db := emptyDB(t)
+	must(t, store[gran](t, db, "t").Insert(&gran{1, 127, 255}, &gran{2, 128, 0}, &gran{3, 0, 256}))
+	s := store[petit](t, db, "t")
+	if r, err := s.Get(1); err != nil || r != (petit{1, 127, 255}) {
+		t.Fatal(r, err)
+	}
+	for _, k := range []int{2, 3} {
+		_, err := s.Get(k)
+		wantErr(t, err, ErrSchema)
+	}
+}
+
+func BenchmarkStoreGet(b *testing.B) {
+	s := clientStore(b)
+	must(b, s.db.View(func(tx *Tx) error {
+		s := s.With(tx)
+		b.ResetTimer()
+		for range b.N {
+			if _, err := s.Get(1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+}

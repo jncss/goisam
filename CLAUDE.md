@@ -10,6 +10,8 @@ Mòdul: `github.com/jncss/goisam`.
 - **Un sol fitxer** amb dades i índexs dins el mateix espai de pàgines.
 - **Registres de mida variable**, amb esquema opcional de camps tipats.
 - API amb **cursors explícits** (sense l'estat ocult de "registre actual").
+- **Molt fàcil de programar**: la interfície principal són estructures Go amb tags
+  (`OpenStore`).
 
 ## Decisions de disseny preses
 
@@ -41,6 +43,9 @@ Mòdul: `github.com/jncss/goisam`.
 - [x] Camps `Serial` (autoincrementals), amb el comptador al catàleg.
 - [x] API pública al paquet arrel ([goisam.go](goisam.go)): `Open`, `Update`, `View`, `Check`, `Stats`. Exemple a [example_test.go](example_test.go).
 - [x] Eina [cmd/goisam](cmd/goisam/main.go): `check fitxer` i `dump fitxer [taula]` (JSON per línies).
+- [x] Estructures amb tags: `OpenStore[T]`, `Store` i `Query` ([store.go](store.go), [model.go](model.go)). Documentació d'ús al [README.md](README.md).
+
+Cap pas pendent decidit.
 
 ## Contracte del pager (cal respectar-lo des del B+tree)
 
@@ -80,6 +85,15 @@ Mòdul: `github.com/jncss/goisam`.
 - Una `Tx` és d'una sola goroutine; per llegir en paral·lel, una `BeginRead` a cadascuna.
 - Si mentre es recorre un índex se'n modifiquen els camps, un registre pot tornar a aparèixer.
 
+## Contracte de `Store`
+
+- Tags: `goisam:"nom,opció[=índex][:posició][:desc]"`; una opció desconeguda és un error (per detectar errades).
+- L'estructura mana sobre els índexs (en crea, en refà i n'esborra), però **mai esborra camps**: els que no coneix es conserven en `Update`/`Upsert`, i en `Insert` queden a NULL o al valor zero. Els índexs sobre camps desconeguts tampoc es toquen.
+- Els camps es relacionen per nom amb `Table.Columns()` a cada operació, perquè l'esquema pot canviar amb el `Store` obert.
+- `time.Time` es desa com a `Int64` en **microsegons** (en nanosegons el valor zero no hi cabria) i es llegeix en UTC.
+- Un serial a zero vol dir "assigna'n un" a `Insert`/`Upsert`, i "conserva el que hi ha" si és fora de la clau i el registre ja existeix.
+- Cada mètode obre la seva transacció, tret que el `Store` vingui de `With(tx)`.
+
 ## Contracte de l'API pública
 
 - El paquet arrel només hi posa `DB` i `Tx`; `Table`, `Cursor`, `Def`... són àlies dels tipus de `table`. Un error nou que l'usuari hagi de comprovar s'ha de reexportar a `goisam.go`.
@@ -95,7 +109,7 @@ Mòdul: `github.com/jncss/goisam`.
 - `Spec.Encode` amb menys valors que camps dona un prefix de clau (per a `Seek` i recorreguts per rang).
 - `Field.Nullable` posa un byte de marca davant del valor (`0x00` = NULL, `0x01` = valor); sense `Nullable`, la codificació no canvia.
 - `Spec.PrefixLen` diu on acaben els camps: serveix per separar la clau primària del final d'una entrada d'índex.
-- No hi ha tipus de data (una data pot anar com a `Int64` en nanosegons).
+- No hi ha tipus de data: `Store` desa `time.Time` com a `Int64` en microsegons.
 
 ## Com treballar-hi
 

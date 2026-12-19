@@ -131,6 +131,20 @@ func (c *Cursor) Matches(vals ...any) bool {
 	return bytes.HasPrefix(c.c.Key(), prefix)
 }
 
+// Compare compara els primers camps de la clau actual amb vals, en l'ordre de
+// l'índex: negatiu si la clau va abans, 0 si hi coincideix i positiu si va
+// després.
+func (c *Cursor) Compare(vals ...any) (int, error) {
+	if !c.Valid() {
+		return 0, ErrNotFound
+	}
+	prefix, err := c.spec.Encode(nil, vals...)
+	if err != nil || bytes.HasPrefix(c.c.Key(), prefix) {
+		return 0, err
+	}
+	return bytes.Compare(c.c.Key(), prefix), nil
+}
+
 // Key retorna els valors de la clau actual sense llegir el registre. En un
 // índex són els camps indexats seguits de la clau primària.
 func (c *Cursor) Key() ([]any, error) {

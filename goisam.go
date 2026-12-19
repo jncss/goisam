@@ -1,16 +1,20 @@
 // Package goisam és un motor d'emmagatzematge embegut: taules amb esquema,
 // clau primària i índexs secundaris dins d'un sol fitxer, amb transaccions.
 //
+//	type Client struct {
+//		ID     int64  `goisam:"id,key,serial"`
+//		Nom    string `goisam:"nom"`
+//		Ciutat string `goisam:"ciutat,index"`
+//	}
+//
 //	db, err := goisam.Open("dades.db", nil)
 //	...
-//	defer db.Close()
-//	err = db.Update(func(tx *goisam.Tx) error {
-//		t, err := tx.Table("clients")
-//		if err != nil {
-//			return err
-//		}
-//		return t.Insert(nil, "Anna", "Girona")
-//	})
+//	clients, err := goisam.OpenStore[Client](db, "clients")
+//	...
+//	err = clients.Insert(&Client{Nom: "Anna", Ciutat: "Girona"})
+//
+// OpenStore explica els tags. Per treballar amb taules definides en temps
+// d'execució hi ha Tx.CreateTable, Table i Cursor.
 //
 // # Transaccions
 //

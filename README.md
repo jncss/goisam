@@ -1,0 +1,103 @@
+# goisam
+
+Base de dades embeguda per a Go: taules amb índexs i transaccions en un sol
+fitxer, sense servidor ni dependències. Les taules es defineixen amb
+estructures de Go i tags.
+
+```go
+type Client struct {
+	ID     int64   `goisam:"id,key,serial"`
+	Nom    string  `goisam:"nom"`
+	Ciutat string  `goisam:"ciutat,index"`
+	NIF    *string `goisam:"nif,unique"`
+}
+
+db, err := goisam.Open("dades.db", nil)
+defer db.Close()
+
+clients, err := goisam.OpenStore[Client](db, "clients")
+
+anna := Client{Nom: "Anna", Ciutat: "Girona"}
+err = clients.Insert(&anna)            // anna.ID ja té el número assignat
+
+c, err := clients.Get(anna.ID)         // goisam.ErrNotFound si no hi és
+c.Ciutat = "Vic"
+err = clients.Update(&c)
+err = clients.Delete(c.ID)
+
+for c, err := range clients.By("ciutat").Eq("Girona").All() {
+	// ...
+}
+```
+
+Cal Go 1.23 o posterior.
+
+## Tags
+
+`goisam:"nom,opcions"`. Sense nom, es fa servir el del camp; `goisam:"-"`
+l'ignora.
+
+| Opció | Significat |
+|---|---|
+| `key` | Clau primària. Obligatòria; pot tenir diversos camps. |
+| `serial` | Si val 0 en inserir, pren el número següent. |
+| `index`, `index=nom` | Índex. Amb el mateix nom a diversos camps, índex compost. |
+| `unique`, `unique=nom` | Índex sense valors repetits (els `nil` no compten). |
+| `json` | Es desa com a JSON: per a llistes, mapes, estructures... |
+
+A `key`, `index` i `unique` s'hi pot afegir la posició dins la clau i `:desc`:
+`index=ciutat_nom:2`, `key:desc`.
+
+Tipus: enters, reals, `string`, `bool`, `[]byte`, `time.Time` (microsegons, en
+UTC) i els definits a partir d'aquests. Un punter admet `nil`.
+
+## Consultes
+
+`By("índex")` segueix l'ordre d'un índex, i `By("")` el de la clau primària.
+
+```go
+q := clients.By("ciutat")
+q.Eq("Girona")                  // exactament
+q.From("G").To("R")             // rang, extrems inclosos
+q.After("G").Before("R")        // rang, extrems exclosos
+q.Reverse().Limit(10)           // els 10 últims
+
+q.All()    // iterador
+q.Slice()  // []Client
+q.First()  // el primer, o ErrNotFound
+q.Count()
+```
+
+## Transaccions
+
+Cada operació és una transacció. Per agrupar-ne diverses:
+
+```go
+err := db.Update(func(tx *goisam.Tx) error {
+	clients := clients.With(tx)
+	// ... si es retorna un error, no es desa res
+})
+```
+
+**Dins d'un `Update`, feu servir sempre `With(tx)`.** Escriure-hi sense fer-ho es
+bloqueja per sempre.
+
+Hi ha un sol escriptor alhora i tants lectors com calgui (`db.View`), que no es
+bloquegen entre ells. Només un procés pot tenir el fitxer obert.
+
+## Canvis a l'estructura
+
+`OpenStore` adapta la taula: afegeix els camps nous (amb el valor zero als
+registres que ja hi ha) i crea, refà o esborra índexs. Un camp que es treu de
+l'estructura no s'esborra de la taula. Canviar un camp de nom equival a treure'l
+i afegir-ne un de nou. Canviar-ne el tipus, o la clau primària, dona `ErrSchema`.
+
+## Eina
+
+```
+go install github.com/jncss/goisam/cmd/goisam@latest
+goisam check dades.db            # comprova el fitxer
+goisam dump dades.db [taula]     # el bolca en JSON
+```
+
+Per treballar sense estructures hi ha `Tx.CreateTable`, `Table` i `Cursor`.

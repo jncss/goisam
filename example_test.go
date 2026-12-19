@@ -9,6 +9,13 @@ import (
 	"github.com/jncss/goisam"
 )
 
+type Client struct {
+	ID     int64   `goisam:"id,key,serial"`
+	Nom    string  `goisam:"nom"`
+	Ciutat string  `goisam:"ciutat,index"`
+	NIF    *string `goisam:"nif,unique"` // un punter admet nil (NULL)
+}
+
 func Example() {
 	dir, err := os.MkdirTemp("", "goisam")
 	if err != nil {
@@ -21,60 +28,46 @@ func Example() {
 	}
 	defer db.Close()
 
-	err = db.Update(func(tx *goisam.Tx) error {
-		t, err := tx.CreateTable(goisam.Def{
-			Name: "clients",
-			Fields: []goisam.Field{
-				{Name: "id", Kind: goisam.Int64, Serial: true},
-				{Name: "nom", Kind: goisam.String},
-				{Name: "ciutat", Kind: goisam.String, Nullable: true},
-			},
-			Key: []goisam.KeyField{{Name: "id"}},
-			Indexes: []goisam.Index{
-				{Name: "ciutat", Fields: []goisam.KeyField{{Name: "ciutat"}, {Name: "nom"}}},
-			},
-		})
-		if err != nil {
-			return err
-		}
-		for _, c := range [][2]string{{"Carla", "Girona"}, {"Bernat", "Reus"}, {"Anna", "Girona"}} {
-			id, err := t.InsertSerial(nil, c[0], c[1])
-			if err != nil {
-				return err
-			}
-			fmt.Println("inserit", id, c[0])
-		}
-		return nil
-	})
+	// Crea la taula, o l'adapta si l'estructura ha canviat.
+	clients, err := goisam.OpenStore[Client](db, "clients")
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	err = db.View(func(tx *goisam.Tx) error {
-		t, err := tx.Table("clients")
+	anna := Client{Nom: "Anna", Ciutat: "Girona"}
+	if err := clients.Insert(&anna, &Client{Nom: "Bernat", Ciutat: "Reus"}, &Client{Nom: "Carla", Ciutat: "Girona"}); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("l'Anna té l'identificador", anna.ID)
+
+	for c, err := range clients.By("ciutat").Eq("Girona").All() {
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(c.ID, c.Nom)
+	}
+
+	// Diverses operacions en una sola transacció.
+	err = db.Update(func(tx *goisam.Tx) error {
+		clients := clients.With(tx)
+		c, err := clients.Get(2)
 		if err != nil {
 			return err
 		}
-		c, err := t.Cursor("ciutat")
-		if err != nil {
+		c.Ciutat = "Vic"
+		if err := clients.Update(&c); err != nil {
 			return err
 		}
-		for ok := c.Seek("Girona"); ok && c.Matches("Girona"); ok = c.Next() {
-			row, err := c.Row()
-			if err != nil {
-				return err
-			}
-			fmt.Println(row...)
-		}
-		return c.Err()
+		return clients.Delete(anna.ID)
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
+	n, err := clients.By("ciutat").From("G").Count()
+	fmt.Println(n, err)
 	// Output:
-	// inserit 1 Carla
-	// inserit 2 Bernat
-	// inserit 3 Anna
-	// 3 Anna Girona
-	// 1 Carla Girona
+	// l'Anna té l'identificador 1
+	// 1 Anna
+	// 3 Carla
+	// 2 <nil>
 }
