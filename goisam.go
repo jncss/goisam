@@ -195,6 +195,10 @@ func (tx *Tx) DropTable(name string) error { return tx.tx.DropTable(name) }
 // Update executa f dins d'una transacció d'escriptura. Si f retorna nil, els
 // canvis es confirmen i, quan Update retorna, ja són al disc. Si retorna un
 // error, o hi ha un panic, es descarten tots.
+//
+// Si el que falla és el disc just en confirmar, no se sap si els canvis s'hi han
+// desat. A partir de llavors Update retorna ErrFailed, i cal tancar i tornar a
+// obrir el fitxer: es trobaran tots els canvis o cap.
 func (db *DB) Update(f func(tx *Tx) error) error {
 	tx, err := table.BeginWrite(db.p)
 	if err != nil {

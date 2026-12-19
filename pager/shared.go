@@ -193,8 +193,8 @@ func (p *Pager) refresh() error {
 }
 
 func (p *Pager) readMeta() (Meta, error) {
-	m0, err0 := readMetaAt(p.f, 0)
-	m1, err1 := readMetaAt(p.f, int64(p.pageSize))
+	m0, err0 := readMetaAt(p.d, 0)
+	m1, err1 := readMetaAt(p.d, int64(p.pageSize))
 	if err0 != nil || (err1 == nil && m1.TxID > m0.TxID) {
 		m0, err0 = m1, err1
 	}

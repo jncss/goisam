@@ -66,6 +66,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -129,6 +130,16 @@ type Options struct {
 	// Shared deixa que altres processos tinguin el fitxer obert alhora, si
 	// també el demanen. Vegeu shared.go.
 	Shared bool
+
+	wrap func(disk) disk // per als tests: simula errors i talls de corrent
+}
+
+// disk és el que cal del fitxer de dades per llegir-lo i escriure'l.
+type disk interface {
+	io.ReaderAt
+	io.WriterAt
+	Truncate(size int64) error
+	Sync() error
 }
 
 func (o *Options) resolve() Options {
@@ -219,7 +230,7 @@ func parseMeta(b []byte) (Meta, error) {
 	return m, nil
 }
 
-func readMetaAt(f *os.File, off int64) (Meta, error) {
+func readMetaAt(f io.ReaderAt, off int64) (Meta, error) {
 	buf := make([]byte, metaSize)
 	if _, err := f.ReadAt(buf, off); err != nil {
 		return Meta{}, err
@@ -277,7 +288,8 @@ func pageIntact(id PageID, page []byte) bool {
 
 // Pager és el fitxer de pàgines.
 type Pager struct {
-	f        *os.File
+	f        *os.File // per als bloquejos i per tancar-lo
+	d        disk     // el mateix fitxer, per a les dades
 	pageSize int
 	noSync   bool
 	busy     time.Duration
@@ -302,8 +314,13 @@ type Pager struct {
 }
 
 func newPager(f *os.File, o Options, m Meta, fileSize int64) *Pager {
+	d := disk(f)
+	if o.wrap != nil {
+		d = o.wrap(d)
+	}
 	return &Pager{
 		f:        f,
+		d:        d,
 		pageSize: int(m.PageSize),
 		noSync:   o.NoSync,
 		busy:     o.BusyTimeout,
@@ -520,7 +537,7 @@ func (p *Pager) readPage(id, numPages PageID) ([]byte, error) {
 		return b, nil
 	}
 	buf := make([]byte, p.pageSize)
-	if _, err := p.f.ReadAt(buf, int64(id)*int64(p.pageSize)); err != nil {
+	if _, err := p.d.ReadAt(buf, int64(id)*int64(p.pageSize)); err != nil {
 		return nil, fmt.Errorf("pager: llegint la pàgina %d: %w", id, err)
 	}
 	if !pageIntact(id, buf) {
@@ -534,17 +551,52 @@ func (p *Pager) sync() error {
 	if p.noSync {
 		return nil
 	}
-	if err := p.f.Sync(); err != nil {
+	if err := p.d.Sync(); err != nil {
 		// Després d'un fsync fallit el nucli pot haver descartat pàgines
 		// brutes: continuar seria perillós.
-		p.mu.Lock()
-		if p.failed == nil {
-			p.failed = err
-		}
-		p.mu.Unlock()
-		return err
+		return p.fail(err)
 	}
 	return nil
+}
+
+// secureMeta assegura que la meta actual sigui al disc. Un commit reutilitza
+// pàgines de l'anterior: si l'actual no hi fos i se n'anés la llum, no en
+// quedaria cap de bona. Si l'ha escrit un altre procés, o un que ja ha mort, no
+// se sap si en va arribar a fer l'fsync, o si li va fallar.
+//
+// Amb un fsync no n'hi ha prou: si l'anterior va fallar, el sistema operatiu dona
+// la pàgina per neta i no la torna a escriure. Per això es reescriu igual. Les
+// dades no cal, perquè la meta només s'escriu quan ja són al disc.
+func (p *Pager) secureMeta(m Meta) error {
+	if err := p.writeMeta(m); err != nil {
+		return err
+	}
+	if err := p.sync(); err != nil {
+		return err
+	}
+	p.durable = m.TxID
+	return nil
+}
+
+func (p *Pager) writeMeta(m Meta) error {
+	b := make([]byte, p.pageSize)
+	m.marshal(b)
+	if _, err := p.d.WriteAt(b, int64(m.TxID%2)*int64(p.pageSize)); err != nil {
+		// Pot haver arribat sencera al disc. Si es continués des de l'anterior,
+		// es reutilitzarien pàgines que aquesta fa servir.
+		return p.fail(fmt.Errorf("pager: escrivint la meta-pàgina: %w", err))
+	}
+	return nil
+}
+
+// fail deixa el Pager inservible i retorna err.
+func (p *Pager) fail(err error) error {
+	p.mu.Lock()
+	if p.failed == nil {
+		p.failed = err
+	}
+	p.mu.Unlock()
+	return err
 }
 
 // ---------------------------------------------------------------- lectura
@@ -773,8 +825,9 @@ func (t *WriteTx) finish() {
 
 // Commit fa durables els canvis: escriu les pàgines noves i la llista de
 // lliures, fsync, escriu la nova meta-page i fsync. Si retorna error, la
-// transacció s'ha descartat (però si l'error és d'fsync el Pager queda
-// inutilitzable: tanca'l i reobre'l).
+// transacció s'ha descartat, tret que l'error sigui d'fsync o en escriure la
+// meta-page: llavors no se sap si s'ha confirmat, i el Pager queda inservible
+// (ErrFailed) fins que es tanqui i es reobri.
 func (t *WriteTx) Commit() error {
 	if t.done {
 		return ErrTxDone
@@ -844,18 +897,15 @@ func (t *WriteTx) commit() error {
 		}
 	}
 
-	// Es poden reutilitzar pàgines de la meta anterior a l'actual, i per tant
-	// l'actual ja ha de ser al disc. Si l'ha escrit un procés que va morir abans
-	// de l'fsync, o un altre que encara hi és, no se sap.
 	if p.durable != t.meta.TxID {
-		if err := p.sync(); err != nil {
+		if err := p.secureMeta(t.meta); err != nil {
 			return err
 		}
 	}
 
 	// El fitxer ha de cobrir totes les pàgines abans d'escriure.
 	if need := int64(numPages) * ps; need > p.fileSize {
-		if err := p.f.Truncate(need); err != nil {
+		if err := p.d.Truncate(need); err != nil {
 			return fmt.Errorf("pager: ampliant el fitxer: %w", err)
 		}
 		p.fileSize = need
@@ -868,7 +918,7 @@ func (t *WriteTx) commit() error {
 	slices.Sort(order)
 	for _, id := range order {
 		sealPage(id, t.dirty[id])
-		if _, err := p.f.WriteAt(t.dirty[id], int64(id)*ps); err != nil {
+		if _, err := p.d.WriteAt(t.dirty[id], int64(id)*ps); err != nil {
 			return fmt.Errorf("pager: escrivint la pàgina %d: %w", id, err)
 		}
 	}
@@ -883,7 +933,7 @@ func (t *WriteTx) commit() error {
 			le.PutUint64(buf[8:], uint64(fl[i+1]))
 		}
 		sealPage(id, buf)
-		if _, err := p.f.WriteAt(buf, int64(id)*ps); err != nil {
+		if _, err := p.d.WriteAt(buf, int64(id)*ps); err != nil {
 			return fmt.Errorf("pager: escrivint la llista de lliures: %w", err)
 		}
 	}
@@ -900,10 +950,8 @@ func (t *WriteTx) commit() error {
 	for _, v := range newPending {
 		m.counts.pending += len(v)
 	}
-	mb := make([]byte, p.pageSize)
-	m.marshal(mb)
-	if _, err := p.f.WriteAt(mb, int64(txid%2)*ps); err != nil {
-		return fmt.Errorf("pager: escrivint la meta-pàgina: %w", err)
+	if err := p.writeMeta(m); err != nil {
+		return err
 	}
 	if err := p.sync(); err != nil {
 		return err

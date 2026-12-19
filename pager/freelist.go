@@ -71,7 +71,7 @@ func (p *Pager) loadFreelist() error {
 		if id < MetaPages || id >= n {
 			return fmt.Errorf("%w: pàgina %d de la llista de lliures fora de rang", ErrCorrupt, id)
 		}
-		if _, err := p.f.ReadAt(buf, int64(id)*int64(p.pageSize)); err != nil {
+		if _, err := p.d.ReadAt(buf, int64(id)*int64(p.pageSize)); err != nil {
 			return fmt.Errorf("pager: llegint llista de lliures: %w", err)
 		}
 		if !pageIntact(id, buf) {

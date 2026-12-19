@@ -58,7 +58,9 @@ Pendent: mode compartit a Windows i macOS.
 - Una pàgina alliberada per la transacció T només es reutilitza quan cap lector amb txid < T és viu. Excepció: la cadena de la llista de lliures antiga (clau `reusable` de `pending`), que cap lector llegeix, es reutilitza a la transacció següent; si esperés els lectors, el fitxer creixeria exponencialment.
 - Cada commit reescriu tota la llista de lliures: el cost és proporcional a les pàgines lliures o pendents (uns 0,5 ms amb 50.000). No s'ha d'ordenar al commit; ho fa `loadFreelist`.
 - Amb una `WriteTx` oberta, `BeginWrite()` i `Close()` esperen com a màxim `BusyTimeout` i llavors donen `ErrBusy` (al pager, 0 = sense límit). `Stats()` no espera mai: dona els comptadors publicats per l'últim escriptor, coherents amb `TxID`.
-- Si `fsync` falla, el pager queda en `ErrFailed` i s'ha de tancar i reobrir.
+- Si falla un `fsync` o l'escriptura de la meta-page, no se sap si el commit s'ha desat: el pager queda en `ErrFailed` i s'ha de tancar i reobrir. Els altres errors d'escriptura descarten la transacció i es pot continuar.
+- Abans de reutilitzar res, `commit` ha de saber que la meta actual és al disc (`durable`); si no, `secureMeta` la **reescriu** i fa `fsync`. Només amb l'`fsync` no n'hi ha prou: després d'un de fallit, Linux dona la pàgina per neta.
+- Tot accés a les dades passa per `p.d` (interfície `disk`), no per `p.f`: així el simulador de [pager/crash_test.go](pager/crash_test.go) el pot interceptar.
 - Els **primers 4 bytes** de cada pàgina (`PageHeader`) són del pager: hi posa el checksum al `Commit`. La capa superior no els ha de fer servir.
 - Una pàgina amb checksum incorrecte dona `pager.ErrCorrupt` en llegir-la.
 - A Windows no hi ha bloqueig de fitxer (`lock_other.go` és un stub).
@@ -71,7 +73,6 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - Cada tram de la llista de lliures porta el txid que el va alliberar: un altre procés ha de saber què pot reutilitzar.
 - Llegir la meta i apuntar-se (lector), i mirar qui hi ha apuntat (escriptor), es fa amb la taula de lectors bloquejada. Sense això, un escriptor podria reciclar pàgines d'un lector que tot just comença.
 - El torn d'escriptura té una cua (`queueLock`): sense, un procés que no para d'escriure deixa els altres esperant segons.
-- Abans de reutilitzar res, `commit` fa un `fsync` si no consta que la meta actual sigui al disc (`durable`): la pot haver escrit un procés que va morir abans del seu. Això no ho cobreix cap test.
 - Bloquejos OFD (per `Open`, no per procés): dos `Open` del mateix procés serveixen per provar-ho. Prova llarga: `GOISAM_STRESS=60s go test -run SharedProcesses .`
 - `cmd/goisam` obre en mode compartit si hi ha el fitxer `-readers`.
 
@@ -135,4 +136,5 @@ El disseny és al comentari de [pager/shared.go](pager/shared.go). El que no s'h
 - Cada capa nova s'ha de validar com les anteriors: tests unitaris + **test amb model aleatori** contra un model simple en memòria + **caigudes simulades** (restaurar la meta-page antiga després d'un commit). Per comprovar que els tests serveixen, trenca el codi a propòsit (mutació) i verifica que algun test falla.
 - Si un test pot quedar-se penjat amb una `WriteTx` oberta, assegura un `Rollback` automàtic amb `t.Cleanup`.
 - Llicència MIT. La CI ([.github/workflows/test.yml](.github/workflows/test.yml)) prova Go 1.23 i l'última versió a Linux, macOS i Windows. En local: `GOTOOLCHAIN=go1.23.0 go test ./...` i `GOARCH=386 go test ./...`.
+- Qualsevol canvi al commit o a la llista de lliures s'ha de passar pel simulador de talls de corrent una bona estona: `GOISAM_STRESS=30s go test -run PowerLoss ./pager`.
 - Dependències: només la llibreria estàndard de Go.
