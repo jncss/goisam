@@ -57,7 +57,7 @@ func TestReadOnly(t *testing.T) {
 	must(t, a.View(func(a *all) error { _, err := a.Clients.Get(anna.ID); return err }))
 	must(t, db.Check())
 	must(t, db.CopyTo(filepath.Join(dir, "copy.db")))
-	_, err = db.Backup(dir, 0)
+	_, err = db.Backup(dir, nil)
 	must(t, err)
 	must(t, db.Close())
 

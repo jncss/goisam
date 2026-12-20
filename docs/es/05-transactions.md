@@ -95,6 +95,8 @@ err = shop.Update(func(s *Shop) error {
 - `OpenAll` crea o adapta todas las tablas en una sola transacción: si una no encaja,
   no toca ninguna.
 - `shop.View` hace lo mismo para leer.
+- `shop.Update` es la transacción, y `s.Clients.Update(&anna)` sustituye un registro, como
+  hace `clients.Update` fuera: comparten el nombre pero no el trabajo.
 - Dentro de una transacción, `s.Update` y `s.View` **continúan en ella**, en lugar de abrir
   otra. Puedes escribir métodos de `Shop` que usen `Update` y llamarlos
   solos o desde otro. El ejemplo de [Relacionar tablas](06-relations.md) lo hace.

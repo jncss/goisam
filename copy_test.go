@@ -90,7 +90,7 @@ func TestCopyToFromDamagedFile(t *testing.T) {
 		dst := filepath.Join(t.TempDir(), "c.db")
 		err = d.CopyTo(dst)
 		dir := t.TempDir()
-		_, errB := d.Backup(dir, 1)
+		_, errB := d.Backup(dir, &BackupOptions{Keep: 1})
 		if n := len(listDir(t, dir)); errors.Is(errB, ErrCorrupt) != errors.Is(err, ErrCorrupt) || (n == 0) != (errB != nil) {
 			t.Fatalf("CopyTo: %v, Backup: %v, with %d files", err, errB, n)
 		}

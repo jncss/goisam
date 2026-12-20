@@ -26,7 +26,8 @@ structs `Client`, `Invoice` and `Line`, `shop` is a struct with all the tables, 
 | [`DB.Check`](#dbcheck) | Reads the whole file and checks it: checksums, structure and indexes. |
 | [`DB.Stats`](#dbstats) | Internal counters: pages, free space, cache... |
 | [`DB.CopyTo`](#dbcopyto) | Copies the database to a new compact file, while it is in use. |
-| [`DB.Backup`](#dbbackup) | Makes a compressed and checked backup in a folder, and keeps the `keep` newest ones. |
+| [`DB.Backup`](#dbbackup) | Makes a compressed and checked backup in a folder. |
+| [`BackupOptions`](#backupoptions) | Options of `Backup`: `Keep` is how many backups of the database to keep, counting the new one; the oldest are deleted (0 = none). |
 | [`Restore`](#restore) | Creates a database from a backup. |
 
 **[Tables with structs](#tables-with-structs)**
@@ -320,16 +321,26 @@ err := db.CopyTo("compact.db")
 
 ### `DB.Backup`
 
-`func (db *DB) Backup(dir string, keep int) (string, error)`
+`func (db *DB) Backup(dir string, opts *BackupOptions) (string, error)`
 
-Makes a compressed and checked backup in a folder, and keeps the `keep` newest ones.
+Makes a compressed and checked backup in a folder. `opts` can be `nil`.
 
 ```go
-name, err := db.Backup("backups", 30)
+name, err := db.Backup("backups", nil)
 if err != nil {
 	return err
 }
 fmt.Println(name) // backups/data-20261231-235959Z.db.gz
+```
+
+### `BackupOptions`
+
+`type BackupOptions struct`
+
+Options of `Backup`: `Keep` is how many backups of the database to keep, counting the new one; the oldest are deleted (0 = none).
+
+```go
+name, err := db.Backup("backups", &goisam.BackupOptions{Keep: 30})
 ```
 
 ### `Restore`

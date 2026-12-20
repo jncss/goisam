@@ -95,6 +95,8 @@ err = shop.Update(func(s *Shop) error {
 - `OpenAll` crea o adapta totes les taules en una sola transacció: si una no encaixa,
   no en toca cap.
 - `shop.View` fa el mateix per llegir.
+- `shop.Update` és la transacció, i `s.Clients.Update(&anna)` substitueix un registre, com
+  fa `clients.Update` fora: comparteixen el nom però no la feina.
 - Dins d'una transacció, `s.Update` i `s.View` **hi continuen**, en lloc d'obrir-ne una
   altra. Podeu escriure mètodes de `Shop` que facin servir `Update` i cridar-los
   sols o des d'un altre. L'exemple de [Relacionar taules](06-relations.md) ho fa.

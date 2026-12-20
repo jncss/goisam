@@ -27,6 +27,16 @@ const oldTmp = 24 * time.Hour
 // backupExt is added to the extension of the database: backups are compressed.
 const backupExt = ".gz"
 
+// BackupOptions configures Backup. nil is the same as the default values.
+type BackupOptions struct {
+	// Keep > 0 deletes, once the new backup is done, the oldest ones of this
+	// database until Keep are left, counting the new one (0 = delete none).
+	// It only touches files with a name like these, compressed or not; if two
+	// databases have the same name, each one needs its own folder. If the cleanup
+	// fails, Backup returns the error and the path too: the backup is there.
+	Keep int
+}
+
 // Backup makes a compressed backup in the folder dir, which must exist, and
 // returns the path of the new file. Its name is that of the database with the
 // date, in UTC: for data.db, data-20261231-235959Z.db.gz. Restore gets the
@@ -37,12 +47,12 @@ const backupExt = ".gz"
 // that is damaged. It also reads the compressed file back. While it is being
 // made, the folder needs room for the copy without compressing too.
 //
-// With keep > 0, once the new backup is done it deletes the oldest ones of this
-// database until keep are left, counting the new one. It only touches files
-// with a name like these, compressed or not; if two databases have the same
-// name, each one needs its own folder. If the cleanup fails, it returns the
-// error and the path too: the backup is there.
-func (db *DB) Backup(dir string, keep int) (string, error) {
+// opts can be nil: then no old backup is deleted. See BackupOptions.
+func (db *DB) Backup(dir string, opts *BackupOptions) (string, error) {
+	var keep int
+	if opts != nil {
+		keep = opts.Keep
+	}
 	// Without creating the folder: if it is on a disk that is not mounted, the
 	// backups would end up on this one without anybody noticing.
 	if fi, err := os.Stat(dir); err != nil {

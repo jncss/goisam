@@ -193,7 +193,7 @@ func runLoad(args []string, in io.Reader, out io.Writer) error {
 }
 
 func backup(db *goisam.DB, out io.Writer, dir string, keep int) error {
-	path, err := db.Backup(dir, keep)
+	path, err := db.Backup(dir, &goisam.BackupOptions{Keep: keep})
 	if path != "" {
 		fmt.Fprintln(out, "ok:", path)
 	}

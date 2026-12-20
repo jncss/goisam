@@ -95,6 +95,8 @@ err = shop.Update(func(s *Shop) error {
 - `OpenAll` creates or adapts all the tables in a single transaction: if one does not
   match, none is touched.
 - `shop.View` does the same for reading.
+- `shop.Update` is the transaction, and `s.Clients.Update(&anna)` replaces a record, as
+  `clients.Update` does outside: they share the name but not the job.
 - Within a transaction, `s.Update` and `s.View` **carry on in it**, instead of opening
   another one. You can write methods of `Shop` that use `Update` and call them on their own
   or from another one. The example in [Relating tables](06-relations.md) does it.

@@ -22,7 +22,7 @@ import (
 //
 //	err = shop.Update(func(s *Shop) error {
 //		// Everything done with s is in the same transaction.
-//		if err := s.Clients.Update(&anna); err != nil {
+//		if err := s.Clients.Update(&anna); err != nil { // replaces the record
 //			return err
 //		}
 //		return s.Invoices.Insert(&inv)

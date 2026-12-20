@@ -77,7 +77,7 @@ func makeBackups(ctx context.Context, db *goisam.DB, folder string, every time.D
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
-		if name, err := db.Backup(folder, 30); err != nil {
+		if name, err := db.Backup(folder, &goisam.BackupOptions{Keep: 30}); err != nil {
 			log.Print("WARNING, backup: ", err)
 		} else {
 			log.Print("backup: ", name)

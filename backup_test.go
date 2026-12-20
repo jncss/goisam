@@ -49,7 +49,7 @@ func TestBackup(t *testing.T) {
 	dir := t.TempDir()
 	for i := range 5 { // several in the same second
 		must(t, insert(db, fmt.Sprint("n", i)))
-		name, err := db.Backup(dir, 0)
+		name, err := db.Backup(dir, nil)
 		must(t, err)
 		if filepath.Dir(name) != dir || len(listDir(t, dir)) != i+1 {
 			t.Fatal(name, listDir(t, dir))
@@ -61,13 +61,13 @@ func TestBackup(t *testing.T) {
 		must(t, c.Close())
 	}
 	names := listDir(t, dir)
-	last, err := db.Backup(dir, 3)
+	last, err := db.Backup(dir, &BackupOptions{Keep: 3})
 	must(t, err)
 	want := append(slices.Clone(names[3:]), filepath.Base(last))
 	if got := listDir(t, dir); !slices.Equal(got, want) {
 		t.Fatalf("%v are left, want %v", got, want)
 	}
-	last, err = db.Backup(dir, 1)
+	last, err = db.Backup(dir, &BackupOptions{Keep: 1})
 	must(t, err)
 	if got := listDir(t, dir); !slices.Equal(got, []string{filepath.Base(last)}) {
 		t.Fatal(got)
@@ -75,7 +75,7 @@ func TestBackup(t *testing.T) {
 	// Read-only permissions do not prevent checking it.
 	if runtime.GOOS != "windows" {
 		must(t, os.Chmod(path, 0o400))
-		last, err = db.Backup(dir, 1)
+		last, err = db.Backup(dir, &BackupOptions{Keep: 1})
 		must(t, err)
 		if fi, err := os.Stat(last); err != nil || fi.Mode().Perm() != 0o400 {
 			t.Fatal(fi, err)
@@ -109,7 +109,7 @@ func TestBackupCleansOnlyItsOwn(t *testing.T) {
 	past := time.Now().Add(-2 * oldTmp)
 	must(t, errors.Join(os.Chtimes(abandoned, past, past), os.Chtimes(abandoned2, past, past)))
 
-	name, err := db.Backup(dir, 2)
+	name, err := db.Backup(dir, &BackupOptions{Keep: 2})
 	must(t, err)
 	want := append(foreign, future, filepath.Base(name))
 	slices.Sort(want)
@@ -117,7 +117,7 @@ func TestBackupCleansOnlyItsOwn(t *testing.T) {
 		t.Fatalf("left\n%q, want\n%q", got, want)
 	}
 	// Even if there are newer ones, the one just made is not deleted.
-	name, err = db.Backup(dir, 1)
+	name, err = db.Backup(dir, &BackupOptions{Keep: 1})
 	must(t, err)
 	if got := listDir(t, dir); !slices.Contains(got, filepath.Base(name)) || slices.Contains(got, future) {
 		t.Fatal(got)
@@ -135,16 +135,16 @@ func TestBackupFailureKeepsOldOnes(t *testing.T) {
 	}
 	// An index with one entry too many: it can be copied, but it is not correct.
 	damageIndex(t, db)
-	name, err := db.Backup(dir, 1)
+	name, err := db.Backup(dir, &BackupOptions{Keep: 1})
 	wantErr(t, err, ErrCorrupt)
 	if got := listDir(t, dir); name != "" || !slices.Equal(got, []string{old}) {
 		t.Fatal(name, got)
 	}
 
-	if _, err := db.Backup(filepath.Join(dir, "no"), 1); !errors.Is(err, os.ErrNotExist) {
+	if _, err := db.Backup(filepath.Join(dir, "no"), &BackupOptions{Keep: 1}); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
-	if _, err := db.Backup(filepath.Join(dir, old), 1); err == nil {
+	if _, err := db.Backup(filepath.Join(dir, old), &BackupOptions{Keep: 1}); err == nil {
 		t.Fatal("is not a folder")
 	}
 }
@@ -191,7 +191,7 @@ func TestBackupWhileWriting(t *testing.T) {
 	}()
 	dir := t.TempDir()
 	for range 10 {
-		name, err := db.Backup(dir, 2)
+		name, err := db.Backup(dir, &BackupOptions{Keep: 2})
 		if err != nil {
 			t.Error(err)
 			break
@@ -247,7 +247,7 @@ func TestConcurrentBackups(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range each {
-				name, err := db.Backup(dir, 0)
+				name, err := db.Backup(dir, nil)
 				if err != nil {
 					t.Error(err)
 				}
@@ -272,7 +272,7 @@ func TestBackupIsCompressed(t *testing.T) {
 	for i := range 500 {
 		must(t, insert(db, fmt.Sprint("a name that repeats itself ", i)))
 	}
-	name, err := db.Backup(t.TempDir(), 0)
+	name, err := db.Backup(t.TempDir(), nil)
 	must(t, err)
 	if !strings.HasSuffix(name, "Z.db.gz") {
 		t.Error(name)
@@ -301,7 +301,7 @@ func TestRestore(t *testing.T) {
 		must(t, insert(db, fmt.Sprint("n", i)))
 	}
 	dir := t.TempDir()
-	name, err := db.Backup(dir, 0)
+	name, err := db.Backup(dir, nil)
 	must(t, err)
 	good, err := os.ReadFile(name)
 	must(t, err)

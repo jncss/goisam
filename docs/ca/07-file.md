@@ -73,7 +73,7 @@ continuen des de l'últim commit.
 ## Còpies de seguretat
 
 ```go
-name, err := db.Backup("backups", 30)
+name, err := db.Backup("backups", &goisam.BackupOptions{Keep: 30})
 if err != nil {
 	return err
 }
@@ -81,7 +81,7 @@ fmt.Println("backup made:", name) // backups/data-20261231-235959Z.db.gz
 ```
 
 `Backup` fa una còpia a la carpeta, **la comprova sencera**, la comprimeix amb gzip i
-deixa només les 30 més noves. Amb un 0 no n'esborra cap. No atura les escriptures, i la còpia és del moment
+deixa només les 30 més noves. Amb `nil` en lloc de les opcions no n'esborra cap. No atura les escriptures, i la còpia és del moment
 en què es crida. Amb un fitxer de 2 GB triga entre un i dos minuts.
 
 - La carpeta ha d'existir. No la crea perquè, si fos en un disc que no està muntat, les

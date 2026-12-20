@@ -71,7 +71,7 @@ the last commit.
 ## Backups
 
 ```go
-name, err := db.Backup("backups", 30)
+name, err := db.Backup("backups", &goisam.BackupOptions{Keep: 30})
 if err != nil {
 	return err
 }
@@ -80,7 +80,7 @@ fmt.Println("backup made:", name) // backups/data-20261231-235959Z.db.gz
 
 `Backup` makes a copy in the folder, **checks all of it**, compresses it with gzip and leaves only
 the 30 newest ones.
-With a 0 it deletes none. It does not stop writes, and the copy is from the moment of the call.
+With `nil` instead of the options it deletes none. It does not stop writes, and the copy is from the moment of the call.
 With a 2 GB file it takes between one and two minutes.
 
 - The folder must exist. It is not created because, if it were on a disk that is not mounted,

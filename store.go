@@ -386,7 +386,10 @@ func (s *Store[T]) write(recs []*T, f func(t *Table, v reflect.Value) error) err
 func (s *Store[T]) Insert(recs ...*T) error { return s.write(recs, s.m.insert) }
 
 // Update replaces the records that have the same primary key. If any is not
-// there, it returns ErrNotFound.
+// there, it returns ErrNotFound. It is not the Update of DB or of Tables, which
+// opens a transaction: in shop.Update(func(s *Shop) error { return
+// s.Clients.Update(&anna) }), the first one is the transaction and the second
+// one replaces the record.
 func (s *Store[T]) Update(recs ...*T) error { return s.write(recs, s.m.replace) }
 
 // Modify calls f with the record that has this primary key and saves it as f

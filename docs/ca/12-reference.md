@@ -26,7 +26,8 @@ estructures `Client`, `Invoice` i `Line`, `shop` és una estructura amb totes le
 | [`DB.Check`](#dbcheck) | Llegeix tot el fitxer i el comprova: sumes de control, estructura i índexs. |
 | [`DB.Stats`](#dbstats) | Comptadors interns: pàgines, espai lliure, memòria cau... |
 | [`DB.CopyTo`](#dbcopyto) | Copia la base de dades a un fitxer nou i compacte, mentre es fa servir. |
-| [`DB.Backup`](#dbbackup) | Fa una còpia de seguretat comprimida i comprovada en una carpeta, i en conserva les `keep` més noves. |
+| [`DB.Backup`](#dbbackup) | Fa una còpia de seguretat comprimida i comprovada en una carpeta. |
+| [`BackupOptions`](#backupoptions) | Opcions de `Backup`: `Keep` és quantes còpies de la base de dades cal conservar, comptant-hi la nova; les més velles s'esborren (0 = cap). |
 | [`Restore`](#restore) | Crea una base de dades a partir d'una còpia de seguretat. |
 
 **[Taules amb estructures](#taules-amb-estructures)**
@@ -320,16 +321,26 @@ err := db.CopyTo("compact.db")
 
 ### `DB.Backup`
 
-`func (db *DB) Backup(dir string, keep int) (string, error)`
+`func (db *DB) Backup(dir string, opts *BackupOptions) (string, error)`
 
-Fa una còpia de seguretat comprimida i comprovada en una carpeta, i en conserva les `keep` més noves.
+Fa una còpia de seguretat comprimida i comprovada en una carpeta. `opts` pot ser `nil`.
 
 ```go
-name, err := db.Backup("backups", 30)
+name, err := db.Backup("backups", nil)
 if err != nil {
 	return err
 }
 fmt.Println(name) // backups/data-20261231-235959Z.db.gz
+```
+
+### `BackupOptions`
+
+`type BackupOptions struct`
+
+Opcions de `Backup`: `Keep` és quantes còpies de la base de dades cal conservar, comptant-hi la nova; les més velles s'esborren (0 = cap).
+
+```go
+name, err := db.Backup("backups", &goisam.BackupOptions{Keep: 30})
 ```
 
 ### `Restore`
