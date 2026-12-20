@@ -132,6 +132,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam load new.db data.json` | Loads what `dump` has written |
 | `goisam compact data.db new.db` | Makes a copy without free space |
 | `goisam drop data.db logs` | Drops the table `logs` with all its records. There is no undo |
+| `goisam rename data.db customers clients` | Changes the name of a table, and the `ref` that point to it |
 | `goisam backup data.db backups 30` | Makes a [backup](#backups) and keeps the 30 newest ones |
 | `goisam restore backups/data-….db.gz new.db` | [Gets the database back](#restoring) from a backup |
 

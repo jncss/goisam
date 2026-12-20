@@ -167,6 +167,21 @@ func TestOpenAllErrors(t *testing.T) {
 	try("must be exported", c, err)
 	d, err := OpenAll[opts](db)
 	try("can only be the name", d, err)
+	type badWas struct {
+		A *Store[client] `goisam:"x,was="`
+	}
+	type repeatedWas struct {
+		A *Store[client] `goisam:"x,was=y,was=y"`
+	}
+	type itselfWas struct {
+		A *Store[client] `goisam:"x,was=x"`
+	}
+	d1, err := OpenAll[badWas](db)
+	try("can only be the name", d1, err)
+	d2, err := OpenAll[repeatedWas](db)
+	try("is repeated", d2, err)
+	d3, err := OpenAll[itselfWas](db)
+	try("is repeated", d3, err)
 	e, err := OpenAll[notStore](db)
 	try("is not a *", e, err)
 	f, err := OpenAll[wrong](db)
@@ -201,4 +216,62 @@ func TestOpenAllErrors(t *testing.T) {
 		}
 	}()
 	new(shop).Update(func(*shop) error { return nil })
+}
+
+type oldBill struct {
+	ID       int64 `goisam:"id,key,serial"`
+	Customer int64 `goisam:"customer,index,ref=customers"`
+}
+
+type newBill struct {
+	ID       int64 `goisam:"id,key,serial"`
+	Customer int64 `goisam:"customer,index,ref=clients"`
+}
+
+func TestOpenAllRenames(t *testing.T) {
+	db := emptyDB(t)
+	type before struct {
+		Customers *Store[client]  `goisam:"customers"`
+		Bills     *Store[oldBill] `goisam:"bills"`
+	}
+	type after struct {
+		Clients  *Store[client]  `goisam:"clients,was=people,was=customers"`
+		Invoices *Store[newBill] `goisam:"invoices,was=bills"`
+	}
+	b, err := OpenAll[before](db)
+	must(t, err)
+	anna := client{Name: "Anna"}
+	must(t, b.Customers.Insert(&anna))
+	must(t, b.Bills.Insert(&oldBill{Customer: anna.ID}))
+
+	a, err := OpenAll[after](db)
+	must(t, err)
+	if c, err := a.Clients.Get(anna.ID); err != nil || c.Name != "Anna" {
+		t.Fatal(c, err)
+	}
+	if n, err := a.Invoices.By("customer").Eq(anna.ID).Count(); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	wantErr(t, a.Clients.Delete(anna.ID), ErrInUse)
+	wantErr(t, a.Invoices.Insert(&newBill{Customer: 99}), ErrNoRef)
+	must(t, db.View(func(tx *Tx) error {
+		if names := strings.Join(must2(tx.Tables()), " "); names != "clients invoices" {
+			t.Fatal(names)
+		}
+		return nil
+	}))
+
+	// Once renamed, opening it again changes nothing.
+	txid := db.Stats().TxID
+	must2(OpenAll[after](db))
+	if db.Stats().TxID != txid {
+		t.Fatal("opening again must not write")
+	}
+	// If the old name comes back, the current table is the one used.
+	must2(OpenAll[before](db))
+	must2(OpenAll[after](db))
+	if n, _ := a.Clients.By("").Count(); n != 1 {
+		t.Fatal(n)
+	}
+	must(t, db.Check())
 }

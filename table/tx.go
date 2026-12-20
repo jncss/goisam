@@ -250,3 +250,69 @@ func (tx *Tx) DropTable(name string) error {
 	delete(tx.tables, name)
 	return nil
 }
+
+// RenameTable changes the name of a table, without touching its data, and
+// updates the references (Field.Ref) of the tables that refer to it, including
+// its own. The *Table already open stays valid, with the new name.
+func (tx *Tx) RenameTable(old, name string) error {
+	if err := tx.writable(); err != nil {
+		return err
+	}
+	t, err := tx.Table(old)
+	if err != nil {
+		return err
+	}
+	if old == name {
+		return nil
+	}
+	if err := checkName("table", name); err != nil {
+		return fmt.Errorf("%w: %w", ErrSchema, err)
+	}
+	if _, ok, err := tx.cat.Get([]byte(name)); err != nil {
+		return err
+	} else if ok {
+		return fmt.Errorf("%w: %q", ErrTableExists, name)
+	}
+	from, err := tx.referers(old)
+	if err != nil {
+		return err
+	}
+	retarget := func(m *tableMeta) {
+		for i := range m.Fields {
+			if m.Fields[i].Ref == old {
+				m.Fields[i].Ref = name
+			}
+		}
+	}
+	// Nothing has been modified yet: from here on, an error leaves the transaction
+	// unusable.
+	m := t.meta.clone()
+	m.Name = name
+	retarget(&m)
+	if err := t.setMeta(m); err != nil {
+		return tx.fail(err)
+	}
+	if _, err := tx.cat.Delete([]byte(old)); err != nil {
+		return tx.fail(err)
+	}
+	delete(tx.tables, old)
+	tx.tables[name] = t
+	tx.refs = nil
+	if err := t.save(); err != nil {
+		return err
+	}
+	for _, o := range from {
+		if o == t {
+			continue
+		}
+		m := o.meta.clone()
+		retarget(&m)
+		if err := o.setMeta(m); err != nil {
+			return tx.fail(err)
+		}
+		if err := o.save(); err != nil {
+			return err
+		}
+	}
+	return nil
+}

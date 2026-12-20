@@ -246,6 +246,11 @@ func (tx *Tx) CreateTable(d Def) (*Table, error) { return tx.tx.CreateTable(d) }
 // DropTable drops a table with all its data.
 func (tx *Tx) DropTable(name string) error { return tx.tx.DropTable(name) }
 
+// RenameTable changes the name of a table without touching its data. The ref
+// of the tables that refer to it changes too. The structs have to say the new
+// name: in OpenAll, with was=old the rename is done by itself.
+func (tx *Tx) RenameTable(old, name string) error { return tx.tx.RenameTable(old, name) }
+
 // Update runs f within a write transaction. If f returns nil, the changes are
 // committed and, when Update returns, they are already on disk. If it returns
 // an error, or panics, they are all discarded.

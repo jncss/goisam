@@ -105,6 +105,7 @@ estructuras `Client`, `Invoice` y `Line`, y `shop` es una estructura con todas l
 | [`Tx.Table`](#txtable) | Abre una tabla, o da `ErrNoTable`. |
 | [`Tx.Tables`](#txtables) | Los nombres de todas las tablas, ordenados. |
 | [`Tx.DropTable`](#txdroptable) | Elimina una tabla con todos sus datos. |
+| [`Tx.RenameTable`](#txrenametable) | Cambia el nombre de una tabla sin tocar sus datos. |
 | [`Table.Insert`](#tableinsert) | Añade un registro. |
 | [`Table.InsertSerial`](#tableinsertserial) | Como `Insert`, y devuelve el número que ha tomado el campo `Serial`. |
 | [`Table.Get`](#tableget) | El registro con esta clave primaria, o `ErrNotFound`. |
@@ -933,6 +934,18 @@ Elimina una tabla con todos sus datos. Si otra se refiere a ella, `ErrInUse`.
 ```go
 err := db.Update(func(tx *goisam.Tx) error {
 	return tx.DropTable("readings")
+})
+```
+
+### `Tx.RenameTable`
+
+`func (tx *Tx) RenameTable(old, name string) error`
+
+Cambia el nombre de una tabla sin tocar sus datos. También cambian los `ref` de las tablas que se refieren a ella.
+
+```go
+err := db.Update(func(tx *goisam.Tx) error {
+	return tx.RenameTable("readings", "measures")
 })
 ```
 

@@ -233,6 +233,33 @@ que sea la tabla, y también sirve para la clave primaria y para los campos con 
 - Actualiza a la vez todos los programas que usen el fichero. Uno antiguo no encontraría el
   campo, o lo volvería a crear, vacío.
 
+### Cambiar el nombre de una tabla
+
+Con [`OpenAll`](05-transactions.md#sin-with-openall), escribe el nombre antiguo con `was` en el
+tag de la tabla:
+
+```go
+type Shop struct {
+	goisam.Tables[Shop]
+	Clients  *goisam.Store[Client]  `goisam:"clients,was=customers"` // antes era "customers"
+	Invoices *goisam.Store[Invoice] `goisam:"invoices"`
+}
+```
+
+Al abrirla, la tabla cambia de nombre y conserva los registros y los índices. Es instantáneo, y
+los `ref` de las otras tablas que se refieren a ella también cambian.
+
+- **Actualiza el `ref` de las otras estructuras** con el nombre nuevo: `ref=clients`.
+- Como con los campos, **el `was` se puede quedar ahí para siempre**, y se puede repetir.
+- Con `OpenStore` no hay `was`: cámbiale el nombre antes de abrirla, con `tx.RenameTable` o
+  con [`goisam rename`](07-file.md#la-herramienta-goisam):
+
+```go
+err := db.Update(func(tx *goisam.Tx) error {
+	return tx.RenameTable("customers", "clients")
+})
+```
+
 ### Quitar un campo unique o ref
 
 Como la tabla conserva el campo, también conserva sus condiciones: los registros nuevos

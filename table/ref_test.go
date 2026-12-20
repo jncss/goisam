@@ -507,3 +507,80 @@ func TestCascadeDefs(t *testing.T) {
 		t.Fatal("DropRef must remove Cascade")
 	}
 }
+
+func TestRenameTable(t *testing.T) {
+	p, _ := newPager(t, 512)
+	tx, cl := clientsTable(t, p)
+	inv, err := tx.CreateTable(Def{
+		Name: "invoices",
+		Fields: []Field{
+			{Name: "id", Kind: keyenc.Int64, Serial: true},
+			{Name: "client", Kind: keyenc.Int64, Ref: "clients", Cascade: true},
+			{Name: "previous", Kind: keyenc.Int64, Nullable: true, Ref: "invoices"},
+		},
+		Key: []KeyField{{Name: "id"}},
+		Indexes: []Index{
+			{Name: "client", Fields: []KeyField{{Name: "client"}}},
+			{Name: "previous", Fields: []KeyField{{Name: "previous"}}},
+		},
+	})
+	must(t, err)
+	must(t, inv.Insert(nil, 1, nil))
+	must(t, inv.Insert(nil, 1, 1))
+	must(t, inv.Insert(nil, 2, nil))
+
+	wantErr(t, tx.RenameTable("nothing", "x"), ErrNoTable)
+	wantErr(t, tx.RenameTable("clients", "invoices"), ErrTableExists)
+	wantErr(t, tx.RenameTable("clients", ""), ErrSchema)
+	wantErr(t, tx.RenameTable("clients", "a\x00"), ErrSchema)
+	must(t, tx.RenameTable("clients", "clients"))
+
+	must(t, tx.RenameTable("clients", "customers"))
+	must(t, tx.RenameTable("invoices", "bills"))
+	_, err = tx.Table("clients")
+	wantErr(t, err, ErrNoTable)
+	if names, _ := tx.Tables(); !slices.Equal(names, []string{"bills", "customers"}) {
+		t.Fatal(names)
+	}
+	// The tables that were open go on working, with the new name.
+	if cl.meta.Name != "customers" || open(t, tx, "customers") != cl || open(t, tx, "bills") != inv {
+		t.Fatal("the open tables have been lost")
+	}
+	must(t, inv.Insert(nil, 5, 3))
+	wantErr(t, inv.Insert(nil, 99, nil), ErrNoRef)
+	must(t, tx.Commit())
+	checkFile(t, p)
+
+	tx = begin(t, p)
+	inv = open(t, tx, "bills")
+	d, err := inv.Def()
+	must(t, err)
+	if d.Fields[1].Ref != "customers" || !d.Fields[1].Cascade || d.Fields[2].Ref != "bills" {
+		t.Fatal(d.Fields)
+	}
+	if inv.LastSerial() != 4 {
+		t.Fatal(inv.LastSerial())
+	}
+	wantErr(t, tx.DropTable("customers"), ErrInUse)
+	// The cascade still works: client 1 takes its two invoices with it.
+	must(t, open(t, tx, "customers").Delete(1))
+	n := 0
+	c, err := inv.Cursor("")
+	must(t, err)
+	for ok := c.First(); ok; ok = c.Next() {
+		n++
+	}
+	if n != 2 {
+		t.Fatal(n, "invoices left")
+	}
+	must(t, tx.Commit())
+	checkFile(t, p)
+
+	// In a transaction that is undone, the old names stay.
+	tx = begin(t, p)
+	must(t, tx.RenameTable("customers", "x"))
+	must(t, tx.Rollback())
+	tx = beginRead(t, p)
+	open(t, tx, "customers")
+	wantErr(t, tx.RenameTable("customers", "y"), ErrReadOnly)
+}

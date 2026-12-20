@@ -137,6 +137,7 @@ microsegundos desde 1970, y los campos `json` como `String`.
 la transacción. `tx.DropTable(nombre)` la borra con todos los datos,
 salvo que otra le haga referencia. Desde fuera del programa, la herramienta lo hace con
 [`goisam drop`](07-file.md#la-herramienta-goisam).
+`tx.RenameTable(antiguo, nombre)` le cambia el nombre, y también los `ref` que apuntan a ella.
 
 | Método de `Table` | |
 |---|---|

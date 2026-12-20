@@ -135,6 +135,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam load new.db data.json` | Carrega el que ha escrit `dump` |
 | `goisam compact data.db new.db` | En fa una còpia sense espai lliure |
 | `goisam drop data.db logs` | Elimina la taula `logs` amb tots els registres. No es pot desfer |
+| `goisam rename data.db customers clients` | Canvia el nom d'una taula, i els `ref` que hi apunten |
 | `goisam backup data.db backups 30` | En fa una [còpia de seguretat](#còpies-de-seguretat) i conserva les 30 més noves |
 | `goisam restore backups/data-….db.gz new.db` | [Recupera la base de dades](#restaurar) d'una còpia |
 

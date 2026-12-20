@@ -1,5 +1,5 @@
 // The goisam command shows, checks, dumps, loads, compacts, backs up and restores
-// goisam files, and drops tables.
+// goisam files, and drops and renames tables.
 //
 //	goisam show file [table]        shows the tables, or the records of one
 //	goisam check file               checks that the file is correct
@@ -9,6 +9,7 @@
 //	goisam backup file folder [n]   makes a compressed backup of it in the folder
 //	goisam restore backup new       makes a file from a backup
 //	goisam drop file table...       drops tables with all their records
+//	goisam rename file table new    changes the name of a table
 package main
 
 import (
@@ -39,6 +40,7 @@ const usage = `Usage:
                                 makes a compressed backup of it in the folder
   goisam restore backup new     makes a file from a backup
   goisam drop file table...     drops tables with all their records
+  goisam rename file table new  changes the name of a table
 
 show without a table tells which fields, indexes and records each one has. With a
 table, it shows its records in columns. The conditions, which must all be met, are:
@@ -72,6 +74,10 @@ restore checks the new file, which must not exist, and does not touch the backup
 drop drops all the tables given or none. It fails if a table that stays refers to
 one of them. There is no undo: make a backup first. The file does not shrink; the
 space is reused, or compact recovers it.
+
+rename does not touch the records, and the tables that refer to it are updated. The
+programs must use the new name: with OpenAll, the tag goisam:"new,was=old" also
+renames it by itself.
 `
 
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
@@ -101,6 +107,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		f = func(db *goisam.DB) error { return dump(db, out, args[2:]) }
 	case len(args) >= 3 && args[0] == "drop":
 		f = func(db *goisam.DB) error { return drop(db, out, args[2:]) }
+	case len(args) == 4 && args[0] == "rename":
+		f = func(db *goisam.DB) error {
+			if err := db.Update(func(tx *goisam.Tx) error { return tx.RenameTable(args[2], args[3]) }); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintf(out, "renamed: %s to %s\n", args[2], args[3])
+			return err
+		}
 	case len(args) == 3 && args[0] == "compact":
 		f = func(db *goisam.DB) error { return compact(db, out, args[2]) }
 	case (len(args) == 3 || len(args) == 4) && args[0] == "backup":

@@ -105,6 +105,7 @@ structs `Client`, `Invoice` and `Line`, and `shop` is a struct with all the tabl
 | [`Tx.Table`](#txtable) | Opens a table, or returns `ErrNoTable`. |
 | [`Tx.Tables`](#txtables) | The names of all the tables, sorted. |
 | [`Tx.DropTable`](#txdroptable) | Drops a table with all its data. |
+| [`Tx.RenameTable`](#txrenametable) | Changes the name of a table without touching its data. |
 | [`Table.Insert`](#tableinsert) | Adds a record. |
 | [`Table.InsertSerial`](#tableinsertserial) | Like `Insert`, and returns the number that the `Serial` field has got. |
 | [`Table.Get`](#tableget) | The record with this primary key, or `ErrNotFound`. |
@@ -933,6 +934,18 @@ Drops a table with all its data. If another one refers to it, `ErrInUse`.
 ```go
 err := db.Update(func(tx *goisam.Tx) error {
 	return tx.DropTable("readings")
+})
+```
+
+### `Tx.RenameTable`
+
+`func (tx *Tx) RenameTable(old, name string) error`
+
+Changes the name of a table without touching its data. The `ref` of the tables that refer to it change too.
+
+```go
+err := db.Update(func(tx *goisam.Tx) error {
+	return tx.RenameTable("readings", "measures")
 })
 ```
 

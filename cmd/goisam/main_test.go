@@ -175,7 +175,7 @@ func TestUsage(t *testing.T) {
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("the file must not be created")
 	}
-	for _, args := range [][]string{{}, {"check"}, {"nothing", "x"}, {"check", "a", "b"}, {"dump", "a", "b", "c"}, {"compact", "a"}, {"drop", "a"}, {"load"}, {"load", "a", "b", "c"}, {"compact", "a", "b", "c"}, {"restore", "a"}} {
+	for _, args := range [][]string{{}, {"check"}, {"nothing", "x"}, {"check", "a", "b"}, {"dump", "a", "b", "c"}, {"compact", "a"}, {"drop", "a"}, {"rename", "a", "b"}, {"rename", "a", "b", "c", "d"}, {"load"}, {"load", "a", "b", "c"}, {"compact", "a", "b", "c"}, {"restore", "a"}} {
 		if code, _, errOut := exec(args...); code != 2 || errOut != usage {
 			t.Fatal(args, code)
 		}
@@ -301,5 +301,24 @@ func TestDrop(t *testing.T) {
 	}
 	if code, out, _ := exec("check", path); code != 0 || !strings.HasPrefix(out, "ok: 1 table,") {
 		t.Fatal(code, out)
+	}
+}
+
+func TestRename(t *testing.T) {
+	path := makeFile(t)
+	code, out, errOut := exec("rename", path, "t", "u")
+	if code != 0 || out != "renamed: t to u\n" || errOut != "" {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if code, out, _ := exec("dump", path, "u"); code != 0 || !strings.HasPrefix(out, `{"table":"u",`) || strings.Count(out, "\n") != 4 {
+		t.Fatal(code, out)
+	}
+	for _, args := range [][]string{{"t", "v"}, {"u", "empty"}, {"u", ""}} {
+		if code, _, errOut := exec(append([]string{"rename", path}, args...)...); code != 1 || errOut == "" {
+			t.Fatal(args, code)
+		}
+	}
+	if code, _, _ := exec("check", path); code != 0 {
+		t.Fatal(code)
 	}
 }

@@ -233,6 +233,33 @@ large the table is, and it also works for the primary key and for fields with `s
 - Update all the programs that use the file at the same time. An old one would not find the
   field, or would create it again, empty.
 
+### Renaming a table
+
+With [`OpenAll`](05-transactions.md#without-with-openall), write the old name with `was` in the
+tag of the table:
+
+```go
+type Shop struct {
+	goisam.Tables[Shop]
+	Clients  *goisam.Store[Client]  `goisam:"clients,was=customers"` // it used to be "customers"
+	Invoices *goisam.Store[Invoice] `goisam:"invoices"`
+}
+```
+
+When it is opened, the table is renamed and keeps its records and indexes. It is instant, and
+the `ref` of the other tables that refer to it change too.
+
+- **Update the `ref` of the other structs** to the new name: `ref=clients`.
+- As with fields, **`was` can stay there forever**, and it can be repeated.
+- With `OpenStore` there is no `was`: rename it before opening it, with `tx.RenameTable` or with
+  [`goisam rename`](07-file.md#the-goisam-tool):
+
+```go
+err := db.Update(func(tx *goisam.Tx) error {
+	return tx.RenameTable("customers", "clients")
+})
+```
+
 ### Removing a unique or ref field
 
 As the table keeps the field, it also keeps its conditions: the new records would all have the

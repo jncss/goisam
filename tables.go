@@ -3,6 +3,7 @@ package goisam
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -61,7 +62,9 @@ var tableStoreType = reflect.TypeFor[tableStore]()
 // single transaction: if one cannot be opened, it changes none.
 //
 // The tag gives the name of the table; without a tag, it is that of the field,
-// and with "-" it is not opened. T can also have other fields, which OpenAll
+// and with "-" it is not opened. With goisam:"name,was=old", if the table is
+// still called old, it is renamed first (see Tx.RenameTable); was can be
+// repeated. T can also have other fields, which OpenAll
 // does not touch. Within a transaction a copy of T is used: if there is a
 // sync.Mutex or a field that has to be seen from outside, it must be a pointer.
 func OpenAll[T any](db *DB) (*T, error) {
@@ -72,6 +75,7 @@ func OpenAll[T any](db *DB) (*T, error) {
 	out := new(T)
 	var all [][]int
 	var models []*model
+	var renames [][]string // the was of each model
 	var tables *Tables[T]
 	var tablesPath []int
 	names := map[string]bool{}
@@ -103,12 +107,22 @@ func OpenAll[T any](db *DB) (*T, error) {
 				if !sf.IsExported() {
 					return fail("it must be exported")
 				}
-				if strings.Contains(tag, ",") {
-					return fail("the tag of a table can only be the name")
-				}
-				name := tag
+				name, opts, _ := strings.Cut(tag, ",")
 				if name == "" {
 					name = sf.Name
+				}
+				var was []string
+				for _, opt := range strings.Split(opts, ",") {
+					old, ok := strings.CutPrefix(opt, "was=")
+					switch {
+					case opts == "":
+					case !ok || old == "":
+						return fail("the tag of a table can only be the name and was=old, not %q", opt)
+					case old == name || slices.Contains(was, old):
+						return fail("was=%s is repeated", old)
+					default:
+						was = append(was, old)
+					}
 				}
 				if names[name] {
 					return fail("table %q is repeated", name)
@@ -118,7 +132,7 @@ func OpenAll[T any](db *DB) (*T, error) {
 				if err != nil {
 					return err
 				}
-				all, models = append(all, p), append(models, m)
+				all, models, renames = append(all, p), append(models, m), append(renames, was)
 			case hasTag:
 				return fail("it has a tag but is not a *goisam.Store")
 			case sf.Anonymous && hasStores(elem(sf.Type)) && sf.Type.Kind() == reflect.Pointer:
@@ -138,6 +152,23 @@ func OpenAll[T any](db *DB) (*T, error) {
 		return nil, fmt.Errorf("%w: %v has no *goisam.Store field", ErrSchema, typ)
 	}
 	err := db.Update(func(tx *Tx) error {
+		have, err := tx.Tables()
+		if err != nil {
+			return err
+		}
+		for i, m := range models {
+			if slices.Contains(have, m.def.Name) {
+				continue
+			}
+			if j := slices.IndexFunc(renames[i], func(old string) bool { return slices.Contains(have, old) }); j >= 0 {
+				if err := tx.RenameTable(renames[i][j], m.def.Name); err != nil {
+					return err
+				}
+				if have, err = tx.Tables(); err != nil {
+					return err
+				}
+			}
+		}
 		for _, m := range models {
 			if err := m.syncTable(tx); err != nil {
 				return err

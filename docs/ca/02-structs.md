@@ -233,6 +233,33 @@ o `ref`.
 - Actualitzeu alhora tots els programes que facin servir el fitxer. Un d'antic no trobaria el
   camp, o el tornaria a crear, buit.
 
+### Canviar el nom d'una taula
+
+Amb [`OpenAll`](05-transactions.md#sense-with-openall), escriviu el nom antic amb `was` al tag
+de la taula:
+
+```go
+type Shop struct {
+	goisam.Tables[Shop]
+	Clients  *goisam.Store[Client]  `goisam:"clients,was=customers"` // abans era "customers"
+	Invoices *goisam.Store[Invoice] `goisam:"invoices"`
+}
+```
+
+En obrir-la, la taula canvia de nom i conserva els registres i els índexs. És instantani, i
+els `ref` de les altres taules que s'hi refereixen també canvien.
+
+- **Actualitzeu el `ref` de les altres estructures** amb el nom nou: `ref=clients`.
+- Com amb els camps, **el `was` s'hi pot quedar per sempre**, i es pot repetir.
+- Amb `OpenStore` no hi ha `was`: canvieu-li el nom abans d'obrir-la, amb `tx.RenameTable` o
+  amb [`goisam rename`](07-file.md#leina-goisam):
+
+```go
+err := db.Update(func(tx *goisam.Tx) error {
+	return tx.RenameTable("customers", "clients")
+})
+```
+
 ### Treure un camp unique o ref
 
 Com que la taula conserva el camp, també en conserva les condicions: els registres nous hi
