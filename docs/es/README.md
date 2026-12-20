@@ -20,6 +20,7 @@ orden. Cada página se puede leer por separado.
 | [8. Errores y límites](08-errors.md) | Todos los errores, qué quieren decir y qué hacer |
 | [9. Recetas](09-recipes.md) | Paginación, búsqueda por prefijo, tests, servidor web... |
 | [10. Tablas sin estructuras](10-dynamic-tables.md) | `CreateTable`, `Table` y `Cursor` |
+| [11. Arquitectura y formato del fichero](11-file-format.md) | Las capas, cómo se guarda una transacción y qué es cada byte |
 
 Para verlo todo junto en un programa de verdad, mira
 [examples/shop](../../examples/shop/README.es.md): una web de clientes y facturas.

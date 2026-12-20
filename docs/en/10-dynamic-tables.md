@@ -182,3 +182,5 @@ with `KeyField.Text`, `Key` gives the simplified string.
 
 To search by prefix, the last value must be a `goisam.Prefix`: `c.Seek(goisam.Prefix("An"))` and
 `c.Matches(goisam.Prefix("An"))`.
+
+Next: [Architecture and file format](11-file-format.md).

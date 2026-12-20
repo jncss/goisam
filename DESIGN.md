@@ -2,7 +2,8 @@
 
 An embedded database for Go: tables with indexes and transactions in a single file. This
 document is for whoever modifies its code: the decisions made, what each layer expects from
-the others and how it is tested. To use it, see the [guide](docs/en/README.md).
+the others and how it is tested. To use it, see the [guide](docs/en/README.md); the file
+format, byte by byte, is in [its page 11](docs/en/11-file-format.md), which must be updated if it changes.
 
 Module: `github.com/jncss/goisam`.
 

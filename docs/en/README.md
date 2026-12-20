@@ -20,6 +20,7 @@ the order. Each page can also be read on its own.
 | [8. Errors and limits](08-errors.md) | All the errors, what they mean and what to do about them |
 | [9. Recipes](09-recipes.md) | Pagination, prefix search, tests, web server... |
 | [10. Tables without structs](10-dynamic-tables.md) | `CreateTable`, `Table` and `Cursor` |
+| [11. Architecture and file format](11-file-format.md) | The layers, how a transaction is saved and what each byte is |
 
 To see it all together in a real program, look at
 [examples/shop](../../examples/shop/README.md): a web for clients and invoices.

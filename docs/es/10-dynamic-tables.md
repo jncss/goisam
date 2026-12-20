@@ -185,3 +185,5 @@ campo del índice con `KeyField.Text`, `Key` da el texto simplificado.
 
 Para buscar por prefijo, el último valor tiene que ser un `goisam.Prefix`:
 `c.Seek(goisam.Prefix("An"))` y `c.Matches(goisam.Prefix("An"))`.
+
+Siguiente: [Arquitectura y formato del fichero](11-file-format.md).

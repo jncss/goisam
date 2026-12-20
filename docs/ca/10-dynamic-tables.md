@@ -185,3 +185,5 @@ l'índex.
 
 Per cercar per prefix, l'últim valor ha de ser un `goisam.Prefix`:
 `c.Seek(goisam.Prefix("An"))` i `c.Matches(goisam.Prefix("An"))`.
+
+Següent: [Arquitectura i format del fitxer](11-file-format.md).
