@@ -49,7 +49,7 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
   taules juntes.
 - **Resistent als talls**: si el programa mor o se'n va la llum, hi ha tot el que
   s'havia confirmat. Es prova amb un simulador de talls de corrent.
-- **Diversos processos** alhora sobre el mateix fitxer (només a Linux).
+- **Diversos processos** alhora sobre el mateix fitxer.
 - **Còpies de seguretat** comprimides i comprovades, amb la base de dades en ús.
 
 ## Documentació

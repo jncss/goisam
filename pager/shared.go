@@ -19,14 +19,27 @@ import (
 //     it has changed, the cache is emptied, because a reused page has the same ID and
 //     different content. This is never needed in the middle of a transaction: the
 //     pages seen by a live reader do not change.
-//   - The write turn is a lock on the data file. With the turn, if the meta is from
-//     another process, the free list is loaded again.
+//   - The write turn is a lock. With the turn, if the meta is from another process,
+//     the free list is loaded again.
 //   - Readers register in the file path + ReadersSuffix. Each open Pager has a slot
 //     there with the txid of its oldest reader, and keeps it locked while it lives: a
 //     slot without a lock belongs to a dead process and does not count.
 //
 // The locks belong to the operating system, which releases them when the
-// process dies.
+// process dies. Each one belongs to an Open, not to a process: another Pager of
+// the same process sees it as another process would. Each system does it its
+// own way (locks_*.go):
+//
+//   - Linux: OFD locks (fcntl), which belong to each Open.
+//   - Windows: LockFileEx, which belongs to each handle. As whoever has a range
+//     locked is the only one who can read it, all the locks are moved lockShift
+//     bytes forward, beyond any data.
+//   - macOS and BSD: POSIX locks (fcntl), which belong to the process, and closing
+//     any descriptor of the file loses all of them. That is why each process opens
+//     the readers file only once, keeps track itself of which Pager has each
+//     lock, and also puts there the locks of the write turn, so as never to have
+//     them in the data file, which is opened and closed elsewhere. With the tag
+//     goisam_posix, Linux uses them too, to test them.
 //
 // A new reader reads the meta and registers, and a writer looks at who is
 // registered, both while holding the lock of the table. So either the writer
@@ -52,22 +65,23 @@ const metaRetries = 20
 var readersMagic = [8]byte{'G', 'O', 'I', 'S', 'A', 'M', 'R', 1}
 
 type shared struct {
-	f     *os.File
+	f     *os.File // the readers file
+	l     *locks
 	slot  int64  // position of our slot
 	value uint64 // what is written there
 }
 
-func openShared(path string, mode os.FileMode) (*shared, error) {
+func openShared(path string, mode os.FileMode, data *os.File) (*shared, error) {
 	if err := sharedSupported(); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path+ReadersSuffix, os.O_RDWR|os.O_CREATE, mode)
+	l, err := openLocks(path+ReadersSuffix, mode, data)
 	if err != nil {
 		return nil, err
 	}
-	s := &shared{f: f}
+	s := &shared{f: l.f, l: l}
 	if err := s.takeSlot(); err != nil {
-		f.Close()
+		l.close()
 		return nil, err
 	}
 	return s, nil
@@ -87,7 +101,7 @@ func (s *shared) takeSlot() error {
 		return fmt.Errorf("%w: %s is not a readers file", ErrCorrupt, s.f.Name())
 	}
 	for s.slot = 8; ; s.slot += 8 {
-		ok, err := tryLockRange(s.f, s.slot)
+		ok, err := s.l.tryLock(s.slot)
 		if err != nil {
 			return err
 		}
@@ -99,11 +113,19 @@ func (s *shared) takeSlot() error {
 	}
 }
 
-// close releases the slot: closing the file removes its lock.
-func (s *shared) close() { s.f.Close() }
+// close releases the slot. Closing the file would be enough, but Windows does
+// not say when it releases the locks then.
+func (s *shared) close() {
+	s.l.unlock(s.slot)
+	s.l.close()
+}
 
-func (s *shared) lockTable() error { return lockRange(s.f, 0) }
-func (s *shared) unlockTable()     { unlockRange(s.f, 0) }
+// die leaves the slot as when the process dies: only the operating system
+// releases the locks.
+func (s *shared) die() { s.l.close() }
+
+func (s *shared) lockTable() error { return s.l.lock(0) }
+func (s *shared) unlockTable()     { s.l.unlock(0) }
 
 // set writes the slot. The table must be locked.
 func (s *shared) set(v uint64) error {
@@ -136,7 +158,7 @@ func (s *shared) minReader() (uint64, error) {
 		if v == 0 || off == s.slot || v-1 >= lowest {
 			continue
 		}
-		alive, err := rangeLocked(s.f, off)
+		alive, err := s.l.lockedByOther(off)
 		if err != nil {
 			return 0, err
 		}
@@ -230,12 +252,12 @@ func (p *Pager) enterWriter() (oldest uint64, err error) {
 		defer p.mu.Unlock()
 		return p.minReader(), nil
 	}
-	if err := lockWrite(p.f, p.busy); err != nil {
+	if err := p.shared.lockWrite(p.busy); err != nil {
 		return 0, err
 	}
 	defer func() {
 		if err != nil {
-			unlockWrite(p.f)
+			p.shared.unlockWrite()
 		}
 	}()
 	p.mu.Lock()
@@ -273,31 +295,33 @@ func (p *Pager) scanReaders() (uint64, error) {
 // lockWrite waits for the write turn between processes, for at most busy (<=0 =
 // no limit). Whoever waits holds the queue lock: a process that never stops
 // writing has to go through it, so it never leaves the others without a turn.
-func lockWrite(f *os.File, busy time.Duration) error {
+func (s *shared) lockWrite(busy time.Duration) error {
 	var deadline time.Time
 	if busy > 0 {
 		deadline = time.Now().Add(busy)
 	}
-	if err := pollRange(f, queueLock, deadline); err != nil {
+	if err := s.l.poll(queueLock, deadline); err != nil {
 		return err
 	}
-	defer unlockRange(f, queueLock)
-	return pollRange(f, writeLock, deadline)
+	defer s.l.unlock(queueLock)
+	return s.l.poll(writeLock, deadline)
 }
 
-func unlockWrite(f *os.File) { unlockRange(f, writeLock) }
+func (s *shared) unlockWrite() { s.l.unlock(writeLock) }
 
-// Positions of the locks in the data file, where the data will never reach.
+// Positions of the locks of the write turn, where the data will never reach.
+// On Linux and Windows they are in the data file, and elsewhere in the readers
+// one.
 const (
 	queueLock = 1<<62 + iota
 	writeLock
 )
 
-// pollRange tries to lock until deadline. The operating system can wait, but
-// not with a time limit.
-func pollRange(f *os.File, off int64, deadline time.Time) error {
+// poll tries to lock until deadline (zero = no limit). The operating system can
+// wait, but not with a time limit.
+func (l *locks) poll(off int64, deadline time.Time) error {
 	for wait := 20 * time.Microsecond; ; wait = min(2*wait, time.Millisecond) {
-		ok, err := tryLockRange(f, off)
+		ok, err := l.tryLock(off)
 		if ok || err != nil {
 			return err
 		}
@@ -308,5 +332,8 @@ func pollRange(f *os.File, off int64, deadline time.Time) error {
 	}
 }
 
-// ErrNoShared means that this platform does not support Options.Shared yet.
+// isTurnLock tells whether a lock is one of those of the write turn.
+func isTurnLock(off int64) bool { return off >= queueLock }
+
+// ErrNoShared means that this platform does not support Options.Shared.
 var ErrNoShared = fmt.Errorf("pager: shared mode: %w", errors.ErrUnsupported)

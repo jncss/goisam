@@ -163,8 +163,8 @@ type Options struct {
 	// Shared lets other processes on the same machine have the file open at the
 	// same time, if they ask for it too. It creates an auxiliary file with a name
 	// ending in "-readers", which must not be deleted while anybody has the
-	// database open. It does not work on network drives. For now it is only
-	// available on Linux; elsewhere, Open returns ErrNoShared.
+	// database open. It does not work on network drives. It is available on
+	// Linux, macOS, Windows and BSD; elsewhere, Open returns ErrNoShared.
 	Shared bool
 }
 

@@ -8,7 +8,6 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -252,7 +251,7 @@ func (s *crashSim) checkCut() (path string, txid uint64) {
 func (s *crashSim) kill(i int) {
 	p := s.ps[i]
 	if p.shared != nil {
-		p.shared.f.Close()
+		p.shared.die()
 	}
 	p.f.Close()
 }
@@ -376,7 +375,7 @@ func (s *crashSim) commit(i int) {
 
 func TestPowerLoss(t *testing.T) {
 	for _, shared := range []bool{false, true} {
-		if shared && runtime.GOOS != "linux" {
+		if shared && sharedSupported() != nil {
 			continue
 		}
 		t.Run(fmt.Sprint("shared=", shared), func(t *testing.T) {

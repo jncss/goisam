@@ -56,7 +56,7 @@ Todo funciona igual que con varias goroutines: escribe un proceso a la vez, y lo
 que leen no esperan a nadie. Si un proceso muere a media escritura, los demás
 continúan desde el último commit.
 
-- De momento solo está en Linux. En los demás sistemas, `Open` da `ErrNoShared`.
+- Funciona en Linux, macOS, Windows y BSD. En los demás sistemas, `Open` da `ErrNoShared`.
 - Todos los procesos tienen que estar en la misma máquina. No sirve en discos de red.
 - Aparece un fichero `data.db-readers`. No lo borres mientras algún proceso tenga la
   base de datos abierta.

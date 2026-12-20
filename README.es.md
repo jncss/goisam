@@ -50,7 +50,7 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
   tablas juntas.
 - **Resistente a los cortes**: si el programa muere o se va la luz, está todo lo que
   se había confirmado. Se prueba con un simulador de cortes de corriente.
-- **Varios procesos** a la vez sobre el mismo fichero (solo en Linux).
+- **Varios procesos** a la vez sobre el mismo fichero.
 - **Copias de seguridad** comprimidas y comprobadas, con la base de datos en uso.
 
 ## Documentación

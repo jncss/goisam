@@ -451,7 +451,7 @@ func Open(path string, opts *Options) (*Pager, error) {
 	if o.Shared {
 		// The free list can only be read while holding the write turn.
 		p.flTxID = unknownTxID
-		if p.shared, err = openShared(path, st.Mode().Perm()); err != nil {
+		if p.shared, err = openShared(path, st.Mode().Perm(), f); err != nil {
 			return fail(err)
 		}
 		return p, nil
@@ -956,7 +956,7 @@ func (t *WriteTx) finish() {
 	p.writing = false
 	p.mu.Unlock()
 	if p.shared != nil {
-		unlockWrite(p.f)
+		p.shared.unlockWrite()
 	}
 	p.unlockWriter()
 }

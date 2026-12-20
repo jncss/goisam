@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin || freebsd || netbsd || openbsd || dragonfly || windows
 
 package pager
 
@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -51,7 +52,7 @@ func TestSharedModes(t *testing.T) {
 		t.Fatalf("shared with an exclusive one open: %v", err)
 	}
 	c.Close()
-	ents, err := os.ReadDir(path[:len(path)-len("/test.db")])
+	ents, err := os.ReadDir(filepath.Dir(path))
 	if err != nil || len(ents) != 2 {
 		t.Fatalf("there must be the file and the readers one: %v %v", ents, err)
 	}
@@ -87,6 +88,39 @@ func TestSharedWritersTakeTurns(t *testing.T) {
 	if got := a.Stats(); got != func() Stats { s := b.Stats(); s.CachePages = got.CachePages; return s }() {
 		t.Fatalf("different states: %+v %+v", got, b.Stats())
 	}
+}
+
+// Opening and closing the file again must not take away the locks of the others,
+// as it would happen with POSIX locks without care.
+func TestSharedCloseKeepsOthersLocks(t *testing.T) {
+	path := tmpPath(t)
+	a := mustCreate(t, path, sharedOpts(512))
+	replaceRoot(t, a, 1)
+	r, err := a.BeginRead()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := mustBegin(t, a)
+	for range 3 {
+		mustOpen(t, path, sharedOpts(0)).Close()
+		if _, err := Open(path, nil); !errors.Is(err, ErrLocked) {
+			t.Fatal(err)
+		}
+	}
+	o := sharedOpts(0)
+	o.BusyTimeout = 30 * time.Millisecond
+	b := mustOpen(t, path, o)
+	if _, err := b.BeginWrite(); !errors.Is(err, ErrBusy) {
+		t.Fatalf("the turn has been lost: %v", err)
+	}
+	tx.Rollback()
+	for i := range 20 {
+		replaceRoot(t, b, byte(i))
+	}
+	if n := b.Stats().PendingPages; n < 20 {
+		t.Fatalf("the reader of a has been lost: only %d pages are retained", n)
+	}
+	r.Close()
 }
 
 // A process that never stops writing must not leave the others without a turn.
@@ -146,7 +180,7 @@ func TestSharedDeadReader(t *testing.T) {
 	}
 	// This is what dying means: the operating system closes the files and nobody
 	// cleans up anything.
-	dead.shared.f.Close()
+	dead.shared.die()
 	dead.f.Close()
 	replaceRoot(t, a, 2)
 	if n := a.Stats().PendingPages; n > 5 {
@@ -240,7 +274,7 @@ func TestSharedWriterDiesMidCommit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	dead.shared.f.Close()
+	dead.shared.die()
 	dead.f.Close()
 	for i := range 10 {
 		replaceRoot(t, a, byte(100+i))

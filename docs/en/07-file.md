@@ -55,7 +55,7 @@ Everything works the same as with several goroutines: one process writes at a ti
 that read wait for nobody. If a process dies in the middle of a write, the others go on from
 the last commit.
 
-- For now it is only available on Linux. Elsewhere, `Open` gives `ErrNoShared`.
+- It works on Linux, macOS, Windows and BSD. On other systems, `Open` gives `ErrNoShared`.
 - All the processes must be on the same machine. It does not work on network drives.
 - A file `data.db-readers` shows up. Do not delete it while any process has the database open.
 - Each transaction costs a few more microseconds.

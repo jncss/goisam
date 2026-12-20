@@ -44,14 +44,12 @@ Module: `github.com/jncss/goisam`.
 - [x] CRC32C checksum in every page (file format version 3).
 - [x] `record/`: record encoding with `NULL` (bitmap) and direct access to each field.
 - [x] `table/`: catalog, tables, secondary indexes (unique or not) in the same transaction, schema evolution (`AddField`/`DropField`/`RenameField`), cursors by index and `Tx.Check` of the whole file.
-- [x] Mode shared between processes, only on Linux ([pager/shared.go](pager/shared.go)), tested by killing processes at random.
+- [x] Mode shared between processes ([pager/shared.go](pager/shared.go)), tested by killing processes at random.
 - [x] `Serial` (auto-increment) fields, with the counter in the catalog.
 - [x] Public API in the root package ([goisam.go](goisam.go)): `Open`, `Update`, `View`, `Check`, `Stats`. Example in [example_test.go](example_test.go).
 - [x] The [cmd/goisam](cmd/goisam/main.go) tool: `show [options] file [table [condition...]]`, `check file`, `dump file [table]` (JSON lines), `load file [input]`, `compact file new`, `backup file folder [n]` and `restore backup new`.
 - [x] Structs with tags: `OpenStore[T]`, `Store` and `Query` ([store.go](store.go), [model.go](model.go)), and all the tables together with `OpenAll[T]` and `Tables[T]` ([tables.go](tables.go)). The user guide is in [docs/](docs/en/README.md), and the README is only its cover page.
 - [x] Example program: [examples/shop](examples/shop/README.md), a web with tests. If the API changes, it must still be the recommended way of doing things.
-
-Pending: shared mode on Windows and macOS.
 
 ## Contract of the pager (the B+tree must respect it)
 
@@ -83,7 +81,7 @@ The design is in the comment of [pager/shared.go](pager/shared.go). What must no
 - Each run of the free list carries the txid that freed it: another process has to know what it can reuse.
 - Reading the meta and registering (reader), and looking at who is registered (writer), are done with the readers table locked. Without that, a writer could recycle pages of a reader that is just starting.
 - The write turn has a queue (`queueLock`): without it, a process that never stops writing leaves the others waiting for seconds.
-- OFD locks (per `Open`, not per process): two `Open`s of the same process are good for testing it. Long test: `GOISAM_STRESS=60s go test -run SharedProcesses .`
+- The locks belong to each `Open`, not to each process: two `Open`s of the same process are good for testing it. Each system gets there in its own way (`locks_*.go`, explained in shared.go): OFD locks on Linux, `LockFileEx` on Windows, and on macOS and BSD POSIX locks with a record of the process, because closing any descriptor of the file would lose them all. The tag `goisam_posix` makes Linux use the POSIX ones, and the CI tests them that way too. Long test: `GOISAM_STRESS=60s go test -run SharedProcesses .` (also with `-tags goisam_posix`).
 - `cmd/goisam` opens in shared mode if the `-readers` file is there.
 
 ## Contract of the B+tree (the layers above must respect it)
