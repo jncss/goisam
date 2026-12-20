@@ -2,7 +2,7 @@ package goisam
 
 import (
 	"errors"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -47,7 +47,8 @@ func TestConflict(t *testing.T) {
 			t.Fatalf("it is not a ConflictError: %v", err)
 		}
 		wantErr(t, err, want.Err)
-		if !reflect.DeepEqual(*c, want) {
+		if !errors.Is(c.Err, want.Err) || c.Table != want.Table || c.Index != want.Index || c.Ref != want.Ref ||
+			!slices.Equal(c.Fields, want.Fields) || !slices.Equal(c.Values, want.Values) || (c.Values == nil) != (want.Values == nil) {
 			t.Errorf("%+v\nwant %+v", *c, want)
 		}
 		if !strings.HasSuffix(err.Error(), text) {

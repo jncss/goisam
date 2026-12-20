@@ -224,7 +224,7 @@ func TestLanguagesMatch(t *testing.T) {
 		for _, l := range strings.Split(string(b), "\n") {
 			switch {
 			case strings.HasPrefix(l, "#"), strings.HasPrefix(l, "```"):
-				out.WriteString(strings.Fields(l)[0] + "\n")
+				fmt.Fprintln(&out, strings.Fields(l)[0])
 			case strings.HasPrefix(l, "|"):
 				fmt.Fprintf(&out, "row of %d\n", strings.Count(l, "|"))
 			case strings.HasPrefix(l, "- "):
