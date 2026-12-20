@@ -76,8 +76,9 @@ veure les dades, comprovar, exportar, importar, compactar i copiar fitxers, i es
 go install github.com/jncss/goisam/cmd/goisam@latest
 ```
 
-**És un projecte nou.** Mentre no hi hagi una versió 1.0, l'API i el format del
-fitxer poden canviar.
+**Versió 0.9.** L'API és la prevista per a la 1.0, però fins llavors ella i el format del
+fitxer encara poden canviar, si en fer-la servir surt algun problema. Cada canvi s'explica a les
+[versions publicades](https://github.com/jncss/goisam/releases).
 
 ## Llicència
 
