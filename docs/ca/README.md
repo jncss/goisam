@@ -21,6 +21,7 @@ l'ordre. Cada pàgina es pot llegir sola.
 | [9. Receptes](09-recipes.md) | Paginació, cerca per prefix, tests, servidor web... |
 | [10. Taules sense estructures](10-dynamic-tables.md) | `CreateTable`, `Table` i `Cursor` |
 | [11. Arquitectura i format del fitxer](11-file-format.md) | Les capes, com es desa una transacció i què és cada byte |
+| [12. Referència](12-reference.md) | Totes les funcions, cadascuna amb un exemple |
 
 Per veure-ho tot junt en un programa de debò, mireu
 [examples/shop](../../examples/shop/README.ca.md): una web de clients i factures.

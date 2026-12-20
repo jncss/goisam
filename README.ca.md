@@ -55,7 +55,8 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
 ## Documentació
 
 **[La guia](docs/ca/README.md)** ho explica tot amb exemples. Per començar:
-[Primers passos](docs/ca/01-first-steps.md).
+[Primers passos](docs/ca/01-first-steps.md). Per trobar una funció concreta, la
+[referència](docs/ca/12-reference.md) les té totes, amb un exemple de cadascuna.
 
 Per modificar goisam mateix, [DESIGN.md](DESIGN.md) (en anglès) explica com és per dins.
 

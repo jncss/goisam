@@ -397,3 +397,5 @@ no cuenta.
   Una copia hecha con `goisam compact` no tiene los registros borrados.
 - **No escribas en el fichero con otro programa.** Para leerlo, tiene que estar cerrado, o tiene que ser
   una copia hecha con `goisam compact`. Una copia de seguridad es este mismo fichero comprimido con gzip.
+
+Siguiente: [Referencia](12-reference.md).

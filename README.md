@@ -54,7 +54,8 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
 ## Documentation
 
 **[The guide](docs/en/README.md)** explains everything with examples. To get started:
-[First steps](docs/en/01-first-steps.md).
+[First steps](docs/en/01-first-steps.md). To find a specific function, the
+[reference](docs/en/12-reference.md) has them all, with an example of each one.
 
 To modify goisam itself, [DESIGN.md](DESIGN.md) explains how it works inside.
 

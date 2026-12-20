@@ -397,3 +397,5 @@ that it no longer counts.
   made with `goisam compact` does not have the deleted records.
 - **Do not write to the file with another program.** For reading it, it has to be closed, or a copy
   made with `goisam compact`. A backup is this same file compressed with gzip.
+
+Next: [Reference](12-reference.md).

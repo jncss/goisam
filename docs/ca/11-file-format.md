@@ -397,3 +397,5 @@ ja no compta.
   Una còpia feta amb `goisam compact` no té els registres esborrats.
 - **No escriviu al fitxer amb un altre programa.** Per llegir-lo, ha d'estar tancat, o ha de ser una
   còpia feta amb `goisam compact`. Una còpia de seguretat és aquest mateix fitxer comprimit amb gzip.
+
+Següent: [Referència](12-reference.md).

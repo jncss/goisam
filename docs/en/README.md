@@ -21,6 +21,7 @@ the order. Each page can also be read on its own.
 | [9. Recipes](09-recipes.md) | Pagination, prefix search, tests, web server... |
 | [10. Tables without structs](10-dynamic-tables.md) | `CreateTable`, `Table` and `Cursor` |
 | [11. Architecture and file format](11-file-format.md) | The layers, how a transaction is saved and what each byte is |
+| [12. Reference](12-reference.md) | All the functions, each one with an example |
 
 To see it all together in a real program, look at
 [examples/shop](../../examples/shop/README.md): a web for clients and invoices.

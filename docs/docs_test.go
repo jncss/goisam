@@ -35,7 +35,7 @@ var languages = []string{"en", "ca", "es"}
 // translated returns the pages that are in every language, in the given one.
 func translated(t *testing.T, lang string) []string {
 	files, err := filepath.Glob(lang + "/*.md")
-	if err != nil || len(files) < 11 {
+	if err != nil || len(files) < 12 {
 		t.Fatal(lang, files, err)
 	}
 	if lang == languages[0] {
@@ -99,6 +99,12 @@ type Invoice struct {
 	Total    int64     ` + "`goisam:\"total\"`" + `
 }
 
+type Shop struct {
+	goisam.Tables[Shop]
+	Clients  *goisam.Store[Client]  ` + "`goisam:\"clients\"`" + `
+	Invoices *goisam.Store[Invoice] ` + "`goisam:\"invoices\"`" + `
+}
+
 type Line struct {
 	InvoiceID int64 ` + "`goisam:\"invoice,key:1\"`" + `
 	Num       int   ` + "`goisam:\"num,key:2\"`" + `
@@ -106,7 +112,7 @@ type Line struct {
 }
 `
 
-const params = `db *goisam.DB, clients *goisam.Store[Client], invoices *goisam.Store[Invoice], lines *goisam.Store[Line], invoiceID int64`
+const params = `db *goisam.DB, clients *goisam.Store[Client], invoices *goisam.Store[Invoice], lines *goisam.Store[Line], invoiceID int64, shop *Shop`
 
 var imports = []string{
 	"encoding/csv", "encoding/json", "errors", "fmt", "io", "log", "math", "net/http", "os", "path/filepath",
