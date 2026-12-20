@@ -134,6 +134,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam dump data.db clients` | Solo una tabla |
 | `goisam load new.db data.json` | Carga lo que ha escrito `dump` |
 | `goisam compact data.db new.db` | Hace una copia sin espacio libre |
+| `goisam drop data.db logs` | Elimina la tabla `logs` con todos sus registros. No se puede deshacer |
 | `goisam backup data.db backups 30` | Hace una [copia de seguridad](#copias-de-seguridad) y conserva las 30 más nuevas |
 | `goisam restore backups/data-….db.gz new.db` | [Recupera la base de datos](#restaurar) de una copia |
 

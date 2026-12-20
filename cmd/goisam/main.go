@@ -1,5 +1,5 @@
 // The goisam command shows, checks, dumps, loads, compacts, backs up and restores
-// goisam files.
+// goisam files, and drops tables.
 //
 //	goisam show file [table]        shows the tables, or the records of one
 //	goisam check file               checks that the file is correct
@@ -8,6 +8,7 @@
 //	goisam compact file new         copies the file to a new one without free space
 //	goisam backup file folder [n]   makes a compressed backup of it in the folder
 //	goisam restore backup new       makes a file from a backup
+//	goisam drop file table...       drops tables with all their records
 package main
 
 import (
@@ -37,6 +38,7 @@ const usage = `Usage:
   goisam backup file folder [n]
                                 makes a compressed backup of it in the folder
   goisam restore backup new     makes a file from a backup
+  goisam drop file table...     drops tables with all their records
 
 show without a table tells which fields, indexes and records each one has. With a
 table, it shows its records in columns. The conditions, which must all be met, are:
@@ -66,6 +68,10 @@ With n, it keeps the n newest copies of this file and deletes the others. If a
 program has the file open, it only works if it opened it in shared mode.
 
 restore checks the new file, which must not exist, and does not touch the backup.
+
+drop drops all the tables given or none. It fails if a table that stays refers to
+one of them. There is no undo: make a backup first. The file does not shrink; the
+space is reused, or compact recovers it.
 `
 
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
@@ -93,6 +99,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		f = func(db *goisam.DB) error { return check(db, out) }
 	case (len(args) == 2 || len(args) == 3) && args[0] == "dump":
 		f = func(db *goisam.DB) error { return dump(db, out, args[2:]) }
+	case len(args) >= 3 && args[0] == "drop":
+		f = func(db *goisam.DB) error { return drop(db, out, args[2:]) }
 	case len(args) == 3 && args[0] == "compact":
 		f = func(db *goisam.DB) error { return compact(db, out, args[2]) }
 	case (len(args) == 3 || len(args) == 4) && args[0] == "backup":
@@ -168,6 +176,67 @@ func backup(db *goisam.DB, out io.Writer, dir string, keep int) error {
 		fmt.Fprintln(out, "ok:", path)
 	}
 	return err
+}
+
+// drop drops the tables in a single transaction. As one cannot be dropped while
+// another refers to it, it goes round dropping those it can until none is left.
+func drop(db *goisam.DB, out io.Writer, names []string) error {
+	var done []string
+	err := db.Update(func(tx *goisam.Tx) error {
+		counts := map[string]int{}
+		for _, name := range names {
+			if _, dup := counts[name]; dup {
+				return fmt.Errorf("table %q is given twice", name)
+			}
+			n, err := countRows(tx, name)
+			if err != nil {
+				return fmt.Errorf("table %q: %w", name, err)
+			}
+			counts[name] = n
+		}
+		left := names
+		for len(left) > 0 {
+			var next []string
+			var last error
+			for _, name := range left {
+				if err := tx.DropTable(name); errors.Is(err, goisam.ErrInUse) {
+					next, last = append(next, name), err
+				} else if err != nil {
+					return fmt.Errorf("table %q: %w", name, err)
+				} else {
+					done = append(done, fmt.Sprintf("%s (%s)", name, plural(counts[name], "record", "records")))
+				}
+			}
+			if len(next) == len(left) {
+				return last
+			}
+			left = next
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, d := range done {
+		fmt.Fprintln(out, "dropped:", d)
+	}
+	return nil
+}
+
+func countRows(tx *goisam.Tx, name string) (int, error) {
+	t, err := tx.Table(name)
+	if err != nil {
+		return 0, err
+	}
+	c, err := t.Cursor("")
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for ok := c.First(); ok; ok = c.Next() {
+		n++
+	}
+	return n, c.Err()
 }
 
 func compact(db *goisam.DB, out io.Writer, path string) error {

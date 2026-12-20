@@ -135,7 +135,8 @@ microsegons des de 1970, i els camps `json` com a `String`.
 
 `tx.Table(nom)` obre una taula i `tx.CreateTable(def)` la crea. Només valen dins de
 la transacció. `tx.DropTable(nom)` l'esborra amb totes les dades,
-tret que una altra hi faci referència.
+tret que una altra hi faci referència. Des de fora del programa, l'eina ho fa amb
+[`goisam drop`](07-file.md#leina-goisam).
 
 | Mètode de `Table` | |
 |---|---|

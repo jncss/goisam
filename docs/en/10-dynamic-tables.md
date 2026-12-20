@@ -134,6 +134,7 @@ A `NULL` is read as `nil`. `Store` saves `time.Time` as `Int64`, in microseconds
 
 `tx.Table(name)` opens a table and `tx.CreateTable(def)` creates it. They are only valid within
 the transaction. `tx.DropTable(name)` drops it with all its data, unless another one refers to it.
+From outside the program, the tool does it with [`goisam drop`](07-file.md#the-goisam-tool).
 
 | Method of `Table` | |
 |---|---|

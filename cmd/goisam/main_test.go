@@ -175,7 +175,7 @@ func TestUsage(t *testing.T) {
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("the file must not be created")
 	}
-	for _, args := range [][]string{{}, {"check"}, {"nothing", "x"}, {"check", "a", "b"}, {"dump", "a", "b", "c"}, {"compact", "a"}, {"load"}, {"load", "a", "b", "c"}, {"compact", "a", "b", "c"}, {"restore", "a"}} {
+	for _, args := range [][]string{{}, {"check"}, {"nothing", "x"}, {"check", "a", "b"}, {"dump", "a", "b", "c"}, {"compact", "a"}, {"drop", "a"}, {"load"}, {"load", "a", "b", "c"}, {"compact", "a", "b", "c"}, {"restore", "a"}} {
 		if code, _, errOut := exec(args...); code != 2 || errOut != usage {
 			t.Fatal(args, code)
 		}
@@ -233,5 +233,73 @@ func TestBackup(t *testing.T) {
 		if code, _, errOut := exec(args...); code != 1 || !strings.Contains(errOut, "Options.Shared") {
 			t.Fatal(args, code, errOut)
 		}
+	}
+}
+
+type parent struct {
+	ID int64 `goisam:"id,key"`
+}
+
+type child struct {
+	ID     int64 `goisam:"id,key"`
+	Parent int64 `goisam:"parent,index,ref=parents"`
+}
+
+func TestDrop(t *testing.T) {
+	path := makeFile(t)
+	db, err := goisam.Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parents, err := goisam.OpenStore[parent](db, "parents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	children, err := goisam.OpenStore[child](db, "children")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(parents.Insert(&parent{1}, &parent{2}), children.Insert(&child{1, 1}), db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	tables := func() string {
+		_, out, _ := exec("show", path)
+		var names []string
+		for _, l := range strings.Split(out, "\n") {
+			for _, name := range []string{"children", "empty", "parents", "t"} {
+				if strings.HasPrefix(l, name+" ") || strings.HasPrefix(l, name+":") || l == name {
+					names = append(names, name)
+				}
+			}
+		}
+		return strings.Join(names, " ")
+	}
+	all := tables()
+	if !strings.Contains(all, "children") || !strings.Contains(all, "parents") {
+		t.Fatalf("show does not list the tables as expected: %q", all)
+	}
+	for _, args := range [][]string{
+		{"parents"},      // children refers to it
+		{"t", "parents"}, // all or none
+		{"t", "nothing"}, // it does not exist
+		{"t", "t"},       // twice
+	} {
+		code, out, errOut := exec(append([]string{"drop", path}, args...)...)
+		if code != 1 || out != "" || errOut == "" {
+			t.Fatalf("%v: %d %q %q", args, code, out, errOut)
+		}
+		if got := tables(); got != all {
+			t.Fatalf("%v: %q, want %q", args, got, all)
+		}
+	}
+	code, out, errOut := exec("drop", path, "parents", "children", "empty")
+	if want := "dropped: children (1 record)\ndropped: empty (0 records)\ndropped: parents (2 records)\n"; code != 0 || errOut != "" || out != want {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if got := tables(); got != "t" {
+		t.Fatal(got)
+	}
+	if code, out, _ := exec("check", path); code != 0 || !strings.HasPrefix(out, "ok: 1 table,") {
+		t.Fatal(code, out)
 	}
 }

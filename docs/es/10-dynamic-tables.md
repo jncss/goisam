@@ -135,7 +135,8 @@ microsegundos desde 1970, y los campos `json` como `String`.
 
 `tx.Table(nombre)` abre una tabla y `tx.CreateTable(def)` la crea. Solo valen dentro de
 la transacción. `tx.DropTable(nombre)` la borra con todos los datos,
-salvo que otra le haga referencia.
+salvo que otra le haga referencia. Desde fuera del programa, la herramienta lo hace con
+[`goisam drop`](07-file.md#la-herramienta-goisam).
 
 | Método de `Table` | |
 |---|---|
