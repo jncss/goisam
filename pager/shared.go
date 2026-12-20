@@ -1,6 +1,7 @@
 package pager
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -246,13 +247,13 @@ func (p *Pager) leaveReader() error {
 // enterWriter is called while holding the write turn of this process. It takes
 // that of all the processes, brings the state up to date and returns the oldest
 // reader.
-func (p *Pager) enterWriter() (oldest uint64, err error) {
+func (p *Pager) enterWriter(ctx context.Context) (oldest uint64, err error) {
 	if p.shared == nil {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		return p.minReader(), nil
 	}
-	if err := p.shared.lockWrite(p.busy); err != nil {
+	if err := p.shared.lockWrite(ctx, p.busy); err != nil {
 		return 0, err
 	}
 	defer func() {
@@ -295,16 +296,16 @@ func (p *Pager) scanReaders() (uint64, error) {
 // lockWrite waits for the write turn between processes, for at most busy (<=0 =
 // no limit). Whoever waits holds the queue lock: a process that never stops
 // writing has to go through it, so it never leaves the others without a turn.
-func (s *shared) lockWrite(busy time.Duration) error {
+func (s *shared) lockWrite(ctx context.Context, busy time.Duration) error {
 	var deadline time.Time
 	if busy > 0 {
 		deadline = time.Now().Add(busy)
 	}
-	if err := s.l.poll(queueLock, deadline); err != nil {
+	if err := s.l.poll(ctx, queueLock, deadline); err != nil {
 		return err
 	}
 	defer s.l.unlock(queueLock)
-	return s.l.poll(writeLock, deadline)
+	return s.l.poll(ctx, writeLock, deadline)
 }
 
 func (s *shared) unlockWrite() { s.l.unlock(writeLock) }
@@ -317,9 +318,9 @@ const (
 	writeLock
 )
 
-// poll tries to lock until deadline (zero = no limit). The operating system can
-// wait, but not with a time limit.
-func (l *locks) poll(off int64, deadline time.Time) error {
+// poll tries to lock until deadline (zero = no limit) or until ctx ends. The
+// operating system can wait, but not with a time limit.
+func (l *locks) poll(ctx context.Context, off int64, deadline time.Time) error {
 	for wait := 20 * time.Microsecond; ; wait = min(2*wait, time.Millisecond) {
 		ok, err := l.tryLock(off)
 		if ok || err != nil {
@@ -327,6 +328,9 @@ func (l *locks) poll(off int64, deadline time.Time) error {
 		}
 		if !deadline.IsZero() && time.Now().After(deadline) {
 			return ErrBusy
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		time.Sleep(wait)
 	}

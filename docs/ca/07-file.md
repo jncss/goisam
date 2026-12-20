@@ -32,6 +32,7 @@ db, err := goisam.Open("data.db", &goisam.Options{
 | Opció | Per defecte | Què fa |
 |---|---|---|
 | `MustExist` | `false` | Dona error si el fitxer no existeix, en lloc de crear-lo |
+| `ReadOnly` | `false` | L'obre només per llegir: el que hi escrigui dona `ErrReadOnly` |
 | `Shared` | `false` | Permet que altres processos l'obrin alhora |
 | `BusyTimeout` | 30 s | Quant espera un `Update` que n'acabi un altre (negatiu = sense límit) |
 | `CachePages` | 32 MB | Pàgines que es guarden en memòria per llegir. Es posa en pàgines: amb les de 4 kB, 8192 |
@@ -42,6 +43,13 @@ db, err := goisam.Open("data.db", &goisam.Options{
 
 Amb `NoSync`, un tall de corrent pot malmetre el fitxer sencer, no només perdre els
 últims canvis.
+
+Amb `ReadOnly`, el fitxer no es crea si no existeix, i res no hi pot escriure, ni per error.
+Serveix per a una còpia de seguretat que heu restaurat, un fitxer en un disc on no es pot
+escriure, o un programa que només consulta. `OpenStore` i `OpenAll` funcionen si les taules
+ja encaixen amb les estructures. Sense `Shared`, ningú més pot obrir el fitxer mentrestant;
+per llegir al costat d'un programa que hi escriu, afegiu-hi `Shared`. L'eina `goisam` l'obre
+així per a `show`, `check`, `dump`, `compact` i `backup`.
 
 ## Diversos processos
 
@@ -135,6 +143,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam load new.db data.json` | Carrega el que ha escrit `dump` |
 | `goisam compact data.db new.db` | En fa una còpia sense espai lliure |
 | `goisam drop data.db logs` | Elimina la taula `logs` amb tots els registres. No es pot desfer |
+| `goisam clear data.db logs` | Esborra tots els registres de `logs`, i deixa la taula buida |
 | `goisam rename data.db customers clients` | Canvia el nom d'una taula, i els `ref` que hi apunten |
 | `goisam backup data.db backups 30` | En fa una [còpia de seguretat](#còpies-de-seguretat) i conserva les 30 més noves |
 | `goisam restore backups/data-….db.gz new.db` | [Recupera la base de dades](#restaurar) d'una còpia |

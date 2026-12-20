@@ -3,6 +3,7 @@ package goisam
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"iter"
@@ -94,7 +95,7 @@ func OpenStore[T any](db *DB, name string) (*Store[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := db.Update(m.sync); err != nil {
+	if err := db.syncTables(m.sync); err != nil {
 		return nil, err
 	}
 	return &Store[T]{db: db, m: m}, nil
@@ -436,6 +437,15 @@ func (s *Store[T]) Delete(key ...any) error {
 	return s.run(s.db.Update, func(t *Table) error { return t.Delete(key...) })
 }
 
+// Clear deletes all the records at once, without reading them, so it needs no
+// memory however many there are. The table keeps its indexes and the numbering
+// of its serial field. If a record of another table refers to one of them, it
+// returns ErrInUse and deletes nothing, also with cascade: those have to be
+// deleted first. To delete only some of them, use Query.Delete.
+func (s *Store[T]) Clear() error {
+	return s.run(s.db.Update, func(t *Table) error { return t.Clear() })
+}
+
 // Get returns the record with this primary key, or ErrNotFound.
 func (s *Store[T]) Get(key ...any) (T, error) {
 	var rec, zero T
@@ -454,6 +464,25 @@ func (s *Store[T]) Get(key ...any) (T, error) {
 		return zero, err
 	}
 	return rec, nil
+}
+
+// Exists tells whether there is a record with this primary key, without reading
+// it.
+func (s *Store[T]) Exists(key ...any) (bool, error) {
+	key, err := s.m.args("", key)
+	if err != nil {
+		return false, err
+	}
+	found := false
+	err = s.run(s.db.viewStore, func(t *Table) error {
+		c, err := t.Cursor("")
+		if err != nil {
+			return err
+		}
+		found = c.Seek(key...) && c.Matches(key...)
+		return c.Err()
+	})
+	return found, err
 }
 
 // All walks all the records in primary key order. See Query.All.
@@ -486,7 +515,8 @@ type Query[T any] struct {
 	order    []func(a, b *T) int
 	reverse  bool
 	limit    int
-	read     *int // if it is not nil, it counts the records that scan reads
+	read     *int            // if it is not nil, it counts the records that scan reads
+	ctx      context.Context // see Context; nil = that of the transaction
 }
 
 type bound struct {
@@ -581,6 +611,28 @@ func Desc[T any, K cmp.Ordered](key func(*T) K) func(a, b *T) int {
 // that of OrderBy. The limits From, To, etc. do not change.
 func (q Query[T]) Reverse() Query[T] { q.reverse = !q.reverse; return q }
 
+// Context makes the query stop, with ctx.Err(), when ctx ends. It is checked
+// while the records are read, also in Count, Update and Delete. Without it, the
+// query uses the context of the transaction of With, if it comes from
+// UpdateContext or ViewContext:
+//
+//	list, err := clients.By("city").Eq("Vic").Context(r.Context()).Slice()
+func (q Query[T]) Context(ctx context.Context) Query[T] { q.ctx = ctx; return q }
+
+// context returns the context that applies to the query.
+func (q Query[T]) context() context.Context {
+	if q.ctx != nil {
+		return q.ctx
+	}
+	if q.s.tx != nil && q.s.tx.ctx != nil {
+		return q.s.tx.ctx
+	}
+	return context.Background()
+}
+
+// checkEvery is how many records are read between two looks at the context.
+const checkEvery = 256
+
 // Limit returns at most n records, the first ones after filtering and sorting.
 func (q Query[T]) Limit(n int) Query[T] { q.limit = max(n, 0); return q }
 
@@ -603,6 +655,10 @@ func (q Query[T]) each(f func(t *Table, c *Cursor) (bool, error)) error {
 		if after, err = q.s.m.entry(q.index, reflect.ValueOf(q.after).Elem()); err != nil {
 			return err
 		}
+	}
+	ctx := q.context()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return q.s.run(q.s.db.viewStore, func(t *Table) error {
 		c, err := t.Cursor(q.index)
@@ -642,7 +698,12 @@ func (q Query[T]) each(f func(t *Table, c *Cursor) (bool, error)) error {
 		default:
 			ok = closed(start.vals...)
 		}
-		for ok {
+		for n := 1; ok; n++ {
+			if n%checkEvery == 0 {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+			}
 			if end != nil {
 				d, err := c.Compare(end.vals...)
 				if err != nil {
@@ -783,6 +844,46 @@ func (q Query[T]) All() iter.Seq2[T, error] {
 	}
 }
 
+// Keys walks the entries of the index of the query without reading the
+// records, which is faster: the values of the fields of the index followed by
+// those of the primary key, as Cursor.Key gives them. In a field with :text,
+// it is the simplified string:
+//
+//	for k, err := range clients.By("city").Keys() {
+//		city, id := k[0].(string), k[1].(int64)
+//		...
+//	}
+//
+// It follows the limits, Reverse, Limit and AfterRecord. As Where and OrderBy
+// need the records, with them it returns an error.
+func (q Query[T]) Keys() iter.Seq2[[]any, error] {
+	return func(yield func([]any, error) bool) {
+		if len(q.where) > 0 || len(q.order) > 0 {
+			yield(nil, errors.New("goisam: Keys cannot be used with Where or OrderBy, which need the records"))
+			return
+		}
+		n, stopped := 0, false
+		err := q.each(func(t *Table, c *Cursor) (bool, error) {
+			if n == q.limit {
+				return false, nil
+			}
+			key, err := c.Key()
+			if err != nil {
+				return false, err
+			}
+			n++
+			if !yield(key, nil) {
+				stopped = true
+				return false, nil
+			}
+			return true, nil
+		})
+		if err != nil && !stopped {
+			yield(nil, err)
+		}
+	}
+}
+
 // Slice returns all the records of the query.
 func (q Query[T]) Slice() ([]T, error) {
 	var out []T
@@ -917,7 +1018,7 @@ func (q Query[T]) modify(f func(t *Table, recs []*T) error) (int, error) {
 	if q.s.tx != nil {
 		err = apply(q.s.tx)
 	} else {
-		err = q.s.db.Update(apply)
+		err = q.s.db.UpdateContext(q.context(), apply)
 	}
 	if err != nil {
 		return 0, err

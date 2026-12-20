@@ -1,6 +1,7 @@
 package pager
 
 import (
+	"context"
 	"errors"
 	"os"
 	"syscall"
@@ -45,7 +46,7 @@ func overlapped(off int64) *syscall.Overlapped {
 }
 
 // lock waits until it has the byte. The table is only held for a moment.
-func (l *locks) lock(off int64) error { return l.poll(off, time.Time{}) }
+func (l *locks) lock(off int64) error { return l.poll(context.Background(), off, time.Time{}) }
 
 func (l *locks) tryLock(off int64) (bool, error) {
 	ok, _, err := procLockFileEx.Call(l.file(off).Fd(), lockfileFailImmediately|lockfileExclusiveLock, 0, 1, 0,

@@ -72,7 +72,7 @@ Surten de seguida, la primera vegada que s'executa aquell codi:
 | `ErrKeyType` | Es cerca un valor d'un tipus que no és el del camp |
 | `ErrBadRow` | El registre no es pot desar, o `Modify` o `Query.Update` n'han canviat la clau primària |
 | `ErrSumOverflow` | El resultat de `Sum` o `GroupBy` no cap al tipus dels valors |
-| `ErrReadOnly` | S'intenta escriure dins d'un `View` |
+| `ErrReadOnly` | S'intenta escriure dins d'un `View`, o amb un fitxer obert amb `ReadOnly` |
 | `ErrTxDone`, `ErrClosed` | Es fa servir una transacció acabada o una base de dades tancada |
 | `ErrNoShared` | `Options.Shared` no és en aquest sistema |
 | `ErrNoTable`, `ErrTableExists`, `ErrIndexExists`, `ErrNoSerial` | Només amb [taules sense estructures](10-dynamic-tables.md) |

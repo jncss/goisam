@@ -1,6 +1,7 @@
 package goisam
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"slices"
@@ -151,7 +152,7 @@ func OpenAll[T any](db *DB) (*T, error) {
 	if len(all) == 0 {
 		return nil, fmt.Errorf("%w: %v has no *goisam.Store field", ErrSchema, typ)
 	}
-	err := db.Update(func(tx *Tx) error {
+	err := db.syncTables(func(tx *Tx) error {
 		have, err := tx.Tables()
 		if err != nil {
 			return err
@@ -229,9 +230,15 @@ func (g *Tables[T]) With(tx *Tx) *T {
 // what it did is only undone if the error of the outer one ends up being
 // returned too.
 func (g *Tables[T]) Update(f func(*T) error) error {
+	return g.UpdateContext(context.Background(), f)
+}
+
+// UpdateContext is Update with a context, like DB.UpdateContext. Within a
+// transaction, the one that applies is that of the transaction.
+func (g *Tables[T]) UpdateContext(ctx context.Context, f func(*T) error) error {
 	self := g.opened()
 	if g.tx == nil {
-		return g.db.Update(func(tx *Tx) error { return f(g.With(tx)) })
+		return g.db.UpdateContext(ctx, func(tx *Tx) error { return f(g.With(tx)) })
 	}
 	if !g.tx.tx.Writable() {
 		return ErrReadOnly
@@ -242,9 +249,18 @@ func (g *Tables[T]) Update(f func(*T) error) error {
 // View calls f with the tables within a read transaction, like DB.View. If we
 // are already within a transaction, f carries on in it.
 func (g *Tables[T]) View(f func(*T) error) error {
+	return g.ViewContext(context.Background(), f)
+}
+
+// ViewContext is View with a context, like DB.ViewContext. Within a
+// transaction, the one that applies is that of the transaction.
+func (g *Tables[T]) ViewContext(ctx context.Context, f func(*T) error) error {
 	self := g.opened()
 	if g.tx == nil {
-		return g.db.viewStore(func(tx *Tx) error { return f(g.With(tx)) })
+		if g.db.insideUpdate() {
+			return ErrNeedWith
+		}
+		return g.db.ViewContext(ctx, func(tx *Tx) error { return f(g.With(tx)) })
 	}
 	return f(self)
 }

@@ -170,6 +170,27 @@ while the loop lasts.
 
 If there are `Update` calls longer than 30 seconds, raise `Options.BusyTimeout`.
 
+## Cancelling
+
+`UpdateContext` and `ViewContext` are `Update` and `View` with a `context.Context`. When it ends,
+they stop: while they wait for the turn, while the queries of the function read, and right
+before the commit. Then nothing is saved, and they return `ctx.Err()`:
+
+```go
+// ctx is, for example, the r.Context() of an HTTP request
+err := db.UpdateContext(ctx, func(tx *goisam.Tx) error {
+	return clients.With(tx).Insert(&Client{Name: "Anna"})
+})
+if errors.Is(err, context.Canceled) {
+	return nil // the client has gone: nothing has been saved
+}
+```
+
+- Once the commit has started, it goes on to the end.
+- Within the function, `tx.Context()` gives the context back.
+- With `OpenAll`, there are `shop.UpdateContext` and `shop.ViewContext`.
+- For a query on its own, there is [`Context`](04-queries.md#cancelling).
+
 ## Goroutines
 
 `DB`, `Store` and `Query` can be used from several goroutines at once. What comes from a

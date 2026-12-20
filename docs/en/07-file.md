@@ -32,6 +32,7 @@ db, err := goisam.Open("data.db", &goisam.Options{
 | Option | Default | What it does |
 |---|---|---|
 | `MustExist` | `false` | Gives an error if the file does not exist, instead of creating it |
+| `ReadOnly` | `false` | Opens it only for reading: whatever writes gives `ErrReadOnly` |
 | `Shared` | `false` | Lets other processes open it at the same time |
 | `BusyTimeout` | 30 s | How long an `Update` waits for another one to finish (negative = no limit) |
 | `CachePages` | 32 MB | Pages kept in memory for reading. It is given in pages: with 4 kB ones, 8192 |
@@ -41,6 +42,13 @@ db, err := goisam.Open("data.db", &goisam.Options{
 | `NoSync` | `false` | Does not wait for the disk. Only for [tests](09-recipes.md#tests) |
 
 With `NoSync`, a power cut can damage the whole file, not just lose the last changes.
+
+With `ReadOnly`, the file is not created if it does not exist, and nothing can write to it, not
+even by mistake. It is for a backup you have restored, a file on a disk that cannot be written to,
+or a program that only looks. `OpenStore` and `OpenAll` work if the tables already match the
+structs. Without `Shared`, nobody else can open the file meanwhile; to read alongside a program
+that writes, add `Shared`. The `goisam` tool opens it like this for `show`, `check`, `dump`,
+`compact` and `backup`.
 
 ## Several processes
 
@@ -132,6 +140,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam load new.db data.json` | Loads what `dump` has written |
 | `goisam compact data.db new.db` | Makes a copy without free space |
 | `goisam drop data.db logs` | Drops the table `logs` with all its records. There is no undo |
+| `goisam clear data.db logs` | Deletes all the records of `logs`, and leaves the table empty |
 | `goisam rename data.db customers clients` | Changes the name of a table, and the `ref` that point to it |
 | `goisam backup data.db backups 30` | Makes a [backup](#backups) and keeps the 30 newest ones |
 | `goisam restore backups/data-….db.gz new.db` | [Gets the database back](#restoring) from a backup |

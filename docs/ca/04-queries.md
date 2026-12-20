@@ -25,6 +25,7 @@ S'aplica sempre en aquest ordre, els escriviu com els escriviu: límits de l'ín
 | `Slice()` | Una llista |
 | `First()` | El primer registre, o `ErrNotFound` |
 | `Count()` | Quants n'hi ha |
+| `Keys()` | Els valors de l'índex i la clau primària, sense llegir els registres |
 
 `All` llegeix els registres a mesura que els demaneu, i no els té tots en memòria.
 A cada volta dona un registre i un error:
@@ -244,6 +245,20 @@ n, err = clients.Where(func(c *Client) bool { return c.Inactive }).Delete()
 - `Delete` no compta els registres que cauen [en cascada](06-relations.md#esborrar-en-cascada).
 - Un camp `unique` no es pot repetir ni un moment. Per sumar 1 a tots, comenceu pel
   més gran: `By("position").Reverse().Update(...)`.
+- Per buidar una taula gran, és millor `clients.Clear()`: no llegeix els registres, i per
+  això no necessita memòria, per molts que n'hi hagi.
+
+## Cancel·lar
+
+En un servidor web, si el client se'n va, una consulta llarga continua fins al final. Amb
+`Context` s'atura, i dona `ctx.Err()` com a error:
+
+```go
+list, err := clients.By("city").Eq("Vic").Context(ctx).Slice() // ctx és, per exemple, el r.Context() d'una petició HTTP
+```
+
+També es mira a `Count`, `Update` i `Delete`. Dins d'una transacció amb context (vegeu
+[Cancel·lar](05-transactions.md#cancellar)), no cal.
 
 ## Reutilitzar consultes
 

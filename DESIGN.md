@@ -82,7 +82,13 @@ The design is in the comment of [pager/shared.go](pager/shared.go). What must no
 - Reading the meta and registering (reader), and looking at who is registered (writer), are done with the readers table locked. Without that, a writer could recycle pages of a reader that is just starting.
 - The write turn has a queue (`queueLock`): without it, a process that never stops writing leaves the others waiting for seconds.
 - The locks belong to each `Open`, not to each process: two `Open`s of the same process are good for testing it. Each system gets there in its own way (`locks_*.go`, explained in shared.go): OFD locks on Linux, `LockFileEx` on Windows, and on macOS and BSD POSIX locks with a record of the process, because closing any descriptor of the file would lose them all. The tag `goisam_posix` makes Linux use the POSIX ones, and the CI tests them that way too. Long test: `GOISAM_STRESS=60s go test -run SharedProcesses .` (also with `-tags goisam_posix`).
-- `cmd/goisam` opens in shared mode if the `-readers` file is there.
+- `cmd/goisam` opens in shared mode if the `-readers` file is there, and with `ReadOnly` for everything except `drop`, `clear` and `rename`.
+
+## Read-only and cancelling
+
+- `Options.ReadOnly` opens the data file with `O_RDONLY`; `pager.BeginWrite` returns `ErrReadOnly`, and `DB.Update` too, before that. Without `Shared` the lock is still exclusive: a reader that is not registered would not stop a writer from reusing its pages, and a shared lock would let a `Shared` writer in. `OpenStore` and `OpenAll` synchronize in a `View` (`DB.syncTables`): if anything has to change, the table layer gives `ErrReadOnly`.
+- `UpdateContext` waits for the turn with `ctx` (`lockWriterContext`, and in shared mode `poll`), and looks at `ctx` again right before `Commit`. The queries look at it every `checkEvery` (256) entries in `Query.each`, which every read goes through: `Query.Context`, or else that of the `Tx` of `With`. The commit itself is never interrupted.
+- `Table.Clear` drops the trees, which stay usable and empty. It does not need the closure of `DeleteAll`: if another table has any non-NULL value in a field that refers to it (`referred`, which reads at most two entries of its index), it returns `ErrInUse`, also with `Cascade`.
 
 ## Contract of the B+tree (the layers above must respect it)
 

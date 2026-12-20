@@ -1,6 +1,7 @@
 package table
 
 import (
+	"errors"
 	"fmt"
 	"math/rand"
 	"slices"
@@ -583,4 +584,65 @@ func TestRenameTable(t *testing.T) {
 	tx = beginRead(t, p)
 	open(t, tx, "customers")
 	wantErr(t, tx.RenameTable("customers", "y"), ErrReadOnly)
+}
+
+func TestClear(t *testing.T) {
+	p, _ := newPager(t, 512)
+	tx, cl := clientsTable(t, p)
+	inv, err := tx.CreateTable(Def{
+		Name: "invoices",
+		Fields: []Field{
+			{Name: "id", Kind: keyenc.Int64, Serial: true},
+			{Name: "client", Kind: keyenc.Int64, Nullable: true, Ref: "clients", Cascade: true},
+			{Name: "previous", Kind: keyenc.Int64, Nullable: true, Ref: "invoices"},
+		},
+		Key: []KeyField{{Name: "id"}},
+		Indexes: []Index{
+			{Name: "client", Fields: []KeyField{{Name: "client", Desc: true}}},
+			{Name: "previous", Fields: []KeyField{{Name: "previous"}}},
+		},
+	})
+	must(t, err)
+	for i := range 300 {
+		var prev any
+		if i > 0 {
+			prev = int64(i)
+		}
+		must(t, inv.Insert(nil, nil, prev)) // a chain that refers to itself
+	}
+	must(t, cl.Clear()) // the invoices do not refer to any client
+	must(t, cl.Insert(1, "Anna", "Girona", "A1"))
+	must(t, inv.Insert(nil, 1, nil))
+	err = cl.Clear()
+	wantErr(t, err, ErrInUse) // also with Cascade
+	must(t, tx.Commit())
+	checkFile(t, p)
+
+	tx = begin(t, p)
+	cl, inv = open(t, tx, "clients"), open(t, tx, "invoices")
+	must(t, inv.Clear())
+	must(t, cl.Clear())
+	for _, tb := range []*Table{cl, inv} {
+		for _, index := range []string{"", "city", "taxid", "client", "previous"} {
+			c, err := tb.Cursor(index)
+			if errors.Is(err, ErrNoIndex) {
+				continue
+			}
+			must(t, err)
+			if c.First() || c.Err() != nil {
+				t.Fatal(tb.meta.Name, index, "is not empty", c.Err())
+			}
+		}
+	}
+	id, err := inv.InsertSerial(nil, nil, nil)
+	must(t, err)
+	if id != 302 {
+		t.Fatal("the numbering must go on:", id)
+	}
+	must(t, cl.Insert(1, "Anna", "Girona", "A1")) // the unique index is empty too
+	must(t, tx.Commit())
+	checkFile(t, p)
+
+	tx = beginRead(t, p)
+	wantErr(t, open(t, tx, "clients").Clear(), ErrReadOnly)
 }

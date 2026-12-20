@@ -39,6 +39,7 @@ package goisam
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -166,6 +167,13 @@ type Options struct {
 	// database open. It does not work on network drives. It is available on
 	// Linux, macOS, Windows and BSD; elsewhere, Open returns ErrNoShared.
 	Shared bool
+
+	// ReadOnly opens an existing file only for reading: Update, and everything that
+	// writes, returns ErrReadOnly. OpenStore and OpenAll work if the tables
+	// already match the structs. Without Shared, no other process can open the
+	// file meanwhile, not even to read it; with Shared, it reads alongside the
+	// others, and only the "-readers" file has to be writable.
+	ReadOnly bool
 }
 
 // pager translates the options to those of the pager.
@@ -176,15 +184,16 @@ func (o *Options) pager() *pager.Options {
 	}
 	return &pager.Options{
 		PageSize: o.PageSize, CachePages: o.CachePages, TxPages: o.TxPages, NoSync: o.NoSync,
-		FileMode: o.FileMode, BusyTimeout: busy, Shared: o.Shared,
+		FileMode: o.FileMode, BusyTimeout: busy, Shared: o.Shared, ReadOnly: o.ReadOnly,
 	}
 }
 
 // DB is an open file. Several goroutines can use it at once.
 type DB struct {
-	p    *pager.Pager
-	path string // as it was given to Open
-	defs table.Cache
+	p        *pager.Pager
+	path     string // as it was given to Open
+	readOnly bool
+	defs     table.Cache
 
 	// updater is the goroutine that is within an Update, or 0. It is only used to
 	// report right away an error that would otherwise have to be waited for or
@@ -200,7 +209,7 @@ func Open(path string, opts *Options) (*DB, error) {
 	}
 	po := o.pager()
 	p, err := pager.Open(path, po)
-	if errors.Is(err, os.ErrNotExist) && !o.MustExist {
+	if errors.Is(err, os.ErrNotExist) && !o.MustExist && !o.ReadOnly {
 		if p, err = pager.Create(path, po); errors.Is(err, os.ErrExist) {
 			p, err = pager.Open(path, po) // somebody else has just created it
 		}
@@ -212,7 +221,7 @@ func Open(path string, opts *Options) (*DB, error) {
 		}
 		return nil, err
 	}
-	return &DB{p: p, path: path}, nil
+	return &DB{p: p, path: path, readOnly: o.ReadOnly}, nil
 }
 
 // Close closes the file. It waits for the current Update to finish; if that
@@ -230,9 +239,14 @@ func (db *DB) Stats() Stats { return db.p.Stats() }
 
 // Tx is a transaction.
 type Tx struct {
-	tx *table.Tx
-	db *DB
+	tx  *table.Tx
+	db  *DB
+	ctx context.Context
 }
+
+// Context returns the context of the transaction: that of UpdateContext or
+// ViewContext, or context.Background().
+func (tx *Tx) Context() context.Context { return tx.ctx }
 
 // Table opens a table, or returns ErrNoTable.
 func (tx *Tx) Table(name string) (*Table, error) { return tx.tx.Table(name) }
@@ -259,12 +273,21 @@ func (tx *Tx) RenameTable(old, name string) error { return tx.tx.RenameTable(old
 // changes were saved to it. From then on Update returns ErrFailed, and the file
 // has to be closed and opened again: either all the changes or none will be
 // there.
-func (db *DB) Update(f func(tx *Tx) error) error {
+func (db *DB) Update(f func(tx *Tx) error) error { return db.UpdateContext(context.Background(), f) }
+
+// UpdateContext is Update, but it gives up when ctx ends: while it waits for the
+// write turn, while the queries of f read, and right before the commit. Then it
+// saves nothing and returns ctx.Err(). Once the commit has started, it goes on
+// to the end. Within f, tx.Context() returns ctx.
+func (db *DB) UpdateContext(ctx context.Context, f func(tx *Tx) error) error {
+	if db.readOnly {
+		return fmt.Errorf("%w: the file is open with ReadOnly", ErrReadOnly)
+	}
 	me := goroutineID()
 	if me != 0 && db.updater.Load() == me {
 		return nestedError{}
 	}
-	tx, err := table.BeginWrite(db.p, &db.defs)
+	tx, err := table.BeginWriteContext(ctx, db.p, &db.defs)
 	if err != nil {
 		return err
 	}
@@ -273,11 +296,27 @@ func (db *DB) Update(f func(tx *Tx) error) error {
 	// because, after the Commit, that of another goroutine can already be in place.
 	db.updater.Store(me)
 	defer db.updater.CompareAndSwap(me, 0)
-	if err := f(&Tx{tx, db}); err != nil {
+	if err := f(&Tx{tx, db, ctx}); err != nil {
 		return wrap(err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	db.updater.CompareAndSwap(me, 0)
 	return wrap(tx.Commit())
+}
+
+// syncTables runs f, which creates or adapts tables, in an Update; with
+// ReadOnly, in a View, where it fails if it has to change anything.
+func (db *DB) syncTables(f func(tx *Tx) error) error {
+	if !db.readOnly {
+		return db.Update(f)
+	}
+	err := db.View(f)
+	if errors.Is(err, ErrReadOnly) {
+		err = fmt.Errorf("%w: the file is open with ReadOnly, and the tables do not match the structs: %w", ErrSchema, err)
+	}
+	return err
 }
 
 // nestedError is the ErrNeedWith for whoever, within an Update, wants the write
@@ -323,13 +362,20 @@ func goroutineID() uint64 {
 }
 
 // View runs f within a read transaction.
-func (db *DB) View(f func(tx *Tx) error) error {
+func (db *DB) View(f func(tx *Tx) error) error { return db.ViewContext(context.Background(), f) }
+
+// ViewContext is View, and the queries of f stop with ctx.Err() when ctx ends.
+// Within f, tx.Context() returns ctx.
+func (db *DB) ViewContext(ctx context.Context, f func(tx *Tx) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	tx, err := table.BeginRead(db.p, &db.defs)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	return wrap(f(&Tx{tx, db}))
+	return wrap(f(&Tx{tx, db, ctx}))
 }
 
 // Check checks the whole file: checksums, structure, that the indexes match the

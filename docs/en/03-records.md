@@ -57,6 +57,9 @@ If the key has several fields, they are all given in order:
 line, err := lines.Get(invoiceID, 1)
 ```
 
+To know only whether a record is there, without reading it, there is `Exists`:
+`ok, err := clients.Exists(7)`.
+
 `Get` returns a copy: modifying it does not change the database until you call
 `Update`.
 

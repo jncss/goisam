@@ -57,6 +57,9 @@ Si la clave tiene varios campos, se dan todos en orden:
 line, err := lines.Get(invoiceID, 1)
 ```
 
+Para saber solo si un registro está, sin leerlo, está `Exists`:
+`ok, err := clients.Exists(7)`.
+
 `Get` devuelve una copia: modificarla no cambia la base de datos hasta que llames a
 `Update`.
 

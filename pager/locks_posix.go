@@ -3,6 +3,7 @@
 package pager
 
 import (
+	"context"
 	"errors"
 	"os"
 	"sync"
@@ -121,7 +122,7 @@ func (l *locks) fcntl(cmd int, typ int16, off int64) (syscall.Flock_t, error) {
 
 // lock waits until it has the byte. F_SETLKW cannot be used: the system would
 // let another Pager of this process through.
-func (l *locks) lock(off int64) error { return l.poll(off, time.Time{}) }
+func (l *locks) lock(off int64) error { return l.poll(context.Background(), off, time.Time{}) }
 
 func (l *locks) tryLock(off int64) (bool, error) {
 	rfs := &readersFiles

@@ -170,6 +170,27 @@ se puede reutilizar el espacio que se va liberando y el fichero crece. Cuenta co
 
 Si hay `Update` de más de 30 segundos, sube `Options.BusyTimeout`.
 
+## Cancelar
+
+`UpdateContext` y `ViewContext` son `Update` y `View` con un `context.Context`. Cuando se acaba,
+se detienen: mientras esperan el turno, mientras las consultas de la función leen, y justo antes
+del commit. Entonces no se guarda nada, y devuelven `ctx.Err()`:
+
+```go
+// ctx es, por ejemplo, el r.Context() de una petición HTTP
+err := db.UpdateContext(ctx, func(tx *goisam.Tx) error {
+	return clients.With(tx).Insert(&Client{Name: "Anna"})
+})
+if errors.Is(err, context.Canceled) {
+	return nil // el cliente se ha ido: no se ha guardado nada
+}
+```
+
+- Una vez ha empezado el commit, continúa hasta el final.
+- Dentro de la función, `tx.Context()` devuelve el contexto.
+- Con `OpenAll`, están `shop.UpdateContext` y `shop.ViewContext`.
+- Para una consulta sola, está [`Context`](04-queries.md#cancelar).
+
 ## Goroutines
 
 `DB`, `Store` y `Query` se pueden usar desde varias goroutines a la vez. Lo

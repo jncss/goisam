@@ -25,6 +25,7 @@ It is always applied in this order, however you write it: limits of the index,
 | `Slice()` | A list |
 | `First()` | The first record, or `ErrNotFound` |
 | `Count()` | How many there are |
+| `Keys()` | The values of the index and the primary key, without reading the records |
 
 `All` reads the records as you ask for them, and does not keep them all in memory. Each
 iteration gives a record and an error:
@@ -241,6 +242,20 @@ n, err = clients.Where(func(c *Client) bool { return c.Inactive }).Delete()
 - `Delete` does not count the records that go [in cascade](06-relations.md#deleting-in-cascade).
 - A `unique` field cannot be repeated even for a moment. To add 1 to all of them, start with
   the largest: `By("position").Reverse().Update(...)`.
+- To empty a large table, `clients.Clear()` is better: it does not read the records, so it needs
+  no memory however many there are.
+
+## Cancelling
+
+In a web server, if the client goes away, a long query goes on until the end. With `Context`
+it stops, and gives `ctx.Err()` as the error:
+
+```go
+list, err := clients.By("city").Eq("Vic").Context(ctx).Slice() // ctx is, for example, the r.Context() of an HTTP request
+```
+
+It is also checked in `Count`, `Update` and `Delete`. Within a transaction with a context (see
+[Cancelling](05-transactions.md#cancelling)), it is not needed.
 
 ## Reusing queries
 

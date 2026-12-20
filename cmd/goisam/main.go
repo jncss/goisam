@@ -10,6 +10,7 @@
 //	goisam restore backup new       makes a file from a backup
 //	goisam drop file table...       drops tables with all their records
 //	goisam rename file table new    changes the name of a table
+//	goisam clear file table...      deletes all the records of tables
 package main
 
 import (
@@ -41,6 +42,7 @@ const usage = `Usage:
   goisam restore backup new     makes a file from a backup
   goisam drop file table...     drops tables with all their records
   goisam rename file table new  changes the name of a table
+  goisam clear file table...    deletes all the records of tables
 
 show without a table tells which fields, indexes and records each one has. With a
 table, it shows its records in columns. The conditions, which must all be met, are:
@@ -75,6 +77,8 @@ drop drops all the tables given or none. It fails if a table that stays refers t
 one of them. There is no undo: make a backup first. The file does not shrink; the
 space is reused, or compact recovers it.
 
+clear is like drop, but the tables stay, empty, with their indexes.
+
 rename does not touch the records, and the tables that refer to it are updated. The
 programs must use the new name: with OpenAll, the tag goisam:"new,was=old" also
 renames it by itself.
@@ -84,6 +88,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var f func(db *goisam.DB) error
+	writes := false // only drop and rename change the file
 	out := bufio.NewWriter(stdout)
 	path := ""
 	if len(args) > 1 {
@@ -105,9 +110,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		f = func(db *goisam.DB) error { return check(db, out) }
 	case (len(args) == 2 || len(args) == 3) && args[0] == "dump":
 		f = func(db *goisam.DB) error { return dump(db, out, args[2:]) }
-	case len(args) >= 3 && args[0] == "drop":
-		f = func(db *goisam.DB) error { return drop(db, out, args[2:]) }
+	case len(args) >= 3 && (args[0] == "drop" || args[0] == "clear"):
+		writes = true
+		f = func(db *goisam.DB) error { return drop(db, out, args[2:], args[0] == "clear") }
 	case len(args) == 4 && args[0] == "rename":
+		writes = true
 		f = func(db *goisam.DB) error {
 			if err := db.Update(func(tx *goisam.Tx) error { return tx.RenameTable(args[2], args[3]) }); err != nil {
 				return err
@@ -142,7 +149,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
-	db, err := open(path, true)
+	db, err := open(path, !writes)
 	if err == nil {
 		err = f(db)
 		if e := out.Flush(); err == nil {
@@ -165,11 +172,12 @@ func explain(stderr io.Writer, err error) int {
 	return 1
 }
 
-// open opens the file. If some program uses it in shared mode, the readers file
-// is there and the file is opened the same way, so as not to disturb it.
-func open(path string, mustExist bool) (*goisam.DB, error) {
+// open opens a file that exists. If some program uses it in shared mode, the
+// readers file is there and the file is opened the same way, so as not to
+// disturb it.
+func open(path string, readOnly bool) (*goisam.DB, error) {
 	_, err := os.Stat(path + pager.ReadersSuffix)
-	return goisam.Open(path, &goisam.Options{MustExist: mustExist, Shared: err == nil})
+	return goisam.Open(path, &goisam.Options{MustExist: true, ReadOnly: readOnly, Shared: err == nil})
 }
 
 func runLoad(args []string, in io.Reader, out io.Writer) error {
@@ -192,9 +200,14 @@ func backup(db *goisam.DB, out io.Writer, dir string, keep int) error {
 	return err
 }
 
-// drop drops the tables in a single transaction. As one cannot be dropped while
-// another refers to it, it goes round dropping those it can until none is left.
-func drop(db *goisam.DB, out io.Writer, names []string) error {
+// drop drops the tables, or empties them with clear, in a single transaction.
+// As one cannot be dropped while another refers to it, it goes round dropping
+// those it can until none is left.
+func drop(db *goisam.DB, out io.Writer, names []string, clear bool) error {
+	verb := "dropped:"
+	if clear {
+		verb = "cleared:"
+	}
 	var done []string
 	err := db.Update(func(tx *goisam.Tx) error {
 		counts := map[string]int{}
@@ -213,7 +226,16 @@ func drop(db *goisam.DB, out io.Writer, names []string) error {
 			var next []string
 			var last error
 			for _, name := range left {
-				if err := tx.DropTable(name); errors.Is(err, goisam.ErrInUse) {
+				var err error
+				if clear {
+					var t *goisam.Table
+					if t, err = tx.Table(name); err == nil {
+						err = t.Clear()
+					}
+				} else {
+					err = tx.DropTable(name)
+				}
+				if errors.Is(err, goisam.ErrInUse) {
 					next, last = append(next, name), err
 				} else if err != nil {
 					return fmt.Errorf("table %q: %w", name, err)
@@ -232,7 +254,7 @@ func drop(db *goisam.DB, out io.Writer, names []string) error {
 		return err
 	}
 	for _, d := range done {
-		fmt.Fprintln(out, "dropped:", d)
+		fmt.Fprintln(out, verb, d)
 	}
 	return nil
 }
@@ -258,7 +280,7 @@ func compact(db *goisam.DB, out io.Writer, path string) error {
 		return err
 	}
 	// If the original had an index that did not match, so does the copy.
-	dst, err := goisam.Open(path, &goisam.Options{MustExist: true})
+	dst, err := goisam.Open(path, &goisam.Options{ReadOnly: true})
 	if err != nil {
 		return err
 	}

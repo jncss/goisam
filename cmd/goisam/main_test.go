@@ -175,7 +175,7 @@ func TestUsage(t *testing.T) {
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("the file must not be created")
 	}
-	for _, args := range [][]string{{}, {"check"}, {"nothing", "x"}, {"check", "a", "b"}, {"dump", "a", "b", "c"}, {"compact", "a"}, {"drop", "a"}, {"rename", "a", "b"}, {"rename", "a", "b", "c", "d"}, {"load"}, {"load", "a", "b", "c"}, {"compact", "a", "b", "c"}, {"restore", "a"}} {
+	for _, args := range [][]string{{}, {"check"}, {"nothing", "x"}, {"check", "a", "b"}, {"dump", "a", "b", "c"}, {"compact", "a"}, {"drop", "a"}, {"clear", "a"}, {"rename", "a", "b"}, {"rename", "a", "b", "c", "d"}, {"load"}, {"load", "a", "b", "c"}, {"compact", "a", "b", "c"}, {"restore", "a"}} {
 		if code, _, errOut := exec(args...); code != 2 || errOut != usage {
 			t.Fatal(args, code)
 		}
@@ -317,6 +317,56 @@ func TestRename(t *testing.T) {
 		if code, _, errOut := exec(append([]string{"rename", path}, args...)...); code != 1 || errOut == "" {
 			t.Fatal(args, code)
 		}
+	}
+	if code, _, _ := exec("check", path); code != 0 {
+		t.Fatal(code)
+	}
+}
+
+// The commands that only read work on a file that cannot be written.
+func TestReadOnlyFile(t *testing.T) {
+	path := makeFile(t)
+	if err := os.Chmod(path, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(path, 0o600) })
+	dir := t.TempDir()
+	for _, args := range [][]string{{"show", path}, {"show", path, "t"}, {"check", path}, {"dump", path}, {"compact", path, filepath.Join(dir, "c.db")}, {"backup", path, dir}} {
+		if code, _, errOut := exec(args...); code != 0 {
+			t.Fatal(args, code, errOut)
+		}
+	}
+	if code, _, _ := exec("drop", path, "t"); code != 1 {
+		t.Fatal("drop on a file that cannot be written", code)
+	}
+}
+
+func TestClear(t *testing.T) {
+	path := makeFile(t)
+	db, err := goisam.Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parents, err := goisam.OpenStore[parent](db, "parents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	children, err := goisam.OpenStore[child](db, "children")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(parents.Insert(&parent{1}, &parent{2}), children.Insert(&child{1, 1}), db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := exec("clear", path, "parents"); code != 1 || out != "" || !strings.Contains(errOut, "refer") {
+		t.Fatal(code, out, errOut)
+	}
+	code, out, errOut := exec("clear", path, "parents", "children", "t")
+	if want := "cleared: children (1 record)\ncleared: t (3 records)\ncleared: parents (2 records)\n"; code != 0 || errOut != "" || out != want {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if code, out, _ := exec("dump", path, "t"); code != 0 || strings.Count(out, "\n") != 1 {
+		t.Fatal(code, out)
 	}
 	if code, _, _ := exec("check", path); code != 0 {
 		t.Fatal(code)

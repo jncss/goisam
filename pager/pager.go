@@ -62,6 +62,7 @@ package pager
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -114,6 +115,7 @@ var (
 	ErrTxDone      = errors.New("pager: transaction already finished")
 	ErrBusy        = errors.New("pager: timed out waiting: another write transaction is open")
 	ErrFailed      = errors.New("pager: unrecoverable I/O error; close and reopen the file")
+	ErrReadOnly    = errors.New("pager: opened read-only")
 
 	magic    = [8]byte{'G', 'O', 'I', 'S', 'A', 'M', 0, 1}
 	crcTable = crc32.MakeTable(crc32.Castagnoli)
@@ -138,6 +140,12 @@ type Options struct {
 	// Shared lets other processes have the file open at the same time, if they ask
 	// for it too. See shared.go.
 	Shared bool
+
+	// ReadOnly opens the file only for reading: BeginWrite returns ErrReadOnly.
+	// Without Shared the file is still locked for this Open alone, because a
+	// reader that is not registered would not stop a writer from reusing its
+	// pages.
+	ReadOnly bool
 
 	wrap func(disk) disk // for the tests: it simulates errors and power cuts
 }
@@ -292,6 +300,7 @@ func pageIntact(id PageID, page []byte) bool {
 type Pager struct {
 	f        *os.File // for the locks and for closing it
 	d        disk     // the same file, for the data
+	readOnly bool
 	pageSize int
 	noSync   bool
 	busy     time.Duration
@@ -335,6 +344,7 @@ func newPager(f *os.File, o Options, m Meta, fileSize int64) *Pager {
 		d:        d,
 		pageSize: int(m.PageSize),
 		noSync:   o.NoSync,
+		readOnly: o.ReadOnly,
 		busy:     o.BusyTimeout,
 		writer:   make(chan struct{}, 1),
 		cache:    newCache(cachePages),
@@ -418,7 +428,11 @@ func initFile(path string, o Options) error {
 // Open opens an existing file. The page size is read from the file.
 func Open(path string, opts *Options) (*Pager, error) {
 	o := opts.resolve()
-	f, err := openFile(path)
+	flag := os.O_RDWR
+	if o.ReadOnly {
+		flag = os.O_RDONLY
+	}
+	f, err := openFile(path, flag)
 	if err != nil {
 		return nil, err
 	}
@@ -464,23 +478,28 @@ func Open(path string, opts *Options) (*Pager, error) {
 }
 
 // lockWriter waits to be the only writer, for at most BusyTimeout.
-func (p *Pager) lockWriter() error {
-	if p.busy <= 0 {
-		p.writer <- struct{}{}
-		return nil
-	}
+func (p *Pager) lockWriter() error { return p.lockWriterContext(context.Background()) }
+
+// lockWriterContext is lockWriter, and it also gives up when ctx ends.
+func (p *Pager) lockWriterContext(ctx context.Context) error {
 	select {
 	case p.writer <- struct{}{}:
 		return nil
 	default:
 	}
-	t := time.NewTimer(p.busy)
-	defer t.Stop()
+	var timeout <-chan time.Time
+	if p.busy > 0 {
+		t := time.NewTimer(p.busy)
+		defer t.Stop()
+		timeout = t.C
+	}
 	select {
 	case p.writer <- struct{}{}:
 		return nil
-	case <-t.C:
+	case <-timeout:
 		return ErrBusy
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -717,8 +736,18 @@ type WriteTx struct {
 
 // BeginWrite waits until there is no other write transaction. After
 // BusyTimeout, it returns ErrBusy.
-func (p *Pager) BeginWrite() (*WriteTx, error) {
-	if err := p.lockWriter(); err != nil {
+func (p *Pager) BeginWrite() (*WriteTx, error) { return p.BeginWriteContext(context.Background()) }
+
+// BeginWriteContext is BeginWrite, but it stops waiting for the turn, and
+// returns ctx.Err(), when ctx ends.
+func (p *Pager) BeginWriteContext(ctx context.Context) (*WriteTx, error) {
+	if p.readOnly {
+		return nil, ErrReadOnly
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := p.lockWriterContext(ctx); err != nil {
 		return nil, err
 	}
 	p.mu.Lock()
@@ -732,7 +761,7 @@ func (p *Pager) BeginWrite() (*WriteTx, error) {
 		return nil, err
 	}
 	p.mu.Unlock()
-	minR, err := p.enterWriter()
+	minR, err := p.enterWriter(ctx)
 	if err != nil {
 		p.unlockWriter()
 		return nil, err

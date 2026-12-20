@@ -57,6 +57,9 @@ Si la clau té diversos camps, es donen tots en ordre:
 line, err := lines.Get(invoiceID, 1)
 ```
 
+Per saber només si un registre hi és, sense llegir-lo, hi ha `Exists`:
+`ok, err := clients.Exists(7)`.
+
 `Get` retorna una còpia: modificar-la no canvia la base de dades fins que crideu
 `Update`.
 

@@ -20,6 +20,7 @@ package table
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -71,7 +72,12 @@ func BeginRead(p *pager.Pager, c *Cache) (*Tx, error) {
 // BeginWrite opens the write transaction; it waits for the previous one to
 // finish. The Cache is like that of BeginRead.
 func BeginWrite(p *pager.Pager, c *Cache) (*Tx, error) {
-	w, err := p.BeginWrite()
+	return BeginWriteContext(context.Background(), p, c)
+}
+
+// BeginWriteContext is BeginWrite, but it stops waiting when ctx ends.
+func BeginWriteContext(ctx context.Context, p *pager.Pager, c *Cache) (*Tx, error) {
+	w, err := p.BeginWriteContext(ctx)
 	if err != nil {
 		return nil, err
 	}

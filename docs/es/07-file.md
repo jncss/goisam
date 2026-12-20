@@ -32,6 +32,7 @@ db, err := goisam.Open("data.db", &goisam.Options{
 | Opción | Por defecto | Qué hace |
 |---|---|---|
 | `MustExist` | `false` | Da error si el fichero no existe, en lugar de crearlo |
+| `ReadOnly` | `false` | Lo abre solo para leer: lo que escriba da `ErrReadOnly` |
 | `Shared` | `false` | Permite que otros procesos lo abran a la vez |
 | `BusyTimeout` | 30 s | Cuánto espera un `Update` a que acabe otro (negativo = sin límite) |
 | `CachePages` | 32 MB | Páginas que se guardan en memoria para leer. Se pone en páginas: con las de 4 kB, 8192 |
@@ -42,6 +43,13 @@ db, err := goisam.Open("data.db", &goisam.Options{
 
 Con `NoSync`, un corte de corriente puede estropear el fichero entero, no solo perder los
 últimos cambios.
+
+Con `ReadOnly`, el fichero no se crea si no existe, y nada puede escribir en él, ni por error.
+Sirve para una copia de seguridad que has restaurado, un fichero en un disco donde no se puede
+escribir, o un programa que solo consulta. `OpenStore` y `OpenAll` funcionan si las tablas ya
+encajan con las estructuras. Sin `Shared`, nadie más puede abrir el fichero mientras tanto;
+para leer al lado de un programa que escribe en él, añade `Shared`. La herramienta `goisam` lo
+abre así para `show`, `check`, `dump`, `compact` y `backup`.
 
 ## Varios procesos
 
@@ -135,6 +143,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam load new.db data.json` | Carga lo que ha escrito `dump` |
 | `goisam compact data.db new.db` | Hace una copia sin espacio libre |
 | `goisam drop data.db logs` | Elimina la tabla `logs` con todos sus registros. No se puede deshacer |
+| `goisam clear data.db logs` | Borra todos los registros de `logs`, y deja la tabla vacía |
 | `goisam rename data.db customers clients` | Cambia el nombre de una tabla, y los `ref` que apuntan a ella |
 | `goisam backup data.db backups 30` | Hace una [copia de seguridad](#copias-de-seguridad) y conserva las 30 más nuevas |
 | `goisam restore backups/data-….db.gz new.db` | [Recupera la base de datos](#restaurar) de una copia |

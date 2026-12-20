@@ -6,8 +6,8 @@ Todas las funciones y tipos del paquete, cada uno con un ejemplo. Las otras pág
 usarlos juntos; esta es para encontrar uno concreto.
 
 En los ejemplos, `db` es una base de datos abierta, `clients`, `invoices` y `lines` son `Store` de las
-estructuras `Client`, `Invoice` y `Line`, y `shop` es una estructura con todas las tablas, como en
-[`OpenAll`](#openall).
+estructuras `Client`, `Invoice` y `Line`, `shop` es una estructura con todas las tablas, como en
+[`OpenAll`](#openall), y `ctx` es un `context.Context`.
 
 ## Índice
 
@@ -16,9 +16,12 @@ estructuras `Client`, `Invoice` y `Line`, y `shop` es una estructura con todas l
 | Función | Qué hace |
 |---|---|
 | [`Open`](#open) | Abre el fichero, o lo crea si no existe. |
-| [`Options`](#options) | Cómo se abre el fichero: caché, permisos, `Shared` para varios procesos... |
+| [`Options`](#options) | Cómo se abre el fichero: caché, permisos, `Shared` para varios procesos, `ReadOnly`... |
 | [`DB.Update`](#dbupdate) | Ejecuta `f` en una transacción de escritura. |
 | [`DB.View`](#dbview) | Ejecuta `f` en una transacción de lectura: todo lo que lee es del mismo momento. |
+| [`DB.UpdateContext`](#dbupdatecontext) | Un `Update` que se detiene cuando se acaba `ctx`: mientras espera el turno, mientras lee y antes del commit. |
+| [`DB.ViewContext`](#dbviewcontext) | Un `View` cuyas consultas se detienen cuando se acaba `ctx`. |
+| [`Tx.Context`](#txcontext) | El contexto de `UpdateContext` o `ViewContext`, o `context.Background()`. |
 | [`DB.Close`](#dbclose) | Cierra el fichero. |
 | [`DB.Check`](#dbcheck) | Lee todo el fichero y lo comprueba: sumas de control, estructura e índices. |
 | [`DB.Stats`](#dbstats) | Contadores internos: páginas, espacio libre, caché... |
@@ -34,6 +37,8 @@ estructuras `Client`, `Invoice` y `Line`, y `shop` es una estructura con todas l
 | [`OpenAll`](#openall) | Abre todas las tablas de una estructura que incluye `Tables`, en una sola transacción. |
 | [`Tables.Update`](#tablesupdate) | Como `DB.Update`, pero `f` recibe las tablas ya dentro de la transacción. |
 | [`Tables.View`](#tablesview) | Como `DB.View`, con las tablas ya dentro de la transacción. |
+| [`Tables.UpdateContext`](#tablesupdatecontext) | `Tables.Update` con un contexto, como `DB.UpdateContext`. |
+| [`Tables.ViewContext`](#tablesviewcontext) | `Tables.View` con un contexto, como `DB.ViewContext`. |
 | [`Tables.With`](#tableswith) | Las tablas ligadas a una transacción que ya está abierta. |
 | [`Store.With`](#storewith) | La misma tabla ligada a una transacción. |
 | [`Validator`](#validator) | Si la estructura tiene este método, se llama antes de guardar cada registro. |
@@ -44,10 +49,12 @@ estructuras `Client`, `Invoice` y `Line`, y `shop` es una estructura con todas l
 |---|---|
 | [`Store.Insert`](#storeinsert) | Añade registros, todos o ninguno. |
 | [`Store.Get`](#storeget) | El registro con esta clave primaria, o `ErrNotFound`. |
+| [`Store.Exists`](#storeexists) | Si hay un registro con esta clave primaria, sin leerlo. |
 | [`Store.Update`](#storeupdate) | Sustituye los registros que tienen la misma clave primaria, o da `ErrNotFound`. |
 | [`Store.Modify`](#storemodify) | Lee un registro, lo cambia con `f` y lo guarda, sin que nadie pueda cambiarlo en medio. |
 | [`Store.Upsert`](#storeupsert) | Sustituye los registros que ya están e inserta los demás. |
 | [`Store.Delete`](#storedelete) | Borra el registro con esta clave primaria. |
+| [`Store.Clear`](#storeclear) | Borra todos los registros a la vez, sin leerlos, y por eso no necesita memoria. |
 
 **[Consultas](#consultas)**
 
@@ -71,10 +78,12 @@ estructuras `Client`, `Invoice` y `Line`, y `shop` es una estructura con todas l
 | [`Fold`](#fold) | En minúsculas y sin acentos, como hacen los índices `text`. |
 | [`Query.Reverse`](#queryreverse) | Invierte el orden de los resultados. |
 | [`Query.Limit`](#querylimit) | Como mucho `n` registros, los primeros después de filtrar y ordenar. |
+| [`Query.Context`](#querycontext) | Hace que la consulta se detenga, con `ctx.Err()`, cuando se acaba `ctx`. |
 | [`Query.All`](#queryall) | Recorre los registros de la consulta. |
 | [`Query.Slice`](#queryslice) | Todos los registros de la consulta, en un slice. |
 | [`Query.First`](#queryfirst) | El primer registro de la consulta, o `ErrNotFound`. |
 | [`Query.Count`](#querycount) | Cuántos registros tiene la consulta. |
+| [`Query.Keys`](#querykeys) | Los valores del índice seguidos de los de la clave primaria, sin leer los registros, que es más rápido. |
 | [`Query.Explain`](#queryexplain) | Ejecuta la consulta y dice cuántos registros ha leído y devuelto. |
 | [`Plan.String`](#planstring) | El resultado de `Explain` en una línea. |
 | [`Query.Update`](#queryupdate) | Cambia todos los registros de la consulta con `f`, en una transacción. |
@@ -113,6 +122,7 @@ estructuras `Client`, `Invoice` y `Line`, y `shop` es una estructura con todas l
 | [`Table.Upsert`](#tableupsert) | Inserta el registro o sustituye el que tiene la misma clave primaria. |
 | [`Table.Delete`](#tabledelete) | Borra el registro con esta clave primaria, o da `ErrNotFound`. |
 | [`Table.DeleteAll`](#tabledeleteall) | Borra varios registros a la vez, o ninguno. |
+| [`Table.Clear`](#tableclear) | Borra todos los registros a la vez, sin leerlos. |
 | [`Table.Columns`](#tablecolumns) | Los nombres de los campos, en el orden de los registros. |
 | [`Table.Def`](#tabledef) | Toda la definición: campos, clave e índices. |
 | [`Table.AddField`](#tableaddfield) | Añade un campo al final, sin reescribir ningún registro. |
@@ -175,7 +185,7 @@ defer db.Close()
 
 `type Options struct`
 
-Cómo se abre el fichero: caché, permisos, `Shared` para varios procesos... Los campos están en [Opciones](07-file.md#opciones).
+Cómo se abre el fichero: caché, permisos, `Shared` para varios procesos, `ReadOnly`... Los campos están en [Opciones](07-file.md#opciones).
 
 ```go
 db, err := goisam.Open("data.db", &goisam.Options{
@@ -216,6 +226,49 @@ err := db.View(func(tx *goisam.Tx) error {
 	}
 	total, err := goisam.Sum(invoices.With(tx).By(""), func(i *Invoice) int64 { return i.Total })
 	fmt.Println(n, total)
+	return err
+})
+```
+
+### `DB.UpdateContext`
+
+`func (db *DB) UpdateContext(ctx context.Context, f func(tx *Tx) error) error`
+
+Un `Update` que se detiene cuando se acaba `ctx`: mientras espera el turno, mientras lee y antes del commit. Entonces no guarda nada y devuelve `ctx.Err()`.
+
+```go
+err := db.UpdateContext(ctx, func(tx *goisam.Tx) error {
+	return clients.With(tx).Insert(&Client{Name: "Anna"})
+})
+if errors.Is(err, context.Canceled) {
+	return nil // no se ha guardado nada
+}
+```
+
+### `DB.ViewContext`
+
+`func (db *DB) ViewContext(ctx context.Context, f func(tx *Tx) error) error`
+
+Un `View` cuyas consultas se detienen cuando se acaba `ctx`.
+
+```go
+err := db.ViewContext(ctx, func(tx *goisam.Tx) error {
+	list, err := invoices.With(tx).By("client").Eq(7).Slice()
+	fmt.Println(len(list))
+	return err
+})
+```
+
+### `Tx.Context`
+
+`func (tx *Tx) Context() context.Context`
+
+El contexto de `UpdateContext` o `ViewContext`, o `context.Background()`.
+
+```go
+err := db.UpdateContext(ctx, func(tx *goisam.Tx) error {
+	req, err := http.NewRequestWithContext(tx.Context(), "GET", "http://localhost/", nil)
+	fmt.Println(req, err)
 	return err
 })
 ```
@@ -356,6 +409,32 @@ err := shop.View(func(s *Shop) error {
 })
 ```
 
+### `Tables.UpdateContext`
+
+`func (g *Tables[T]) UpdateContext(ctx context.Context, f func(*T) error) error`
+
+`Tables.Update` con un contexto, como `DB.UpdateContext`.
+
+```go
+err := shop.UpdateContext(ctx, func(s *Shop) error {
+	return s.Clients.Insert(&Client{Name: "Anna"})
+})
+```
+
+### `Tables.ViewContext`
+
+`func (g *Tables[T]) ViewContext(ctx context.Context, f func(*T) error) error`
+
+`Tables.View` con un contexto, como `DB.ViewContext`.
+
+```go
+err := shop.ViewContext(ctx, func(s *Shop) error {
+	n, err := s.Clients.By("").Count()
+	fmt.Println(n)
+	return err
+})
+```
+
 ### `Tables.With`
 
 `func (g *Tables[T]) With(tx *Tx) *T`
@@ -434,6 +513,16 @@ if errors.Is(err, goisam.ErrNotFound) {
 l, err := lines.Get(invoiceID, 1) // una clave de dos campos
 ```
 
+### `Store.Exists`
+
+`func (s *Store[T]) Exists(key ...any) (bool, error)`
+
+Si hay un registro con esta clave primaria, sin leerlo.
+
+```go
+ok, err := clients.Exists(7)
+```
+
 ### `Store.Update`
 
 `func (s *Store[T]) Update(recs ...*T) error`
@@ -480,6 +569,16 @@ err := clients.Delete(7)
 if errors.Is(err, goisam.ErrInUse) {
 	fmt.Println("client 7 has invoices")
 }
+```
+
+### `Store.Clear`
+
+`func (s *Store[T]) Clear() error`
+
+Borra todos los registros a la vez, sin leerlos, y por eso no necesita memoria. Los índices y la numeración se conservan. Si registros de otra tabla se refieren a ellos, `ErrInUse`.
+
+```go
+err := lines.Clear()
 ```
 
 ## Consultas
@@ -677,6 +776,16 @@ Como mucho `n` registros, los primeros después de filtrar y ordenar.
 first10, err := clients.By("city").Eq("Vic").Limit(10).Slice()
 ```
 
+### `Query.Context`
+
+`func (q Query[T]) Context(ctx context.Context) Query[T]`
+
+Hace que la consulta se detenga, con `ctx.Err()`, cuando se acaba `ctx`.
+
+```go
+list, err := clients.By("city").Eq("Vic").Context(ctx).Slice()
+```
+
 ### `Query.All`
 
 `func (q Query[T]) All() iter.Seq2[T, error]`
@@ -720,6 +829,21 @@ Cuántos registros tiene la consulta. Sin `Where`, no los lee.
 
 ```go
 n, err := clients.By("city").Eq("Vic").Count()
+```
+
+### `Query.Keys`
+
+`func (q Query[T]) Keys() iter.Seq2[[]any, error]`
+
+Los valores del índice seguidos de los de la clave primaria, sin leer los registros, que es más rápido. No con `Where` ni `OrderBy`.
+
+```go
+for k, err := range clients.By("city").Eq("Vic").Keys() {
+	if err != nil {
+		return err
+	}
+	fmt.Println(k[0], k[1]) // la ciudad y el ID
+}
 ```
 
 ### `Query.Explain`
@@ -1062,6 +1186,22 @@ err := db.Update(func(tx *goisam.Tx) error {
 		return err
 	}
 	return t.DeleteAll([]any{int64(1)}, []any{int64(2)})
+})
+```
+
+### `Table.Clear`
+
+`func (t *Table) Clear() error`
+
+Borra todos los registros a la vez, sin leerlos. Si registros de otra tabla se refieren a ellos, `ErrInUse`.
+
+```go
+err := db.Update(func(tx *goisam.Tx) error {
+	t, err := tx.Table("readings")
+	if err != nil {
+		return err
+	}
+	return t.Clear()
 })
 ```
 

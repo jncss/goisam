@@ -71,7 +71,7 @@ They come up right away, the first time that code runs:
 | `ErrKeyType` | Searching for a value of a type that is not that of the field |
 | `ErrBadRow` | The record cannot be saved, or `Modify` or `Query.Update` changed its primary key |
 | `ErrSumOverflow` | The result of `Sum` or `GroupBy` does not fit in the type of the values |
-| `ErrReadOnly` | Trying to write within a `View` |
+| `ErrReadOnly` | Trying to write within a `View`, or with a file opened with `ReadOnly` |
 | `ErrTxDone`, `ErrClosed` | Using a finished transaction or a closed database |
 | `ErrNoShared` | `Options.Shared` is not available on this system |
 | `ErrNoTable`, `ErrTableExists`, `ErrIndexExists`, `ErrNoSerial` | Only with [tables without structs](10-dynamic-tables.md) |

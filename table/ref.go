@@ -319,3 +319,75 @@ func (t *Table) DropRef(field string) error {
 	m.Fields[i].Ref, m.Fields[i].Cascade = "", false
 	return t.alter(m)
 }
+
+// referred tells whether some record of t has a value (not NULL) in the field
+// of r. It reads at most two entries: the NULLs are all together.
+func (t *Table) referred(r ref) (bool, error) {
+	tree, spec := t.primary, t.pk.spec
+	if t.pk.pos[0] != r.pos {
+		ix := t.indexes[slices.IndexFunc(t.indexes, func(ix *index) bool { return ix.cols.pos[0] == r.pos && !ix.cols.spec[0].Text })]
+		tree, spec = ix.tree, ix.cols.spec
+	}
+	c := tree.Cursor()
+	if !c.First() {
+		return false, c.Err()
+	}
+	if !spec[0].Nullable {
+		return true, nil
+	}
+	null, err := spec[:1].Encode(nil, nil)
+	if err != nil {
+		return false, err
+	}
+	if !bytes.HasPrefix(c.Key(), null) {
+		return true, nil
+	}
+	end := keyenc.PrefixEnd(null)
+	if end == nil {
+		return false, nil // all the keys begin with null
+	}
+	if c.Seek(end) {
+		return true, nil
+	}
+	return false, c.Err()
+}
+
+// Clear deletes all the records of the table at once, without reading them, and
+// keeps the definition, the indexes and the numbering of the Serial field. If a
+// record of another table refers to one of them, it returns ErrInUse, also with
+// Cascade: those have to be deleted first.
+func (t *Table) Clear() error {
+	if err := t.writable(); err != nil {
+		return err
+	}
+	from, err := t.tx.referers(t.meta.Name)
+	if err != nil {
+		return err
+	}
+	for _, o := range from {
+		if o == t {
+			continue // they go away together
+		}
+		for _, r := range o.refs {
+			if r.to != t.meta.Name {
+				continue
+			}
+			used, err := o.referred(r)
+			if err != nil {
+				return err
+			}
+			if used {
+				return o.conflict(ErrInUse, r, nil)
+			}
+		}
+	}
+	if err := t.primary.Drop(); err != nil {
+		return t.tx.fail(err)
+	}
+	for _, ix := range t.indexes {
+		if err := ix.tree.Drop(); err != nil {
+			return t.tx.fail(err)
+		}
+	}
+	return nil
+}

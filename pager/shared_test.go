@@ -4,6 +4,7 @@ package pager
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"math/rand"
@@ -391,4 +392,22 @@ func runSharedModel(t *testing.T, seed int64) {
 		p.Close()
 	}
 	mustOpen(t, path, nil)
+}
+
+func TestSharedWriterContext(t *testing.T) {
+	path := tmpPath(t)
+	a := mustCreate(t, path, sharedOpts(512))
+	b := mustOpen(t, path, sharedOpts(0))
+	tx := mustBegin(t, a)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := b.BeginWriteContext(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatal("it waited", d)
+	}
+	tx.Rollback()
+	replaceRoot(t, b, 1) // it has left no lock
 }

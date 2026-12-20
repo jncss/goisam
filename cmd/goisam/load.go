@@ -41,7 +41,12 @@ func load(path string, in io.Reader, out io.Writer) (err error) {
 			return fmt.Errorf("%s already exists: another load is running, or one was left halfway", target)
 		}
 	}
-	db, err := open(target, !isNew)
+	var db *goisam.DB
+	if isNew {
+		db, err = goisam.Open(target, nil)
+	} else {
+		db, err = open(target, false)
+	}
 	if err != nil {
 		return err
 	}

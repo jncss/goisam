@@ -6,8 +6,8 @@ Totes les funcions i tipus del paquet, cadascun amb un exemple. Les altres pàgi
 servir junts; aquesta és per trobar-ne un de concret.
 
 Als exemples, `db` és una base de dades oberta, `clients`, `invoices` i `lines` són `Store` de les
-estructures `Client`, `Invoice` i `Line`, i `shop` és una estructura amb totes les taules, com a
-[`OpenAll`](#openall).
+estructures `Client`, `Invoice` i `Line`, `shop` és una estructura amb totes les taules, com a
+[`OpenAll`](#openall), i `ctx` és un `context.Context`.
 
 ## Índex
 
@@ -16,9 +16,12 @@ estructures `Client`, `Invoice` i `Line`, i `shop` és una estructura amb totes 
 | Funció | Què fa |
 |---|---|
 | [`Open`](#open) | Obre el fitxer, o el crea si no existeix. |
-| [`Options`](#options) | Com s'obre el fitxer: memòria cau, permisos, `Shared` per a diversos processos... |
+| [`Options`](#options) | Com s'obre el fitxer: memòria cau, permisos, `Shared` per a diversos processos, `ReadOnly`... |
 | [`DB.Update`](#dbupdate) | Executa `f` en una transacció d'escriptura. |
 | [`DB.View`](#dbview) | Executa `f` en una transacció de lectura: tot el que llegeix és del mateix moment. |
+| [`DB.UpdateContext`](#dbupdatecontext) | Un `Update` que s'atura quan s'acaba `ctx`: mentre espera el torn, mentre llegeix i abans del commit. |
+| [`DB.ViewContext`](#dbviewcontext) | Un `View` les consultes del qual s'aturen quan s'acaba `ctx`. |
+| [`Tx.Context`](#txcontext) | El context d'`UpdateContext` o `ViewContext`, o `context.Background()`. |
 | [`DB.Close`](#dbclose) | Tanca el fitxer. |
 | [`DB.Check`](#dbcheck) | Llegeix tot el fitxer i el comprova: sumes de control, estructura i índexs. |
 | [`DB.Stats`](#dbstats) | Comptadors interns: pàgines, espai lliure, memòria cau... |
@@ -34,6 +37,8 @@ estructures `Client`, `Invoice` i `Line`, i `shop` és una estructura amb totes 
 | [`OpenAll`](#openall) | Obre totes les taules d'una estructura que inclou `Tables`, en una sola transacció. |
 | [`Tables.Update`](#tablesupdate) | Com `DB.Update`, però `f` rep les taules ja dins de la transacció. |
 | [`Tables.View`](#tablesview) | Com `DB.View`, amb les taules ja dins de la transacció. |
+| [`Tables.UpdateContext`](#tablesupdatecontext) | `Tables.Update` amb un context, com `DB.UpdateContext`. |
+| [`Tables.ViewContext`](#tablesviewcontext) | `Tables.View` amb un context, com `DB.ViewContext`. |
 | [`Tables.With`](#tableswith) | Les taules lligades a una transacció que ja és oberta. |
 | [`Store.With`](#storewith) | La mateixa taula lligada a una transacció. |
 | [`Validator`](#validator) | Si l'estructura té aquest mètode, es crida abans de desar cada registre. |
@@ -44,10 +49,12 @@ estructures `Client`, `Invoice` i `Line`, i `shop` és una estructura amb totes 
 |---|---|
 | [`Store.Insert`](#storeinsert) | Afegeix registres, tots o cap. |
 | [`Store.Get`](#storeget) | El registre amb aquesta clau primària, o `ErrNotFound`. |
+| [`Store.Exists`](#storeexists) | Si hi ha un registre amb aquesta clau primària, sense llegir-lo. |
 | [`Store.Update`](#storeupdate) | Substitueix els registres que tenen la mateixa clau primària, o dona `ErrNotFound`. |
 | [`Store.Modify`](#storemodify) | Llegeix un registre, el canvia amb `f` i el desa, sense que ningú el pugui canviar entremig. |
 | [`Store.Upsert`](#storeupsert) | Substitueix els registres que ja hi són i insereix els altres. |
 | [`Store.Delete`](#storedelete) | Esborra el registre amb aquesta clau primària. |
+| [`Store.Clear`](#storeclear) | Esborra tots els registres alhora, sense llegir-los, i per això no necessita memòria. |
 
 **[Consultes](#consultes)**
 
@@ -71,10 +78,12 @@ estructures `Client`, `Invoice` i `Line`, i `shop` és una estructura amb totes 
 | [`Fold`](#fold) | En minúscules i sense accents, com fan els índexs `text`. |
 | [`Query.Reverse`](#queryreverse) | Inverteix l'ordre dels resultats. |
 | [`Query.Limit`](#querylimit) | Com a molt `n` registres, els primers després de filtrar i ordenar. |
+| [`Query.Context`](#querycontext) | Fa que la consulta s'aturi, amb `ctx.Err()`, quan s'acaba `ctx`. |
 | [`Query.All`](#queryall) | Recorre els registres de la consulta. |
 | [`Query.Slice`](#queryslice) | Tots els registres de la consulta, en un slice. |
 | [`Query.First`](#queryfirst) | El primer registre de la consulta, o `ErrNotFound`. |
 | [`Query.Count`](#querycount) | Quants registres té la consulta. |
+| [`Query.Keys`](#querykeys) | Els valors de l'índex seguits dels de la clau primària, sense llegir els registres, que és més ràpid. |
 | [`Query.Explain`](#queryexplain) | Executa la consulta i diu quants registres ha llegit i retornat. |
 | [`Plan.String`](#planstring) | El resultat d'`Explain` en una línia. |
 | [`Query.Update`](#queryupdate) | Canvia tots els registres de la consulta amb `f`, en una transacció. |
@@ -113,6 +122,7 @@ estructures `Client`, `Invoice` i `Line`, i `shop` és una estructura amb totes 
 | [`Table.Upsert`](#tableupsert) | Insereix el registre o substitueix el que té la mateixa clau primària. |
 | [`Table.Delete`](#tabledelete) | Esborra el registre amb aquesta clau primària, o dona `ErrNotFound`. |
 | [`Table.DeleteAll`](#tabledeleteall) | Esborra diversos registres alhora, o cap. |
+| [`Table.Clear`](#tableclear) | Esborra tots els registres alhora, sense llegir-los. |
 | [`Table.Columns`](#tablecolumns) | Els noms dels camps, en l'ordre dels registres. |
 | [`Table.Def`](#tabledef) | Tota la definició: camps, clau i índexs. |
 | [`Table.AddField`](#tableaddfield) | Afegeix un camp al final, sense reescriure cap registre. |
@@ -175,7 +185,7 @@ defer db.Close()
 
 `type Options struct`
 
-Com s'obre el fitxer: memòria cau, permisos, `Shared` per a diversos processos... Els camps són a [Opcions](07-file.md#opcions).
+Com s'obre el fitxer: memòria cau, permisos, `Shared` per a diversos processos, `ReadOnly`... Els camps són a [Opcions](07-file.md#opcions).
 
 ```go
 db, err := goisam.Open("data.db", &goisam.Options{
@@ -216,6 +226,49 @@ err := db.View(func(tx *goisam.Tx) error {
 	}
 	total, err := goisam.Sum(invoices.With(tx).By(""), func(i *Invoice) int64 { return i.Total })
 	fmt.Println(n, total)
+	return err
+})
+```
+
+### `DB.UpdateContext`
+
+`func (db *DB) UpdateContext(ctx context.Context, f func(tx *Tx) error) error`
+
+Un `Update` que s'atura quan s'acaba `ctx`: mentre espera el torn, mentre llegeix i abans del commit. Llavors no desa res i retorna `ctx.Err()`.
+
+```go
+err := db.UpdateContext(ctx, func(tx *goisam.Tx) error {
+	return clients.With(tx).Insert(&Client{Name: "Anna"})
+})
+if errors.Is(err, context.Canceled) {
+	return nil // no s'ha desat res
+}
+```
+
+### `DB.ViewContext`
+
+`func (db *DB) ViewContext(ctx context.Context, f func(tx *Tx) error) error`
+
+Un `View` les consultes del qual s'aturen quan s'acaba `ctx`.
+
+```go
+err := db.ViewContext(ctx, func(tx *goisam.Tx) error {
+	list, err := invoices.With(tx).By("client").Eq(7).Slice()
+	fmt.Println(len(list))
+	return err
+})
+```
+
+### `Tx.Context`
+
+`func (tx *Tx) Context() context.Context`
+
+El context d'`UpdateContext` o `ViewContext`, o `context.Background()`.
+
+```go
+err := db.UpdateContext(ctx, func(tx *goisam.Tx) error {
+	req, err := http.NewRequestWithContext(tx.Context(), "GET", "http://localhost/", nil)
+	fmt.Println(req, err)
 	return err
 })
 ```
@@ -356,6 +409,32 @@ err := shop.View(func(s *Shop) error {
 })
 ```
 
+### `Tables.UpdateContext`
+
+`func (g *Tables[T]) UpdateContext(ctx context.Context, f func(*T) error) error`
+
+`Tables.Update` amb un context, com `DB.UpdateContext`.
+
+```go
+err := shop.UpdateContext(ctx, func(s *Shop) error {
+	return s.Clients.Insert(&Client{Name: "Anna"})
+})
+```
+
+### `Tables.ViewContext`
+
+`func (g *Tables[T]) ViewContext(ctx context.Context, f func(*T) error) error`
+
+`Tables.View` amb un context, com `DB.ViewContext`.
+
+```go
+err := shop.ViewContext(ctx, func(s *Shop) error {
+	n, err := s.Clients.By("").Count()
+	fmt.Println(n)
+	return err
+})
+```
+
 ### `Tables.With`
 
 `func (g *Tables[T]) With(tx *Tx) *T`
@@ -434,6 +513,16 @@ if errors.Is(err, goisam.ErrNotFound) {
 l, err := lines.Get(invoiceID, 1) // una clau de dos camps
 ```
 
+### `Store.Exists`
+
+`func (s *Store[T]) Exists(key ...any) (bool, error)`
+
+Si hi ha un registre amb aquesta clau primària, sense llegir-lo.
+
+```go
+ok, err := clients.Exists(7)
+```
+
 ### `Store.Update`
 
 `func (s *Store[T]) Update(recs ...*T) error`
@@ -480,6 +569,16 @@ err := clients.Delete(7)
 if errors.Is(err, goisam.ErrInUse) {
 	fmt.Println("client 7 has invoices")
 }
+```
+
+### `Store.Clear`
+
+`func (s *Store[T]) Clear() error`
+
+Esborra tots els registres alhora, sense llegir-los, i per això no necessita memòria. Els índexs i la numeració es conserven. Si registres d'una altra taula s'hi refereixen, `ErrInUse`.
+
+```go
+err := lines.Clear()
 ```
 
 ## Consultes
@@ -677,6 +776,16 @@ Com a molt `n` registres, els primers després de filtrar i ordenar.
 first10, err := clients.By("city").Eq("Vic").Limit(10).Slice()
 ```
 
+### `Query.Context`
+
+`func (q Query[T]) Context(ctx context.Context) Query[T]`
+
+Fa que la consulta s'aturi, amb `ctx.Err()`, quan s'acaba `ctx`.
+
+```go
+list, err := clients.By("city").Eq("Vic").Context(ctx).Slice()
+```
+
 ### `Query.All`
 
 `func (q Query[T]) All() iter.Seq2[T, error]`
@@ -720,6 +829,21 @@ Quants registres té la consulta. Sense `Where`, no els llegeix.
 
 ```go
 n, err := clients.By("city").Eq("Vic").Count()
+```
+
+### `Query.Keys`
+
+`func (q Query[T]) Keys() iter.Seq2[[]any, error]`
+
+Els valors de l'índex seguits dels de la clau primària, sense llegir els registres, que és més ràpid. No amb `Where` ni `OrderBy`.
+
+```go
+for k, err := range clients.By("city").Eq("Vic").Keys() {
+	if err != nil {
+		return err
+	}
+	fmt.Println(k[0], k[1]) // la ciutat i l'ID
+}
 ```
 
 ### `Query.Explain`
@@ -1062,6 +1186,22 @@ err := db.Update(func(tx *goisam.Tx) error {
 		return err
 	}
 	return t.DeleteAll([]any{int64(1)}, []any{int64(2)})
+})
+```
+
+### `Table.Clear`
+
+`func (t *Table) Clear() error`
+
+Esborra tots els registres alhora, sense llegir-los. Si registres d'una altra taula s'hi refereixen, `ErrInUse`.
+
+```go
+err := db.Update(func(tx *goisam.Tx) error {
+	t, err := tx.Table("readings")
+	if err != nil {
+		return err
+	}
+	return t.Clear()
 })
 ```
 

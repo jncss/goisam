@@ -25,6 +25,7 @@ Se aplica siempre en este orden, la escribas como la escribas: límites del índ
 | `Slice()` | Una lista |
 | `First()` | El primer registro, o `ErrNotFound` |
 | `Count()` | Cuántos hay |
+| `Keys()` | Los valores del índice y la clave primaria, sin leer los registros |
 
 `All` lee los registros a medida que los pides, y no los tiene todos en memoria.
 En cada vuelta da un registro y un error:
@@ -244,6 +245,20 @@ n, err = clients.Where(func(c *Client) bool { return c.Inactive }).Delete()
 - `Delete` no cuenta los registros que caen [en cascada](06-relations.md#borrar-en-cascada).
 - Un campo `unique` no se puede repetir ni un momento. Para sumar 1 a todos, empieza por el
   mayor: `By("position").Reverse().Update(...)`.
+- Para vaciar una tabla grande, es mejor `clients.Clear()`: no lee los registros, y por eso
+  no necesita memoria, por muchos que haya.
+
+## Cancelar
+
+En un servidor web, si el cliente se va, una consulta larga continúa hasta el final. Con
+`Context` se detiene, y da `ctx.Err()` como error:
+
+```go
+list, err := clients.By("city").Eq("Vic").Context(ctx).Slice() // ctx es, por ejemplo, el r.Context() de una petición HTTP
+```
+
+También se mira en `Count`, `Update` y `Delete`. Dentro de una transacción con contexto (mira
+[Cancelar](05-transactions.md#cancelar)), no hace falta.
 
 ## Reutilizar consultas
 
