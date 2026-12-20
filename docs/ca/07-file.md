@@ -181,7 +181,7 @@ escriptures**:
 | Inserir, 1 per commit | 370 |
 | Inserir, 100 per commit | 30.000 |
 | Inserir, 200.000 en un commit | 440.000 |
-| `Get` aleatori | 180.000 |
+| `Get` aleatori | 500.000 |
 | Recórrer tota la taula | 2.800.000 |
 
 Mesurat amb un SSD NVMe, registres petits i un índex. Per repetir-ho al vostre disc:

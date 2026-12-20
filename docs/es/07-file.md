@@ -181,7 +181,7 @@ escrituras**:
 | Insertar, 1 por commit | 370 |
 | Insertar, 100 por commit | 30.000 |
 | Insertar, 200.000 en un commit | 440.000 |
-| `Get` aleatorio | 180.000 |
+| `Get` aleatorio | 500.000 |
 | Recorrer toda la tabla | 2.800.000 |
 
 Medido con un SSD NVMe, registros pequeños y un índice. Para repetirlo en tu disco:

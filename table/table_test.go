@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jncss/goisam/btree"
@@ -26,7 +27,7 @@ func newPager(t testing.TB, ps int) (*pager.Pager, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { p.Close() })
+	t.Cleanup(func() { p.Close(); caches.Delete(p) })
 	return p, path
 }
 
@@ -44,9 +45,17 @@ func wantErr(t testing.TB, got, want error) {
 	}
 }
 
+var caches sync.Map // *pager.Pager -> *Cache
+
+// cacheOf returns the Cache of the transactions of p.
+func cacheOf(p *pager.Pager) *Cache {
+	c, _ := caches.LoadOrStore(p, new(Cache))
+	return c.(*Cache)
+}
+
 func begin(t testing.TB, p *pager.Pager) *Tx {
 	t.Helper()
-	tx, err := BeginWrite(p)
+	tx, err := BeginWrite(p, cacheOf(p))
 	must(t, err)
 	t.Cleanup(func() { tx.Rollback() })
 	return tx
@@ -54,7 +63,7 @@ func begin(t testing.TB, p *pager.Pager) *Tx {
 
 func beginRead(t testing.TB, p *pager.Pager) *Tx {
 	t.Helper()
-	tx, err := BeginRead(p)
+	tx, err := BeginRead(p, cacheOf(p))
 	must(t, err)
 	t.Cleanup(func() { tx.Rollback() })
 	return tx
@@ -70,11 +79,12 @@ func open(t testing.TB, tx *Tx, name string) *Table {
 // checkFile checks the whole file and that no page has been lost.
 func checkFile(t testing.TB, p *pager.Pager) {
 	t.Helper()
-	tx, err := BeginRead(p)
+	tx, err := BeginRead(p, cacheOf(p))
 	must(t, err)
 	defer tx.Rollback()
 	n := 0
 	must(t, tx.Check(func(pager.PageID) { n++ }))
+	checkCache(t, tx)
 	st := p.Stats()
 	if got := pager.MetaPages + n + st.FreePages + st.PendingPages + st.FreelistPages; got != int(st.NumPages) {
 		t.Fatalf("lost pages: %d counted out of %d (%+v)", got, st.NumPages, st)
@@ -497,7 +507,9 @@ func TestSerialDefs(t *testing.T) {
 func TestSchemaVersionLimit(t *testing.T) {
 	p, _ := newPager(t, 512)
 	_, tb := clientsTable(t, p)
-	tb.meta.Version = 1<<16 - 1
+	s := *tb.schema
+	s.meta.Version = 1<<16 - 1
+	tb.setSchema(&s)
 	wantErr(t, tb.AddField(Field{Name: "x", Kind: keyenc.Bool, Nullable: true}), ErrSchema)
 	wantErr(t, tb.DropField("city"), ErrSchema)
 }

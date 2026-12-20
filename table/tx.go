@@ -19,6 +19,7 @@
 package table
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"slices"
@@ -53,26 +54,28 @@ type Tx struct {
 	cat    *btree.Tree
 	tables map[string]*Table   // tables already open
 	refs   map[string][]string // for each table, which ones refer to it; nil = not known
+	cache  *Cache
 	err    error
 }
 
-// BeginRead opens a read transaction. It must be closed with Rollback.
-func BeginRead(p *pager.Pager) (*Tx, error) {
+// BeginRead opens a read transaction. It must be closed with Rollback. The
+// Cache, if it is not nil, must be the same one in all the transactions of p.
+func BeginRead(p *pager.Pager, c *Cache) (*Tx, error) {
 	r, err := p.BeginRead()
 	if err != nil {
 		return nil, err
 	}
-	return &Tx{r: r, end: r.Close, cat: btree.View(r, r.Root()), tables: map[string]*Table{}}, nil
+	return &Tx{r: r, end: r.Close, cat: btree.View(r, r.Root()), tables: map[string]*Table{}, cache: c}, nil
 }
 
 // BeginWrite opens the write transaction; it waits for the previous one to
-// finish.
-func BeginWrite(p *pager.Pager) (*Tx, error) {
+// finish. The Cache is like that of BeginRead.
+func BeginWrite(p *pager.Pager, c *Cache) (*Tx, error) {
 	w, err := p.BeginWrite()
 	if err != nil {
 		return nil, err
 	}
-	return &Tx{r: w, w: w, end: w.Rollback, cat: btree.Edit(w, w.Root()), tables: map[string]*Table{}}, nil
+	return &Tx{r: w, w: w, end: w.Rollback, cat: btree.Edit(w, w.Root()), tables: map[string]*Table{}, cache: c}, nil
 }
 
 // Rollback closes the transaction and discards the changes.
@@ -150,26 +153,32 @@ func (tx *Tx) Table(name string) (*Table, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrNoTable, name)
 	}
-	m, err := unmarshalMeta(b)
-	if err != nil {
-		return nil, err
+	s := tx.cache.get(name, b)
+	if s == nil {
+		m, err := unmarshalMeta(b)
+		if err != nil {
+			return nil, err
+		}
+		if m.Name != name {
+			return nil, fmt.Errorf("%w: table %q is stored as %q", ErrCorrupt, m.Name, name)
+		}
+		if s, err = newSchema(m); err != nil {
+			return nil, err
+		}
+		tx.cache.put(bytes.Clone(b), s)
 	}
-	if m.Name != name {
-		return nil, fmt.Errorf("%w: table %q is stored as %q", ErrCorrupt, m.Name, name)
-	}
-	return tx.open(m)
+	return tx.open(s), nil
 }
 
-func (tx *Tx) open(m tableMeta) (*Table, error) {
+func (tx *Tx) open(s *schema) *Table {
+	m := &s.meta
 	t := &Table{tx: tx, primary: tx.tree(m.Root), serial: m.Serial}
 	for _, im := range m.Indexes {
 		t.indexes = append(t.indexes, &index{tree: tx.tree(im.Root)})
 	}
-	if err := t.setMeta(m); err != nil {
-		return nil, err
-	}
+	t.setSchema(s)
 	tx.tables[m.Name] = t
-	return t, nil
+	return t
 }
 
 // CreateTable creates an empty table.
@@ -196,10 +205,11 @@ func (tx *Tx) CreateTable(d Def) (*Table, error) {
 			}
 		}
 	}
-	t, err := tx.open(m)
+	s, err := newSchema(m)
 	if err != nil {
 		return nil, err
 	}
+	t := tx.open(s)
 	tx.refs = nil
 	return t, t.save()
 }

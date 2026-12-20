@@ -181,6 +181,7 @@ func (o *Options) pager() *pager.Options {
 type DB struct {
 	p    *pager.Pager
 	path string // as it was given to Open
+	defs table.Cache
 
 	// updater is the goroutine that is within an Update, or 0. It is only used to
 	// report right away an error that would otherwise have to be waited for or
@@ -251,7 +252,7 @@ func (db *DB) Update(f func(tx *Tx) error) error {
 	if me != 0 && db.updater.Load() == me {
 		return nestedError{}
 	}
-	tx, err := table.BeginWrite(db.p)
+	tx, err := table.BeginWrite(db.p, &db.defs)
 	if err != nil {
 		return err
 	}
@@ -311,7 +312,7 @@ func goroutineID() uint64 {
 
 // View runs f within a read transaction.
 func (db *DB) View(f func(tx *Tx) error) error {
-	tx, err := table.BeginRead(db.p)
+	tx, err := table.BeginRead(db.p, &db.defs)
 	if err != nil {
 		return err
 	}
@@ -333,7 +334,7 @@ func (db *DB) Check() error {
 	for range 10 {
 		before := db.p.Stats()
 		var err error
-		if tx, err = table.BeginRead(db.p); err != nil {
+		if tx, err = table.BeginRead(db.p, &db.defs); err != nil {
 			return err
 		}
 		st = db.p.Stats()
@@ -345,7 +346,7 @@ func (db *DB) Check() error {
 	}
 	if tx == nil {
 		var err error
-		if tx, err = table.BeginRead(db.p); err != nil {
+		if tx, err = table.BeginRead(db.p, &db.defs); err != nil {
 			return err
 		}
 	}

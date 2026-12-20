@@ -177,7 +177,7 @@ else costs microseconds. Therefore, **group your writes**:
 | Insert, 1 per commit | 370 |
 | Insert, 100 per commit | 30,000 |
 | Insert, 200,000 in one commit | 440,000 |
-| Random `Get` | 180,000 |
+| Random `Get` | 500,000 |
 | Walk the whole table | 2,800,000 |
 
 Measured with an NVMe SSD, small records and one index. To repeat it on your disk:

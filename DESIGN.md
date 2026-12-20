@@ -101,6 +101,7 @@ The design is in the comment of [pager/shared.go](pager/shared.go). What must no
 ## Contract of the tables (the public API must respect it)
 
 - The root of the file is the **catalog**: table name -> definition in JSON, with the roots of the trees. `Commit` saves there the roots that have changed.
+- The definitions are kept parsed between transactions ([table/cache.go](table/cache.go)): parsing the JSON was 60% of a separate `Get`. They are only used if the catalog holds exactly the same bytes, so nothing ever has to be invalidated. A `schema` is shared by several goroutines: it is **never modified**, another one is created (`newSchema`, `Table.save`). What belongs to a transaction (trees, `Serial` counter) is in `Table`.
 - A record is a **positional** `[]any`, in the order of the definition; `DropField` shifts the positions of the fields after it.
 - Index entry = indexed fields + primary key, with an empty value. The whole of it must fit in `btree.MaxKey`.
 - Foreseeable errors (duplicates, types, sizes, schema) are detected **before** modifying anything and the transaction is still valid. If a modification fails halfway, the `Tx` returns `ErrTxBroken` and `Commit` refuses.

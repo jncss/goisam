@@ -36,7 +36,7 @@ func (db *DB) copyTo(path string, check func(tmp string) error) (err error) {
 	if err := absent(); err != nil {
 		return err
 	}
-	tx, err := table.BeginRead(db.p)
+	tx, err := table.BeginRead(db.p, &db.defs)
 	if err != nil {
 		return err
 	}

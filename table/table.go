@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sync"
 
 	"github.com/jncss/goisam/btree"
 	"github.com/jncss/goisam/keyenc"
@@ -17,27 +18,41 @@ import (
 // (int64, uint64, float64, string, []byte and bool).
 type Table struct {
 	tx      *Tx
-	meta    tableMeta
+	*schema // replaced, never modified: see schema
 	primary *btree.Tree
-	indexes []*index
+	indexes []*index // in the order of schema.keys
 	dropped bool
 	serial  int64 // last value of the Serial field; meta.Serial is the saved one
-
-	// Derived from meta by setMeta. The positions are within a record.
-	live     []int // position in meta.Fields of each live field
-	columns  []string
-	layout   *record.Layout
-	pk       keySpec
-	decoders map[uint16]*decoder
-
-	serialPos int // -1 if there is none
-	refs      []ref
 }
 
+// index is an index of a Table.
 type index struct {
+	*indexKey
+	tree *btree.Tree
+}
+
+// schema is a definition and everything that is derived from it. Transactions
+// of several goroutines share it (see Cache): once created it is not modified.
+// The positions are within a record.
+type schema struct {
+	meta      tableMeta
+	live      []int // position in meta.Fields of each live field
+	columns   []string
+	layout    *record.Layout
+	current   *decoder // of the current version
+	pk        keySpec
+	keys      []indexKey // one per index
+	serialPos int        // -1 if there is none
+	refs      []ref
+
+	// The decoders of the old versions are created when they are needed:
+	// uint16 -> *decoder. It is a pointer so that a schema can be copied.
+	decoders *sync.Map
+}
+
+type indexKey struct {
 	name   string
 	unique bool
-	tree   *btree.Tree
 	cols   keySpec
 	full   keyenc.Spec // cols followed by the primary key
 }
@@ -67,12 +82,28 @@ type decoder struct {
 	defs   []any
 }
 
-// setMeta adopts a valid definition. t.indexes must already have as many
-// elements as m.Indexes.
+// setSchema adopts a definition. t.indexes must already have as many elements
+// as s.keys.
+func (t *Table) setSchema(s *schema) {
+	t.schema = s
+	for i, ix := range t.indexes {
+		ix.indexKey = &s.keys[i]
+	}
+}
+
+// setMeta adopts a valid definition, like setSchema. If there is an error it
+// changes nothing.
 func (t *Table) setMeta(m tableMeta) error {
-	t.meta = m
-	t.live, t.columns, t.refs = nil, nil, nil
-	t.serialPos = -1
+	s, err := newSchema(m)
+	if err == nil {
+		t.setSchema(s)
+	}
+	return err
+}
+
+// newSchema prepares a valid definition. m must not be modified afterwards.
+func newSchema(m tableMeta) (*schema, error) {
+	t := &schema{meta: m, serialPos: -1, decoders: new(sync.Map)}
 	pos := make([]int, len(m.Fields)) // position within the record
 	for i, f := range m.Fields {
 		if f.Dropped == 0 {
@@ -96,23 +127,25 @@ func (t *Table) setMeta(m tableMeta) error {
 		return k
 	}
 	t.pk = key(m.Key)
-	for i, im := range m.Indexes {
-		ix := t.indexes[i]
-		ix.name, ix.unique, ix.cols = im.Name, im.Unique, key(im.Parts)
-		ix.full = slices.Concat(ix.cols.spec, t.pk.spec)
+	for _, im := range m.Indexes {
+		cols := key(im.Parts)
+		t.keys = append(t.keys, indexKey{im.Name, im.Unique, cols, slices.Concat(cols.spec, t.pk.spec)})
 	}
-	t.decoders = map[uint16]*decoder{}
+	t.columns = slices.Clip(t.columns) // whoever appends to Columns gets a copy
 	d, err := t.decoder(m.Version)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	t.layout = d.layout
-	return nil
+	t.current, t.layout = d, d.layout
+	return t, nil
 }
 
-func (t *Table) decoder(version uint16) (*decoder, error) {
-	if d := t.decoders[version]; d != nil {
-		return d, nil
+func (t *schema) decoder(version uint16) (*decoder, error) {
+	if t.current != nil && version == t.meta.Version {
+		return t.current, nil
+	}
+	if d, ok := t.decoders.Load(version); ok {
+		return d.(*decoder), nil
 	}
 	if version == 0 || version > t.meta.Version {
 		return nil, fmt.Errorf("%w: record with schema version %d", ErrCorrupt, version)
@@ -138,11 +171,11 @@ func (t *Table) decoder(version uint16) (*decoder, error) {
 		}
 		d.src, d.defs = append(d.src, src), append(d.defs, def)
 	}
-	t.decoders[version] = d
+	t.decoders.Store(version, d)
 	return d, nil
 }
 
-func (t *Table) decode(rec []byte) ([]any, error) {
+func (t *schema) decode(rec []byte) ([]any, error) {
 	version, err := record.Version(rec)
 	if err != nil {
 		return nil, err
@@ -203,15 +236,22 @@ func (t *Table) changed() bool {
 
 // save writes the definition, with the current roots, to the catalog.
 func (t *Table) save() error {
-	t.meta.Root, t.meta.Serial = t.primary.Root(), t.serial
+	s := *t.schema // the one there is may be in use by others
+	s.meta = s.meta.clone()
+	s.meta.Root, s.meta.Serial = t.primary.Root(), t.serial
 	for i, ix := range t.indexes {
-		t.meta.Indexes[i].Root = ix.tree.Root()
+		s.meta.Indexes[i].Root = ix.tree.Root()
 	}
-	b, err := t.meta.marshal()
+	b, err := s.meta.marshal()
 	if err == nil {
-		err = t.tx.cat.Put([]byte(t.meta.Name), b)
+		err = t.tx.cat.Put([]byte(s.meta.Name), b)
 	}
-	return t.tx.fail(err)
+	if err != nil {
+		return t.tx.fail(err)
+	}
+	t.setSchema(&s)
+	t.tx.cache.put(b, &s)
+	return nil
 }
 
 // pageKey checks that a key fits with this page size.
