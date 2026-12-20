@@ -51,6 +51,7 @@ the primary key. These methods narrow it down:
 | `Prefix(v)` | The strings that begin with `v` |
 | `From(v)`, `To(v)` | From `v` and up to `v`, inclusive |
 | `After(v)`, `Before(v)` | After `v` and before `v`, exclusive |
+| `AfterRecord(&r)` | Those that come after a record. It is for [pagination](09-recipes.md#pagination) |
 
 This is very fast, however large the table is, because only what is needed is read:
 

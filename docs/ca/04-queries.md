@@ -51,6 +51,7 @@ de la clau primària. Amb aquests mètodes s'acota:
 | `Prefix(v)` | Els textos que comencen per `v` |
 | `From(v)`, `To(v)` | Des de `v` i fins a `v`, inclosos |
 | `After(v)`, `Before(v)` | Després de `v` i abans de `v`, exclosos |
+| `AfterRecord(&r)` | Els que van després d'un registre. Serveix per a la [paginació](09-recipes.md#paginació) |
 
 Això és molt ràpid, sigui com sigui de gran la taula, perquè només es llegeix el
 que cal:

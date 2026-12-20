@@ -4,25 +4,38 @@
 
 ## Paginació
 
-La manera ràpida és recordar l'última clau i continuar després. Costa el mateix per
-a la primera pàgina que per a la mil:
+`AfterRecord` continua després d'un registre, en l'ordre que tingui la consulta. Per exemple, amb
+un índex a la data de les factures:
 
 ```go
-func page(clients *goisam.Store[Client], lastID int64) ([]Client, error) {
-	return clients.By("").After(lastID).Limit(20).Slice()
+func page(invoices *goisam.Store[Invoice], last *Invoice) ([]Invoice, error) {
+	return invoices.By("date").AfterRecord(last).Limit(20).Slice()
 }
 ```
 
-La primera crida és `page(clients, 0)`, i les següents amb l'ID de l'últim client
-rebut. Per a un altre índex cal afegir-hi la clau primària, que desfà els empats:
+La primera pàgina és `page(invoices, nil)`, i per a les següents se li dona l'última factura de
+la pàgina anterior. Amb un índex costa el mateix per a la primera pàgina que per a la mil.
+
+- Serveix amb qualsevol consulta, també amb `Eq`, `Where` o `Reverse`. Amb `OrderBy` també, però
+  cada pàgina ha de llegir tots els registres.
+- No se'n repeteix ni se'n salta cap, encara que n'hi hagi amb la mateixa data, o que mentrestant
+  algú insereixi o esborri factures.
+- Per a la pàgina anterior, feu servir `Reverse()` amb la primera factura de l'actual. Surten del
+  revés: gireu-les amb `slices.Reverse`.
+
+En una pàgina web, n'hi ha prou que l'enllaç porti l'ID de l'última:
 
 ```go
-func pageByCity(clients *goisam.Store[Client], last *Client) ([]Client, error) {
-	q := clients.By("city").Limit(20)
-	if last != nil {
-		q = q.After(last.City, last.ID)
+func clientPage(invoices *goisam.Store[Invoice], clientID, lastID int64) ([]Invoice, error) {
+	var last *Invoice // nil = la primera pàgina
+	if lastID != 0 {
+		inv, err := invoices.Get(lastID)
+		if err != nil {
+			return nil, err
+		}
+		last = &inv
 	}
-	return q.Slice()
+	return invoices.By("client").Eq(clientID).AfterRecord(last).Limit(20).Slice()
 }
 ```
 

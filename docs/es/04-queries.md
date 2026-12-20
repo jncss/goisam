@@ -51,6 +51,7 @@ de la clave primaria. Con estos métodos se acota:
 | `Prefix(v)` | Los textos que empiezan por `v` |
 | `From(v)`, `To(v)` | Desde `v` y hasta `v`, incluidos |
 | `After(v)`, `Before(v)` | Después de `v` y antes de `v`, excluidos |
+| `AfterRecord(&r)` | Los que van después de un registro. Sirve para la [paginación](09-recipes.md#paginación) |
 
 Esto es muy rápido, por grande que sea la tabla, porque solo se lee lo
 que hace falta:

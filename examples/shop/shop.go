@@ -118,15 +118,15 @@ type ClientInvoice struct {
 // not 0, those that come after that one. It also tells whether there are more.
 func (b *Shop) LatestInvoices(n int, after int64) (out []ClientInvoice, more bool, err error) {
 	err = b.View(func(b *Shop) error {
-		q := b.Invoices.By("date")
+		var last *Invoice // of the previous page; nil = from the beginning
 		if after != 0 {
 			f, err := b.Invoices.Get(after)
 			if err != nil {
 				return err
 			}
-			q = q.After(f.Date, f.ID)
+			last = &f
 		}
-		for f, err := range q.Limit(n + 1).All() {
+		for f, err := range b.Invoices.By("date").AfterRecord(last).Limit(n + 1).All() {
 			if err != nil {
 				return err
 			}

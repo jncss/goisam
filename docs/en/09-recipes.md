@@ -4,25 +4,38 @@
 
 ## Pagination
 
-The fast way is to remember the last key and go on after it. It costs the same for the first
-page as for the thousandth:
+`AfterRecord` goes on after a record, in the order the query has. For example, with an index
+on the date of the invoices:
 
 ```go
-func page(clients *goisam.Store[Client], lastID int64) ([]Client, error) {
-	return clients.By("").After(lastID).Limit(20).Slice()
+func page(invoices *goisam.Store[Invoice], last *Invoice) ([]Invoice, error) {
+	return invoices.By("date").AfterRecord(last).Limit(20).Slice()
 }
 ```
 
-The first call is `page(clients, 0)`, and the next ones use the ID of the last client received.
-For another index you have to add the primary key, which breaks the ties:
+The first page is `page(invoices, nil)`, and for the next ones you give it the last invoice of
+the previous page. With an index it costs the same for the first page as for the thousandth.
+
+- It works with any query, also with `Eq`, `Where` or `Reverse`. With `OrderBy` it does too, but
+  each page has to read all the records.
+- None is repeated or skipped, even if several have the same date, or if somebody inserts or
+  deletes invoices in the meantime.
+- For the previous page, use `Reverse()` with the first invoice of the current one. They come
+  out backwards: turn them around with `slices.Reverse`.
+
+In a web page, the link only needs to carry the ID of the last one:
 
 ```go
-func pageByCity(clients *goisam.Store[Client], last *Client) ([]Client, error) {
-	q := clients.By("city").Limit(20)
-	if last != nil {
-		q = q.After(last.City, last.ID)
+func clientPage(invoices *goisam.Store[Invoice], clientID, lastID int64) ([]Invoice, error) {
+	var last *Invoice // nil = the first page
+	if lastID != 0 {
+		inv, err := invoices.Get(lastID)
+		if err != nil {
+			return nil, err
+		}
+		last = &inv
 	}
-	return q.Slice()
+	return invoices.By("client").Eq(clientID).AfterRecord(last).Limit(20).Slice()
 }
 ```
 

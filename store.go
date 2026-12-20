@@ -238,18 +238,31 @@ func zeroValue(k Kind) any {
 	return false
 }
 
-// key returns the primary key of v.
-func (m *model) key(v reflect.Value) ([]any, error) {
-	pk := make([]any, len(m.def.Key))
-	for i, k := range m.def.Key {
+// entry returns the values that v has in an index ("" = primary key), with the
+// primary key at the end: that is its place among all the records.
+func (m *model) entry(index string, v reflect.Value) ([]any, error) {
+	var fields []KeyField
+	if index != "" {
+		i := slices.IndexFunc(m.def.Indexes, func(ix Index) bool { return ix.Name == index })
+		if i < 0 {
+			return nil, fmt.Errorf("%w: %v has no index %q", ErrNoIndex, m.typ, index)
+		}
+		fields = m.def.Indexes[i].Fields
+	}
+	fields = slices.Concat(fields, m.def.Key)
+	vals := make([]any, len(fields))
+	for i, k := range fields {
 		f := &m.fields[m.byName[k.Name]]
 		var err error
-		if pk[i], err = f.encode(v.FieldByIndex(f.path)); err != nil {
+		if vals[i], err = f.encode(v.FieldByIndex(f.path)); err != nil {
 			return nil, err
 		}
 	}
-	return pk, nil
+	return vals, nil
 }
+
+// key returns the primary key of v.
+func (m *model) key(v reflect.Value) ([]any, error) { return m.entry("", v) }
 
 // replace replaces the record with the same key. The fields that T does not
 // know keep their value, and so does a serial outside the key that is zero.
@@ -429,6 +442,7 @@ type Query[T any] struct {
 	s        *Store[T]
 	index    string
 	from, to *bound
+	after    *T // see AfterRecord
 	where    []func(*T) bool
 	order    []func(a, b *T) int
 	reverse  bool
@@ -466,6 +480,26 @@ func (q Query[T]) To(vals ...any) Query[T] { q.to = &bound{vals, false}; return 
 
 // Before selects the records before vals.
 func (q Query[T]) Before(vals ...any) Query[T] { q.to = &bound{vals, true}; return q }
+
+// AfterRecord selects the records that come after rec in the order of the query,
+// whatever it is: that of the index, that of OrderBy or that of Reverse. With
+// Limit it gives the next page. A nil rec selects them all, which is the first
+// page:
+//
+//	page, err := invoices.By("date").AfterRecord(last).Limit(20).Slice()
+//
+// Unlike After, it does not replace the limits of the query. Of rec, only the
+// primary key and the fields that decide the order are used, and it does not
+// matter whether it is still in the table. With an index it goes straight to
+// its place; with OrderBy all the records have to be read for each page.
+func (q Query[T]) AfterRecord(rec *T) Query[T] {
+	q.after = nil
+	if rec != nil {
+		r := *rec // the caller could modify it
+		q.after = &r
+	}
+	return q
+}
 
 // Where selects, among the records of the query, those that satisfy f. If it is
 // called more than once, they must satisfy all of them.
@@ -523,6 +557,13 @@ func (q Query[T]) each(f func(t *Table, c *Cursor) (bool, error)) error {
 			bounds[i] = &bound{vals, b.open}
 		}
 	}
+	var after []any
+	if q.after != nil && len(q.order) == 0 { // with OrderBy, scan does it
+		var err error
+		if after, err = q.s.m.entry(q.index, reflect.ValueOf(q.after).Elem()); err != nil {
+			return err
+		}
+	}
 	return q.s.run(q.s.db.viewStore, func(t *Table) error {
 		c, err := t.Cursor(q.index)
 		if err != nil {
@@ -536,7 +577,24 @@ func (q Query[T]) each(f func(t *Table, c *Cursor) (bool, error)) error {
 			edge, closed, open, next = c.Last, c.SeekLE, c.SeekLT, c.Prev
 		}
 		var ok bool
+		if after != nil {
+			if ok = open(after...); !ok {
+				return c.Err()
+			}
+			if start != nil {
+				d, err := c.Compare(start.vals...)
+				if err != nil {
+					return err
+				}
+				if d *= dir; d > 0 || d == 0 && !start.open {
+					start = nil // it is already between the limits
+				} else {
+					after = nil
+				}
+			}
+		}
 		switch {
+		case after != nil:
 		case start == nil:
 			ok = edge()
 		case start.open:
@@ -569,6 +627,10 @@ func (q Query[T]) scan(f func(*T) bool) error {
 	if q.limit == 0 {
 		return q.each(func(*Table, *Cursor) (bool, error) { return false, nil }) // only the errors
 	}
+	follows, err := q.follows()
+	if err != nil {
+		return err
+	}
 	n := 0
 	return q.each(func(t *Table, c *Cursor) (bool, error) {
 		row, err := c.Row()
@@ -584,29 +646,50 @@ func (q Query[T]) scan(f func(*T) bool) error {
 				return true, nil
 			}
 		}
+		if ok, err := follows(rec, c); err != nil || !ok {
+			return err == nil, err
+		}
 		n++
 		return f(rec) && n != q.limit, nil
 	})
 }
 
+// compare compares two records by OrderBy. In reverse the walk is already
+// backwards, and therefore so are the ties.
+func (q Query[T]) compare(a, b *T) int {
+	for _, f := range q.order {
+		if d := f(a, b); d != 0 {
+			if q.reverse {
+				return -d
+			}
+			return d
+		}
+	}
+	return 0
+}
+
+// follows returns a function that tells whether rec, where c is, goes after the
+// record of AfterRecord in the order of OrderBy.
+func (q Query[T]) follows() (func(rec *T, c *Cursor) (bool, error), error) {
+	if q.after == nil || len(q.order) == 0 {
+		return func(*T, *Cursor) (bool, error) { return true, nil }, nil
+	}
+	entry, err := q.s.m.entry(q.index, reflect.ValueOf(q.after).Elem())
+	return func(rec *T, c *Cursor) (bool, error) {
+		if d := q.compare(rec, q.after); d != 0 {
+			return d > 0, nil
+		}
+		d, err := c.Compare(entry...) // ties follow the order of the walk
+		return d != 0 && d > 0 != q.reverse, err
+	}, err
+}
+
 // sorted reads the records and returns them in the order of OrderBy.
 func (q Query[T]) sorted() ([]*T, error) {
-	// In reverse the walk is already backwards, and therefore so are the ties.
-	compare := func(a, b *T) int {
-		for _, f := range q.order {
-			if d := f(a, b); d != 0 {
-				if q.reverse {
-					return -d
-				}
-				return d
-			}
-		}
-		return 0
-	}
 	var recs []*T
 	limit := q.limit
 	trim := func() {
-		slices.SortStableFunc(recs, compare)
+		slices.SortStableFunc(recs, q.compare)
 		if limit >= 0 && len(recs) > limit {
 			clear(recs[limit:]) // so that they can be released
 			recs = recs[:limit]
@@ -677,10 +760,10 @@ func (q Query[T]) First() (T, error) {
 }
 
 // Count counts the records of the query. It only reads them if there is a
-// Where.
+// Where, or an AfterRecord with OrderBy.
 func (q Query[T]) Count() (int, error) {
 	n := 0
-	if len(q.where) > 0 {
+	if len(q.where) > 0 || q.after != nil && len(q.order) > 0 {
 		err := q.scan(func(*T) bool { n++; return true })
 		return n, err
 	}
