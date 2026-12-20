@@ -199,6 +199,30 @@ I `goisam.Summarize` és com `Sum`, però dona també `Count`, `Min`, `Max` i `M
 - Si la suma no cap al tipus, dona `ErrSumOverflow`. Amb diners, sumeu cèntims en un
   `int64`: els `float64` no sumen exactament els decimals.
 
+## Consultes lentes
+
+`Explain` executa una consulta i diu quants registres ha hagut de llegir per trobar els que
+retorna:
+
+```go
+fromVic := clients.Where(func(c *Client) bool { return c.City == "Vic" })
+plan, err := fromVic.Explain()
+if err != nil {
+	return err
+}
+fmt.Println(plan) // clients by primary key: 20000 read, 36 returned, 7.011ms
+```
+
+Si en llegeix molts més dels que retorna, hi falta un índex. Aquí, un per ciutat: amb
+`clients.By("city").Eq("Vic")` en llegiria 36.
+
+- Si diu `sorted in memory`, hi ha un `OrderBy`. Amb un índex en aquell ordre, un `Limit(20)`
+  només en llegiria 20.
+- Proveu-ho amb tants registres com n'hi haurà de debò: amb pocs, tot va de pressa.
+- El resultat és un `goisam.Plan`, amb `Read`, `Returned` i la resta de camps. En un test, podeu
+  comprovar que una consulta important no en llegeixi massa.
+- Per a un `Update` o un `Delete`, crideu abans `Explain` amb la mateixa consulta: no modifica res.
+
 ## Modificar i esborrar en bloc
 
 Una consulta també pot modificar o esborrar els registres que tria. Retornen

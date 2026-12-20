@@ -197,6 +197,29 @@ And `goisam.Summarize` is like `Sum`, but it also gives `Count`, `Min`, `Max` an
 - If the sum does not fit in the type, you get `ErrSumOverflow`. With money, add up cents in
   an `int64`: `float64` does not add up decimals exactly.
 
+## Slow queries
+
+`Explain` runs a query and tells how many records it had to read to find those it returns:
+
+```go
+fromVic := clients.Where(func(c *Client) bool { return c.City == "Vic" })
+plan, err := fromVic.Explain()
+if err != nil {
+	return err
+}
+fmt.Println(plan) // clients by primary key: 20000 read, 36 returned, 7.011ms
+```
+
+If it reads many more than it returns, an index is missing. Here, one on the city: with
+`clients.By("city").Eq("Vic")` it would read 36.
+
+- If it says `sorted in memory`, there is an `OrderBy`. With an index in that order, a `Limit(20)`
+  would only read 20.
+- Try it with as many records as there will really be: with few, everything is fast.
+- The result is a `goisam.Plan`, with `Read`, `Returned` and the other fields. In a test, you can
+  check that an important query does not read too much.
+- For an `Update` or a `Delete`, call `Explain` on the same query before: it modifies nothing.
+
 ## Modifying and deleting in bulk
 
 A query can also modify or delete the records it selects. These methods return how many

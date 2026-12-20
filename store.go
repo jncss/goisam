@@ -447,6 +447,7 @@ type Query[T any] struct {
 	order    []func(a, b *T) int
 	reverse  bool
 	limit    int
+	read     *int // if it is not nil, it counts the records that scan reads
 }
 
 type bound struct {
@@ -636,6 +637,9 @@ func (q Query[T]) scan(f func(*T) bool) error {
 		row, err := c.Row()
 		if err != nil {
 			return false, err
+		}
+		if q.read != nil {
+			*q.read++
 		}
 		rec := new(T)
 		if err := q.s.m.toStruct(t, row, reflect.ValueOf(rec).Elem()); err != nil {
