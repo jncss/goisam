@@ -126,7 +126,7 @@ func (b *Shop) LatestInvoices(n int, after int64) (out []ClientInvoice, more boo
 			}
 			last = &f
 		}
-		for f, err := range b.Invoices.By("date").AfterRecord(last).Limit(n + 1).All() {
+		for p, err := range goisam.Join(b.Invoices.By("date").AfterRecord(last).Limit(n+1), "client", b.Clients) {
 			if err != nil {
 				return err
 			}
@@ -134,11 +134,7 @@ func (b *Shop) LatestInvoices(n int, after int64) (out []ClientInvoice, more boo
 				more = true
 				break
 			}
-			c, err := b.Clients.Get(f.ClientID)
-			if err != nil {
-				return err
-			}
-			out = append(out, ClientInvoice{f, c.Name})
+			out = append(out, ClientInvoice{p.Left, p.Right.Name})
 		}
 		return nil
 	})

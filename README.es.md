@@ -38,6 +38,8 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
 - **Estructuras con tags**: claves compuestas, numeración automática, índices, valores
   únicos, `nil`, JSON y [referencias](docs/es/06-relations.md#referencias) entre tablas. Si
   cambias la estructura, la tabla se adapta sola.
+- **Tablas leídas juntas** con
+  [`Join` y `JoinMany`](docs/es/06-relations.md#leer-dos-tablas-juntas).
 - **Validación**: un método `Validate` en la estructura decide qué se puede guardar.
 - **Consultas** por índice, por rango, con filtros y en cualquier orden, y
   [sumas por grupos](docs/es/04-queries.md#sumar-y-agrupar). Los

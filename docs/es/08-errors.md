@@ -66,8 +66,8 @@ Salen enseguida, la primera vez que se ejecuta aquel código:
 
 | Error | Quiere decir |
 |---|---|
-| `ErrSchema` | Un tag está mal escrito, o la estructura no encaja con la tabla que hay |
-| `ErrNeedWith` | Dentro de un `Update` falta un [`With(tx)`](05-transactions.md#usa-siempre-with), o la `tx` es de otro fichero |
+| `ErrSchema` | Un tag está mal escrito, la estructura no encaja con la tabla que hay, o el campo que se da a `Join` no tiene `ref` a la otra |
+| `ErrNeedWith` | Dentro de un `Update` falta un [`With(tx)`](05-transactions.md#usa-siempre-with), o la `tx` es de otro fichero, o las dos tablas de un `Join` no están en la misma |
 | `ErrNoIndex` | `By` con un índice que no existe |
 | `ErrKeyType` | Se busca un valor de un tipo que no es el del campo |
 | `ErrBadRow` | El registro no se puede guardar, o `Modify` o `Query.Update` han cambiado su clave primaria |

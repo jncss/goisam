@@ -37,6 +37,8 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
 
 - **Estructures amb tags**: claus compostes, numeració automàtica, índexs, valors
   únics, `nil`, JSON i [referències](docs/ca/06-relations.md#referències) entre taules. Si canvieu l'estructura, la taula s'adapta sola.
+- **Taules llegides juntes** amb
+  [`Join` i `JoinMany`](docs/ca/06-relations.md#llegir-dues-taules-juntes).
 - **Validació**: un mètode `Validate` a l'estructura decideix què es pot desar.
 - **Consultes** per índex, per rang, amb filtres i amb qualsevol ordre, i
   [sumes per grups](docs/ca/04-queries.md#sumar-i-agrupar). Els

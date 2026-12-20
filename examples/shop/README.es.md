@@ -38,4 +38,5 @@ carpeta tiene que existir.
 | Las facturas de un cliente, de más nueva a más antigua | Un índice de dos campos | `client_date` |
 | Hacer copias de seguridad con la web en marcha | `Backup` | `makeBackups` |
 | Los clientes con más facturación | `GroupBy` | `TopClients` |
+| Listar las facturas con el nombre del cliente | `Join` | `LatestInvoices` |
 | Pasar páginas | `AfterRecord` | `LatestInvoices` |

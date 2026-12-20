@@ -2,9 +2,10 @@
 
 **English** · [Català](../ca/06-relations.md) · [Español](../es/06-relations.md)
 
-A relation is a field with the key of the other table, and an index to find them. There is
-no `JOIN`: as everything happens within the same process, doing one lookup per record costs
-microseconds, and a loop is the normal way to relate tables.
+A relation is a field with the key of the other table, and an index to find them. To
+read two tables together there are [`Join` and `JoinMany`](#reading-two-tables-together).
+For anything else, use a loop: as everything happens within the same process, doing one
+lookup per record costs microseconds at most.
 
 | Relation | How it is done |
 |---|---|
@@ -73,6 +74,43 @@ type InvoiceLine struct {
   client.
 - All the records that must go are gathered before deleting any: if there are millions,
   memory is needed for their keys.
+
+## Reading two tables together
+
+`Join` gives each record of a query with the one it refers to. You tell it the name of the
+field that has the `ref`:
+
+```go
+for p, err := range goisam.Join(invoices.By("date").Limit(20), "client", clients) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(p.Left.ID, p.Right.Name) // p.Right is a *Client
+}
+```
+
+`JoinMany` goes the other way: each record with all those that refer to it.
+
+```go
+for p, err := range goisam.JoinMany(clients.By("city").Eq("Girona"), invoices, "client") {
+	if err != nil {
+		return err
+	}
+	fmt.Println(p.Left.Name, len(p.Right)) // p.Right is an []Invoice
+}
+```
+
+- **The field must have `ref`** to the other table. Otherwise the loop gives `ErrSchema`.
+- **The query decides** which records come out and in what order. To filter by the other
+  table, start from it: the second example gives the invoices of the clients of Girona.
+- **In `Join`, `Right` is `nil`** only if the field is: a pointer without a value.
+- **In `JoinMany`, those without any also come out**, with an empty `Right`. Its order is
+  that of the primary key, if it begins with the field, or else that of the first index of
+  the struct that begins with it. With `index=client_date:1` and `index=client_date:2:desc`,
+  each client has its invoices from newest to oldest.
+- **Everything is read in a single transaction**, so the two tables always match. Within an
+  `Update`, use [`With`](05-transactions.md#always-use-with) or `OpenAll` as always.
+- **To sort by the other table**, keep the pairs in a slice and sort it with `slices`.
 
 ## A complete example
 
@@ -160,14 +198,11 @@ func (s *Shop) Redo(id int64, lines ...Line) (inv Invoice, err error) {
 // List writes each invoice with the name of the client and its lines.
 func (s *Shop) List() error {
 	return s.View(func(s *Shop) error {
-		for inv, err := range s.Invoices.All() {
+		for p, err := range goisam.Join(s.Invoices.By(""), "client", s.Clients) {
 			if err != nil {
 				return err
 			}
-			c, err := s.Clients.Get(inv.ClientID)
-			if err != nil {
-				return err
-			}
+			inv, c := p.Left, p.Right
 			fmt.Printf("Invoice %d, %s: %.2f €\n", inv.ID, c.Name, float64(inv.Total)/100)
 			for l, err := range s.Lines.By("").Eq(inv.ID).All() {
 				if err != nil {

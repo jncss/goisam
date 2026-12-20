@@ -38,4 +38,5 @@ folder must exist.
 | The invoices of a client, from newest to oldest | An index on two fields | `client_date` |
 | Make backups while the web is running | `Backup` | `makeBackups` |
 | The clients who have been billed the most | `GroupBy` | `TopClients` |
+| List the invoices with the name of the client | `Join` | `LatestInvoices` |
 | Turn pages | `AfterRecord` | `LatestInvoices` |

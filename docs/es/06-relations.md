@@ -2,9 +2,10 @@
 
 [English](../en/06-relations.md) · [Català](../ca/06-relations.md) · **Español**
 
-Una relación es un campo con la clave de la otra tabla, y un índice para encontrarlos. No hay
-`JOIN`: como todo pasa dentro del mismo proceso, hacer una búsqueda por cada registro
-cuesta microsegundos, y un bucle es la manera normal de relacionar tablas.
+Una relación es un campo con la clave de la otra tabla, y un índice para encontrarlos. Para
+leer dos tablas juntas están [`Join` y `JoinMany`](#leer-dos-tablas-juntas). Para lo
+demás, haz un bucle: como todo pasa dentro del mismo proceso, una búsqueda por cada
+registro cuesta microsegundos como mucho.
 
 | Relación | Cómo se hace |
 |---|---|
@@ -73,6 +74,45 @@ type InvoiceLine struct {
   de un cliente.
 - Los registros que caen se tienen en cuenta todos a la vez antes de borrar ninguno: si
   son millones, hace falta memoria para sus claves.
+
+## Leer dos tablas juntas
+
+`Join` da cada registro de una consulta con aquel al que se refiere. Se le dice el nombre
+del campo que tiene el `ref`:
+
+```go
+for p, err := range goisam.Join(invoices.By("date").Limit(20), "client", clients) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(p.Left.ID, p.Right.Name) // p.Right es un *Client
+}
+```
+
+`JoinMany` va al revés: cada registro con todos los que se refieren a él.
+
+```go
+for p, err := range goisam.JoinMany(clients.By("city").Eq("Girona"), invoices, "client") {
+	if err != nil {
+		return err
+	}
+	fmt.Println(p.Left.Name, len(p.Right)) // p.Right es un []Invoice
+}
+```
+
+- **El campo debe tener `ref`** a la otra tabla. Si no, el bucle da `ErrSchema`.
+- **La consulta decide** qué registros salen y en qué orden. Para filtrar por la otra
+  tabla, empieza por ella: el segundo ejemplo da las facturas de los clientes de Girona.
+- **En `Join`, `Right` es `nil`** solo si lo es el campo: un puntero sin valor.
+- **En `JoinMany` también salen los que no tienen ninguno**, con `Right` vacío. Su orden
+  es el de la clave primaria, si empieza por el campo, o si no el del primer índice de la
+  estructura que empieza por él. Con `index=client_date:1` e `index=client_date:2:desc`,
+  cada cliente tiene las facturas de más nueva a más antigua.
+- **Todo se lee en una sola transacción**, y por tanto las dos tablas siempre
+  concuerdan. Dentro de un `Update`, usa
+  [`With`](05-transactions.md#usa-siempre-with) u `OpenAll`, como siempre.
+- **Para ordenar por la otra tabla**, guarda las parejas en un slice y ordénalo con
+  `slices`.
 
 ## Un ejemplo completo
 
@@ -160,14 +200,11 @@ func (s *Shop) Redo(id int64, lines ...Line) (inv Invoice, err error) {
 // List escribe cada factura con el nombre del cliente y sus líneas.
 func (s *Shop) List() error {
 	return s.View(func(s *Shop) error {
-		for inv, err := range s.Invoices.All() {
+		for p, err := range goisam.Join(s.Invoices.By(""), "client", s.Clients) {
 			if err != nil {
 				return err
 			}
-			c, err := s.Clients.Get(inv.ClientID)
-			if err != nil {
-				return err
-			}
+			inv, c := p.Left, p.Right
 			fmt.Printf("Invoice %d, %s: %.2f €\n", inv.ID, c.Name, float64(inv.Total)/100)
 			for l, err := range s.Lines.By("").Eq(inv.ID).All() {
 				if err != nil {

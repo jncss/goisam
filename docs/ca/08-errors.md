@@ -66,8 +66,8 @@ Surten de seguida, la primera vegada que s'executa aquell codi:
 
 | Error | Vol dir |
 |---|---|
-| `ErrSchema` | Un tag està mal escrit, o l'estructura no encaixa amb la taula que hi ha |
-| `ErrNeedWith` | Dins d'un `Update` hi falta un [`With(tx)`](05-transactions.md#feu-servir-sempre-with), o la `tx` és d'un altre fitxer |
+| `ErrSchema` | Un tag està mal escrit, l'estructura no encaixa amb la taula que hi ha, o el camp que es dona a `Join` no té `ref` a l'altra |
+| `ErrNeedWith` | Dins d'un `Update` hi falta un [`With(tx)`](05-transactions.md#feu-servir-sempre-with), o la `tx` és d'un altre fitxer, o les dues taules d'un `Join` no són a la mateixa |
 | `ErrNoIndex` | `By` amb un índex que no existeix |
 | `ErrKeyType` | Es cerca un valor d'un tipus que no és el del camp |
 | `ErrBadRow` | El registre no es pot desar, o `Modify` o `Query.Update` n'han canviat la clau primària |

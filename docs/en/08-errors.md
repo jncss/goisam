@@ -65,8 +65,8 @@ They come up right away, the first time that code runs:
 
 | Error | Meaning |
 |---|---|
-| `ErrSchema` | A tag is malformed, or the struct does not match the existing table |
-| `ErrNeedWith` | Within an `Update` a [`With(tx)`](05-transactions.md#always-use-with) is missing, or the `tx` belongs to another file |
+| `ErrSchema` | A tag is malformed, the struct does not match the existing table, or the field given to `Join` has no `ref` to the other one |
+| `ErrNeedWith` | Within an `Update` a [`With(tx)`](05-transactions.md#always-use-with) is missing, or the `tx` belongs to another file, or the two tables of a `Join` are not in the same one |
 | `ErrNoIndex` | `By` with an index that does not exist |
 | `ErrKeyType` | Searching for a value of a type that is not that of the field |
 | `ErrBadRow` | The record cannot be saved, or `Modify` or `Query.Update` changed its primary key |

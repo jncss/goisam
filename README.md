@@ -37,6 +37,8 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
 - **Structs with tags**: composite keys, automatic numbering, indexes, unique values,
   `nil`, JSON and [references](docs/en/06-relations.md#references) between tables. If you
   change the struct, the table adapts itself.
+- **Tables read together** with
+  [`Join` and `JoinMany`](docs/en/06-relations.md#reading-two-tables-together).
 - **Validation**: a `Validate` method in the struct decides what can be saved.
 - **Queries** by index, by range, with filters and in any order, and
   [sums by group](docs/en/04-queries.md#adding-up-and-grouping).
