@@ -207,7 +207,7 @@ func TestMakeBackups(t *testing.T) {
 	}()
 	made := 0
 	for limit := time.Now().Add(20 * time.Second); made < 3 && time.Now().Before(limit); time.Sleep(5 * time.Millisecond) {
-		names, _ := filepath.Glob(filepath.Join(folder, "shop-*.db"))
+		names, _ := filepath.Glob(filepath.Join(folder, "shop-*.db.gz"))
 		made = len(names)
 	}
 	stop()

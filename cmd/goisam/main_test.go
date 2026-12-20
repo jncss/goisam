@@ -175,7 +175,7 @@ func TestUsage(t *testing.T) {
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("the file must not be created")
 	}
-	for _, args := range [][]string{{}, {"check"}, {"nothing", "x"}, {"check", "a", "b"}, {"dump", "a", "b", "c"}, {"compact", "a"}, {"load"}, {"load", "a", "b", "c"}, {"compact", "a", "b", "c"}} {
+	for _, args := range [][]string{{}, {"check"}, {"nothing", "x"}, {"check", "a", "b"}, {"dump", "a", "b", "c"}, {"compact", "a"}, {"load"}, {"load", "a", "b", "c"}, {"compact", "a", "b", "c"}, {"restore", "a"}} {
 		if code, _, errOut := exec(args...); code != 2 || errOut != usage {
 			t.Fatal(args, code)
 		}
@@ -191,8 +191,15 @@ func TestBackup(t *testing.T) {
 			t.Fatalf("%d\n%s\n%s", code, out, errOut)
 		}
 		_, a, _ := exec("dump", path)
-		if _, b, _ := exec("dump", name); a != b {
+		back := filepath.Join(t.TempDir(), "back.db")
+		if code, out, errOut := exec("restore", name, back); code != 0 || out != "ok: "+back+"\n" || errOut != "" {
+			t.Fatal(code, out, errOut)
+		}
+		if _, b, _ := exec("dump", back); a != b {
 			t.Fatalf("%s\n%s", a, b)
+		}
+		if code, out, errOut := exec("restore", name, path); code != 1 || out != "" || errOut == "" {
+			t.Fatal("it has overwritten the file: ", code, out, errOut)
 		}
 	}
 	if es, err := os.ReadDir(dir); err != nil || len(es) != 2 {

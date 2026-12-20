@@ -396,4 +396,4 @@ ja no compta.
 - **El que s'esborra no es neteja.** Pot quedar al fitxer fins que es torni a fer servir aquell espai.
   Una còpia feta amb `goisam compact` no té els registres esborrats.
 - **No escriviu al fitxer amb un altre programa.** Per llegir-lo, ha d'estar tancat, o ha de ser una
-  còpia feta amb `goisam backup`.
+  còpia feta amb `goisam compact`. Una còpia de seguretat és aquest mateix fitxer comprimit amb gzip.

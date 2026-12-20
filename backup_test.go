@@ -31,7 +31,17 @@ func listDir(t *testing.T, dir string) []string {
 // backupName is the name that a backup from some time ago would have.
 func backupName(db *DB, ago time.Duration) string {
 	base := strings.TrimSuffix(filepath.Base(db.path), ".db")
-	return base + "-" + time.Now().UTC().Add(-ago).Format(backupTime) + ".db"
+	return base + "-" + time.Now().UTC().Add(-ago).Format(backupTime) + ".db.gz"
+}
+
+// restored restores a backup to a new file and opens it.
+func restored(t *testing.T, backup string) *DB {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "restored.db")
+	must(t, Restore(backup, path))
+	db, err := Open(path, &Options{MustExist: true})
+	must(t, err)
+	return db
 }
 
 func TestBackup(t *testing.T) {
@@ -44,8 +54,7 @@ func TestBackup(t *testing.T) {
 		if filepath.Dir(name) != dir || len(listDir(t, dir)) != i+1 {
 			t.Fatal(name, listDir(t, dir))
 		}
-		c, err := Open(name, &Options{MustExist: true})
-		must(t, err)
+		c := restored(t, name)
 		if n := count(t, c); n != i+1 {
 			t.Fatalf("backup %d has %d records", i, n)
 		}
@@ -85,7 +94,7 @@ func TestBackupCleansOnlyItsOwn(t *testing.T) {
 	}
 	foreign := []string{
 		write(base + ".db"), write(base + "-20200101.db"), write(base + "-20209901-000000Z.db"),
-		write(base + "-20200101-000000Z.db.gz"), write(base + "-20200101-000000Z"),
+		write(base + "-20200101-000000Z.db.gz.gz"), write(base + "-20200101-000000Z.db.zip"), write(base + "-20200101-000000Z"),
 		write(base + "-old-20200101-000000Z.db"), write("x" + base + "-20200101-000000Z.db"),
 		write(base + "-20200101-000000.5Z.db"),
 		write(backupName(db, time.Hour) + ".tmp"), // maybe another process is making it
@@ -93,10 +102,12 @@ func TestBackupCleansOnlyItsOwn(t *testing.T) {
 	must(t, os.Mkdir(filepath.Join(dir, base+"-20200102-000000Z.db"), 0o700))
 	foreign = append(foreign, base+"-20200102-000000Z.db")
 	write(backupName(db, 2*time.Hour))
-	future := write(backupName(db, -time.Hour)) // the clock was ahead
+	write(strings.TrimSuffix(backupName(db, 3*time.Hour), ".gz")) // not compressed
+	future := write(backupName(db, -time.Hour))                   // the clock was ahead
 	abandoned := filepath.Join(dir, write(backupName(db, 50*time.Hour)+".tmp"))
+	abandoned2 := filepath.Join(dir, write(strings.TrimSuffix(backupName(db, 50*time.Hour), ".gz")+".tmp"))
 	past := time.Now().Add(-2 * oldTmp)
-	must(t, os.Chtimes(abandoned, past, past))
+	must(t, errors.Join(os.Chtimes(abandoned, past, past), os.Chtimes(abandoned2, past, past)))
 
 	name, err := db.Backup(dir, 2)
 	must(t, err)
@@ -185,8 +196,7 @@ func TestBackupWhileWriting(t *testing.T) {
 			t.Error(err)
 			break
 		}
-		c, err := Open(name, nil)
-		must(t, err)
+		c := restored(t, name)
 		sum := int64(0)
 		for r, err := range store[account](t, c, "accounts").All() {
 			must(t, err)
@@ -255,4 +265,89 @@ func TestConcurrentBackups(t *testing.T) {
 	if files := listDir(t, dir); !slices.Equal(got, files) {
 		t.Fatalf("they say %v and there is %v", got, files)
 	}
+}
+
+func TestBackupIsCompressed(t *testing.T) {
+	db, path := newDB(t)
+	for i := range 500 {
+		must(t, insert(db, fmt.Sprint("a name that repeats itself ", i)))
+	}
+	name, err := db.Backup(t.TempDir(), 0)
+	must(t, err)
+	if !strings.HasSuffix(name, "Z.db.gz") {
+		t.Error(name)
+	}
+	a, err := os.Stat(path)
+	must(t, err)
+	b, err := os.Stat(name)
+	must(t, err)
+	if b.Size() > a.Size()/3 {
+		t.Errorf("%d bytes, and the original %d", b.Size(), a.Size())
+	}
+	// Opening it by mistake must not look like a damaged backup.
+	before, err := os.ReadFile(name)
+	must(t, err)
+	if _, err := Open(name, nil); err == nil || errors.Is(err, ErrCorrupt) || !strings.Contains(err.Error(), "Restore") {
+		t.Error(err)
+	}
+	if after, err := os.ReadFile(name); err != nil || !bytes.Equal(before, after) {
+		t.Error("Open has modified the backup", err)
+	}
+}
+
+func TestRestore(t *testing.T) {
+	db, path := newDB(t)
+	for i := range 200 {
+		must(t, insert(db, fmt.Sprint("n", i)))
+	}
+	dir := t.TempDir()
+	name, err := db.Backup(dir, 0)
+	must(t, err)
+	good, err := os.ReadFile(name)
+	must(t, err)
+
+	// It never overwrites anything.
+	if err := Restore(name, path); !errors.Is(err, os.ErrExist) {
+		t.Fatal(err)
+	}
+	if n := count(t, db); n != 200 {
+		t.Fatal(n)
+	}
+	if err := Restore(filepath.Join(dir, "no"), filepath.Join(dir, "x")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+
+	// A copy that is not compressed will do, and a read-only one too.
+	plain := filepath.Join(dir, "plain.db")
+	must(t, errors.Join(db.CopyTo(plain), os.Chmod(plain, 0o400)))
+	c := restored(t, plain)
+	must(t, insert(c, "it can be written"))
+	must(t, c.Close())
+
+	// Damaged in any way, it leaves nothing.
+	raw, err := os.ReadFile(plain)
+	must(t, err)
+	flip := func(b []byte, i int) []byte { b = bytes.Clone(b); b[i] ^= 0x10; return b }
+	out := filepath.Join(t.TempDir(), "out.db")
+	for what, b := range map[string][]byte{
+		"empty":           nil,
+		"two bytes":       good[:2],
+		"cut short":       good[:len(good)-1],
+		"half":            good[:len(good)/2],
+		"a changed byte":  flip(good, len(good)/2),
+		"the checksum":    flip(good, len(good)-6),
+		"more at the end": append(bytes.Clone(good), "garbage"...),
+		"something else":  []byte("this is not a backup"),
+		"plain, changed":  flip(raw, len(raw)-len(raw)/4),
+	} {
+		bad := filepath.Join(dir, "bad")
+		must(t, os.WriteFile(bad, b, 0o600))
+		if err := Restore(bad, out); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s: %v", what, err)
+		}
+		if l := listDir(t, filepath.Dir(out)); len(l) != 0 {
+			t.Fatalf("%s: it leaves %v", what, l)
+		}
+	}
+	must(t, Restore(name, out))
 }

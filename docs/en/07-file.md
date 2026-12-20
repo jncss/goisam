@@ -67,16 +67,18 @@ name, err := db.Backup("backups", 30)
 if err != nil {
 	return err
 }
-fmt.Println("backup made:", name) // backups/data-20261231-235959Z.db
+fmt.Println("backup made:", name) // backups/data-20261231-235959Z.db.gz
 ```
 
-`Backup` makes a copy in the folder, **checks all of it** and leaves only the 30 newest ones.
+`Backup` makes a copy in the folder, **checks all of it**, compresses it with gzip and leaves only
+the 30 newest ones.
 With a 0 it deletes none. It does not stop writes, and the copy is from the moment of the call.
 With a 2 GB file it takes between one and two minutes.
 
 - The folder must exist. It is not created because, if it were on a disk that is not mounted,
   the backups would end up somewhere else without warning.
 - The date in the name is in UTC.
+- While it is being made, the folder needs room for the copy without compressing too.
 - If the backup fails, nothing of it is left and the old ones are not touched. If the error is
   `ErrCorrupt`, most likely it is the original that is damaged: do not delete any backup.
 - It only deletes files with the name of this database. If you have two with the same name, put
@@ -95,14 +97,18 @@ mixed up.
 
 ### Restoring
 
-A backup is a normal database, which can be opened and queried. To go back to it, stop all the
-programs that use the file and then:
+To go back to a backup, stop all the programs that use the file and then:
 
 ```
 mv data.db data-broken.db
-cp backups/data-20261231-235959Z.db data.db
-goisam check data.db
+goisam restore backups/data-20261231-235959Z.db.gz data.db
 ```
+
+From a program, with the database closed, it is `goisam.Restore(backup, "data.db")`. It checks the
+whole backup and never overwrites anything: that is why the old file has to be renamed first.
+
+To query a backup without going back to it, restore it with another name. As it is gzip, `gunzip`
+can decompress it too.
 
 ## Space
 
@@ -126,6 +132,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam load new.db data.json` | Loads what `dump` has written |
 | `goisam compact data.db new.db` | Makes a copy without free space |
 | `goisam backup data.db backups 30` | Makes a [backup](#backups) and keeps the 30 newest ones |
+| `goisam restore backups/data-….db.gz new.db` | [Gets the database back](#restoring) from a backup |
 
 ### Looking at the data
 

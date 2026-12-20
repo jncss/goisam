@@ -396,4 +396,4 @@ that it no longer counts.
 - **What is deleted is not wiped.** It may stay in the file until that space is used again. A copy
   made with `goisam compact` does not have the deleted records.
 - **Do not write to the file with another program.** For reading it, it has to be closed, or a copy
-  made with `goisam backup`.
+  made with `goisam compact`. A backup is this same file compressed with gzip.

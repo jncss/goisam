@@ -69,16 +69,17 @@ name, err := db.Backup("backups", 30)
 if err != nil {
 	return err
 }
-fmt.Println("backup made:", name) // backups/data-20261231-235959Z.db
+fmt.Println("backup made:", name) // backups/data-20261231-235959Z.db.gz
 ```
 
-`Backup` fa una còpia a la carpeta, **la comprova sencera** i deixa només les 30 més
-noves. Amb un 0 no n'esborra cap. No atura les escriptures, i la còpia és del moment
+`Backup` fa una còpia a la carpeta, **la comprova sencera**, la comprimeix amb gzip i
+deixa només les 30 més noves. Amb un 0 no n'esborra cap. No atura les escriptures, i la còpia és del moment
 en què es crida. Amb un fitxer de 2 GB triga entre un i dos minuts.
 
 - La carpeta ha d'existir. No la crea perquè, si fos en un disc que no està muntat, les
   còpies anirien a parar a un altre lloc sense avisar.
 - La data del nom és en UTC.
+- Mentre es fa, a la carpeta hi ha de cabre també la còpia sense comprimir.
 - Si la còpia falla, no en queda res i les antigues no es toquen. Si l'error és
   `ErrCorrupt`, segurament el que està malmès és l'original: no n'esborreu cap còpia.
 - Només esborra fitxers amb el nom d'aquesta base de dades. Si en teniu dues que es
@@ -98,14 +99,19 @@ barrejada.
 
 ### Restaurar
 
-Una còpia és una base de dades normal, que es pot obrir i consultar. Per tornar-hi,
-atureu tots els programes que facin servir el fitxer i, llavors:
+Per tornar a una còpia, atureu tots els programes que facin servir el fitxer i, llavors:
 
 ```
 mv data.db data-broken.db
-cp backups/data-20261231-235959Z.db data.db
-goisam check data.db
+goisam restore backups/data-20261231-235959Z.db.gz data.db
 ```
+
+Des d'un programa, amb la base de dades tancada, és `goisam.Restore(backup, "data.db")`.
+Comprova tota la còpia i no sobreescriu mai res: per això cal canviar abans el nom del
+fitxer antic.
+
+Per consultar una còpia sense tornar-hi, restaureu-la amb un altre nom. Com que és gzip,
+també es pot descomprimir amb `gunzip`.
 
 ## Espai
 
@@ -129,6 +135,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam load new.db data.json` | Carrega el que ha escrit `dump` |
 | `goisam compact data.db new.db` | En fa una còpia sense espai lliure |
 | `goisam backup data.db backups 30` | En fa una [còpia de seguretat](#còpies-de-seguretat) i conserva les 30 més noves |
+| `goisam restore backups/data-….db.gz new.db` | [Recupera la base de dades](#restaurar) d'una còpia |
 
 ### Veure les dades
 

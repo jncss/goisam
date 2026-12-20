@@ -69,16 +69,17 @@ name, err := db.Backup("backups", 30)
 if err != nil {
 	return err
 }
-fmt.Println("backup made:", name) // backups/data-20261231-235959Z.db
+fmt.Println("backup made:", name) // backups/data-20261231-235959Z.db.gz
 ```
 
-`Backup` hace una copia en la carpeta, **la comprueba entera** y deja solo las 30 más
-nuevas. Con un 0 no borra ninguna. No detiene las escrituras, y la copia es del momento
+`Backup` hace una copia en la carpeta, **la comprueba entera**, la comprime con gzip y
+deja solo las 30 más nuevas. Con un 0 no borra ninguna. No detiene las escrituras, y la copia es del momento
 en que se llama. Con un fichero de 2 GB tarda entre uno y dos minutos.
 
 - La carpeta tiene que existir. No la crea porque, si estuviera en un disco que no está
   montado, las copias irían a parar a otro sitio sin avisar.
 - La fecha del nombre está en UTC.
+- Mientras se hace, en la carpeta tiene que caber también la copia sin comprimir.
 - Si la copia falla, no queda nada de ella y las antiguas no se tocan. Si el error es
   `ErrCorrupt`, seguramente lo que está dañado es el original: no borres ninguna copia.
 - Solo borra ficheros con el nombre de esta base de datos. Si tienes dos que se
@@ -98,14 +99,19 @@ mezclada.
 
 ### Restaurar
 
-Una copia es una base de datos normal, que se puede abrir y consultar. Para volver a ella,
-detén todos los programas que usen el fichero y, entonces:
+Para volver a una copia, detén todos los programas que usen el fichero y, entonces:
 
 ```
 mv data.db data-broken.db
-cp backups/data-20261231-235959Z.db data.db
-goisam check data.db
+goisam restore backups/data-20261231-235959Z.db.gz data.db
 ```
+
+Desde un programa, con la base de datos cerrada, es `goisam.Restore(backup, "data.db")`.
+Comprueba toda la copia y no sobrescribe nunca nada: por eso hay que cambiar antes el
+nombre del fichero antiguo.
+
+Para consultar una copia sin volver a ella, restáurala con otro nombre. Como es gzip,
+también se puede descomprimir con `gunzip`.
 
 ## Espacio
 
@@ -129,6 +135,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam load new.db data.json` | Carga lo que ha escrito `dump` |
 | `goisam compact data.db new.db` | Hace una copia sin espacio libre |
 | `goisam backup data.db backups 30` | Hace una [copia de seguridad](#copias-de-seguridad) y conserva las 30 más nuevas |
+| `goisam restore backups/data-….db.gz new.db` | [Recupera la base de datos](#restaurar) de una copia |
 
 ### Ver los datos
 

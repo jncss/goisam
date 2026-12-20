@@ -1,13 +1,19 @@
 package goisam
 
 import (
+	"bufio"
+	"compress/flate"
+	"compress/gzip"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/jncss/goisam/pager"
 )
 
 // backupTime is the date in the name of a backup. It is in UTC so that
@@ -18,20 +24,24 @@ const backupTime = "20060102-150405Z"
 // abandoned.
 const oldTmp = 24 * time.Hour
 
-// Backup makes a backup in the folder dir, which must exist, and returns the
-// path of the new file. It is named after the database, with the date and time
-// in UTC: for data.db, data-20261231-235959Z.db. Like CopyTo, it does not stop
-// writes.
+// backupExt is added to the extension of the database: backups are compressed.
+const backupExt = ".gz"
+
+// Backup makes a compressed backup in the folder dir, which must exist, and
+// returns the path of the new file. Its name is that of the database with the
+// date, in UTC: for data.db, data-20261231-235959Z.db.gz. Restore gets the
+// database back from it. Like CopyTo, it does not stop writes.
 //
-// Before accepting it, it checks all of it as Check does. If it is not correct
+// Before compressing it, it checks all of it as Check does. If it is not correct
 // it returns ErrCorrupt and does not keep it: most likely it is the original
-// that is damaged.
+// that is damaged. It also reads the compressed file back. While it is being
+// made, the folder needs room for the copy without compressing too.
 //
 // With keep > 0, once the new backup is done it deletes the oldest ones of this
 // database until keep are left, counting the new one. It only touches files
-// with a name like these; if two databases have the same name, each one needs
-// its own folder. If the cleanup fails, it returns the error and the path too:
-// the backup is there.
+// with a name like these, compressed or not; if two databases have the same
+// name, each one needs its own folder. If the cleanup fails, it returns the
+// error and the path too: the backup is there.
 func (db *DB) Backup(dir string, keep int) (string, error) {
 	// Without creating the folder: if it is on a disk that is not mounted, the
 	// backups would end up on this one without anybody noticing.
@@ -46,8 +56,15 @@ func (db *DB) Backup(dir string, keep int) (string, error) {
 	var path string
 	at := time.Now().UTC()
 	for try := 0; ; try++ {
-		path = filepath.Join(dir, prefix+at.Format(backupTime)+ext)
-		err := db.copyTo(path, checkBackup)
+		plain := filepath.Join(dir, prefix+at.Format(backupTime)+ext)
+		path = plain + backupExt
+		err := db.copyTo(path, func(tmp string) error {
+			if err := checkCopy(tmp); err != nil {
+				return fmt.Errorf("goisam: the backup is not correct, and it is not kept: %w", err)
+			}
+			// tmp keeps its name all the time: it is what reserves path.
+			return compress(tmp, plain+".tmp")
+		})
 		if err == nil {
 			break
 		}
@@ -62,7 +79,8 @@ func (db *DB) Backup(dir string, keep int) (string, error) {
 	return path, nil
 }
 
-func checkBackup(path string) error {
+// checkCopy opens a finished copy and checks all of it.
+func checkCopy(path string) error {
 	c, err := Open(path, &Options{MustExist: true})
 	if err != nil {
 		return err
@@ -71,9 +89,154 @@ func checkBackup(path string) error {
 	if e := c.Close(); err == nil {
 		err = e
 	}
+	return err
+}
+
+// compress replaces the file with its compressed version, which it writes to tmp
+// and reads back before replacing anything.
+func compress(path, tmp string) error {
+	in, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("goisam: the backup is not correct, and it is not kept: %w", err)
+		return err
 	}
+	defer in.Close()
+	fi, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	err = writeNew(tmp, fi.Mode(), func(out *os.File) error {
+		z := gzip.NewWriter(out)
+		if _, err := io.Copy(z, in); err != nil {
+			return err
+		}
+		if err := z.Close(); err != nil {
+			return err
+		}
+		if _, err := out.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		n, err := decompress(io.Discard, out) // it has its own checksum
+		if err == nil && n != fi.Size() {
+			err = fmt.Errorf("%w: the compressed copy has %d bytes instead of %d", ErrCorrupt, n, fi.Size())
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	in.Close() // on Windows an open file cannot be replaced
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// writeNew creates a file with what write puts in it, and leaves it on disk. If
+// anything fails, nothing is left of it.
+func writeNew(path string, mode os.FileMode, write func(*os.File) error) error {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, mode.Perm())
+	if err != nil {
+		return err
+	}
+	err = write(f)
+	if err == nil {
+		err = f.Sync()
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		os.Remove(path)
+	}
+	return err
+}
+
+// decompress writes to w what r has, which can also be a file that is not
+// compressed. If r is damaged or cut short, it returns ErrCorrupt.
+func decompress(w io.Writer, r io.Reader) (int64, error) {
+	b := bufio.NewReader(r)
+	if !isCompressed(b) {
+		return io.Copy(w, b)
+	}
+	z, err := gzip.NewReader(b)
+	var n int64
+	if err == nil {
+		n, err = io.Copy(w, z)
+	}
+	var damaged flate.CorruptInputError
+	if errors.Is(err, gzip.ErrHeader) || errors.Is(err, gzip.ErrChecksum) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || errors.As(err, &damaged) {
+		err = fmt.Errorf("%w: the compressed backup is damaged: %w", ErrCorrupt, err)
+	}
+	return n, err
+}
+
+// isCompressed tells whether what comes next is gzip. No database begins like
+// that.
+func isCompressed(b *bufio.Reader) bool {
+	start, _ := b.Peek(2)
+	return string(start) == "\x1f\x8b"
+}
+
+func compressedFile(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return isCompressed(bufio.NewReader(f))
+}
+
+// Restore creates the database path from a backup made by Backup. It can also be
+// one that is not compressed, such as a copy made by CopyTo.
+//
+// path must not exist: Restore never overwrites anything. To go back to a backup
+// of a database, close it and rename its file first. All of it is checked before
+// giving it its name, and if it is not correct it returns ErrCorrupt and leaves
+// nothing. The backup is not modified.
+func Restore(backup, path string) error {
+	if err := restore(backup, path); err != nil {
+		return fmt.Errorf("goisam: restoring %s: %w", backup, err)
+	}
+	return nil
+}
+
+func restore(backup, path string) error {
+	in, err := os.Open(backup)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	fi, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if fi.Size() == 0 {
+		return fmt.Errorf("%w: it is empty", ErrCorrupt)
+	}
+	if err := absent(path); err != nil {
+		return err
+	}
+	// The backup can be read-only, but the database is to be written.
+	tmp := path + ".tmp"
+	if err := writeNew(tmp, fi.Mode()|0o600, func(out *os.File) error {
+		_, err := decompress(out, in)
+		return err
+	}); err != nil {
+		return err
+	}
+	err = checkCopy(tmp)
+	if err == nil {
+		err = absent(path) // another one could have finished meanwhile
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	pager.SyncDir(path)
 	return nil
 }
 
@@ -95,8 +258,8 @@ func cleanBackups(dir, prefix, ext, newest string, keep int) error {
 	for _, e := range entries {
 		name, isTmp := strings.CutSuffix(e.Name(), ".tmp")
 		date, ok := strings.CutPrefix(name, prefix)
-		if ok {
-			date, ok = strings.CutSuffix(date, ext)
+		if ok { // they were not compressed before, and one is for a moment
+			date, ok = strings.CutSuffix(strings.TrimSuffix(date, backupExt), ext)
 		}
 		if !ok || !e.Type().IsRegular() || name == newest {
 			continue

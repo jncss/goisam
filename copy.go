@@ -21,19 +21,10 @@ import (
 func (db *DB) CopyTo(path string) error { return db.copyTo(path, nil) }
 
 // copyTo is CopyTo. If check is not nil, it is called with the finished
-// temporary file, and the copy is only kept if it returns no error.
+// temporary file, which it can replace, and the copy is only kept if it returns
+// no error.
 func (db *DB) copyTo(path string, check func(tmp string) error) (err error) {
-	absent := func() error {
-		_, err := os.Lstat(path)
-		if err == nil {
-			return &fs.PathError{Op: "copy", Path: path, Err: os.ErrExist}
-		}
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	if err := absent(); err != nil {
+	if err := absent(path); err != nil {
 		return err
 	}
 	tx, err := table.BeginRead(db.p, &db.defs)
@@ -55,7 +46,7 @@ func (db *DB) copyTo(path string, check func(tmp string) error) (err error) {
 	}
 	// Another copy could have had tmp until just now and have created path. While
 	// tmp is ours, no other one can finish any more.
-	if err = absent(); err == nil {
+	if err = absent(path); err == nil {
 		err = table.Copy(tx, p)
 	}
 	if e := p.Close(); err == nil {
@@ -76,4 +67,16 @@ func (db *DB) copyTo(path string, check func(tmp string) error) (err error) {
 	}
 	pager.SyncDir(path)
 	return nil
+}
+
+// absent returns ErrExist if there is already something at path.
+func absent(path string) error {
+	_, err := os.Lstat(path)
+	if err == nil {
+		return &fs.PathError{Op: "copy", Path: path, Err: os.ErrExist}
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }

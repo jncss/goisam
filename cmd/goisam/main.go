@@ -1,12 +1,13 @@
-// The goisam command shows, checks, dumps, loads, compacts and backs up goisam
-// files.
+// The goisam command shows, checks, dumps, loads, compacts, backs up and restores
+// goisam files.
 //
 //	goisam show file [table]        shows the tables, or the records of one
 //	goisam check file               checks that the file is correct
 //	goisam dump file [table]        dumps the tables as JSON, one object per line
 //	goisam load file [input]        loads what dump has written
 //	goisam compact file new         copies the file to a new one without free space
-//	goisam backup file folder [n]   makes a backup of it in the folder
+//	goisam backup file folder [n]   makes a compressed backup of it in the folder
+//	goisam restore backup new       makes a file from a backup
 package main
 
 import (
@@ -34,7 +35,8 @@ const usage = `Usage:
   goisam load file [input]      loads what dump has written
   goisam compact file new       copies the file to a new one without free space
   goisam backup file folder [n]
-                                makes a backup of it in the folder
+                                makes a compressed backup of it in the folder
+  goisam restore backup new     makes a file from a backup
 
 show without a table tells which fields, indexes and records each one has. With a
 table, it shows its records in columns. The conditions, which must all be met, are:
@@ -62,6 +64,8 @@ compact does not touch the original file, and checks the new one before finishin
 backup puts the date in the name of the copy and checks it. The folder must exist.
 With n, it keeps the n newest copies of this file and deletes the others. If a
 program has the file open, it only works if it opened it in shared mode.
+
+restore checks the new file, which must not exist, and does not touch the backup.
 `
 
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
@@ -105,6 +109,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err := runLoad(args[1:], stdin, stdout); err != nil {
 			return explain(stderr, err)
 		}
+		return 0
+	case len(args) == 3 && args[0] == "restore":
+		if err := goisam.Restore(args[1], args[2]); err != nil {
+			return explain(stderr, err)
+		}
+		fmt.Fprintln(stdout, "ok:", args[2])
 		return 0
 	default:
 		fmt.Fprint(stderr, usage)

@@ -206,7 +206,11 @@ func Open(path string, opts *Options) (*DB, error) {
 		}
 	}
 	if err != nil {
-		return nil, wrap(err)
+		err = wrap(err)
+		if errors.Is(err, ErrCorrupt) && compressedFile(path) {
+			err = fmt.Errorf("goisam: %s is a compressed backup: to open it, it has to be restored with Restore", path)
+		}
+		return nil, err
 	}
 	return &DB{p: p, path: path}, nil
 }
