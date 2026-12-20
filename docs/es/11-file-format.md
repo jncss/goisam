@@ -9,7 +9,8 @@ para quien quiera saber qué puede esperar de él. Para modificar el código, mi
 
 ## Las capas
 
-Cada capa solo conoce las de debajo, y es un paquete de Go aparte:
+Cada capa solo conoce las de debajo, y es un paquete de Go aparte, en `internal/` salvo
+`goisam`: pueden cambiar sin aviso, y no se pueden importar desde fuera.
 
 ```text
 goisam     Store, Query, Tables, Tx

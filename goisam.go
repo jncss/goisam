@@ -47,14 +47,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jncss/goisam/btree"
-	"github.com/jncss/goisam/keyenc"
-	"github.com/jncss/goisam/pager"
-	"github.com/jncss/goisam/record"
-	"github.com/jncss/goisam/table"
+	"github.com/jncss/goisam/internal/btree"
+	"github.com/jncss/goisam/internal/keyenc"
+	"github.com/jncss/goisam/internal/pager"
+	"github.com/jncss/goisam/internal/record"
+	"github.com/jncss/goisam/internal/table"
 )
 
-// Types of the tables. See their documentation in package table.
+// Types of the tables, for Tx.CreateTable, Tx.Table and their methods.
 type (
 	Def           = table.Def
 	Field         = table.Field

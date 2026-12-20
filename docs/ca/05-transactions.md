@@ -189,7 +189,7 @@ if errors.Is(err, context.Canceled) {
 - Un cop ha començat el commit, continua fins al final.
 - Dins de la funció, `tx.Context()` torna el context.
 - Amb `OpenAll`, hi ha `shop.UpdateContext` i `shop.ViewContext`.
-- Per a una consulta sola, hi ha [`Context`](04-queries.md#cancellar).
+- Per a una consulta sola, hi ha [`WithContext`](04-queries.md#cancellar).
 
 ## Goroutines
 

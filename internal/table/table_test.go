@@ -15,9 +15,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jncss/goisam/btree"
-	"github.com/jncss/goisam/keyenc"
-	"github.com/jncss/goisam/pager"
+	"github.com/jncss/goisam/internal/btree"
+	"github.com/jncss/goisam/internal/keyenc"
+	"github.com/jncss/goisam/internal/pager"
 )
 
 func newPager(t testing.TB, ps int) (*pager.Pager, string) {

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/jncss/goisam/keyenc"
+	"github.com/jncss/goisam/internal/keyenc"
 )
 
 // invoices refers to clients in two ways: with an index, and with the key.

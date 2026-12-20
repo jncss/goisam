@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/jncss/goisam/keyenc"
+	"github.com/jncss/goisam/internal/keyenc"
 )
 
 // ref is a field with Field.Ref: its value must be the primary key of a record

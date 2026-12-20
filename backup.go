@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jncss/goisam/pager"
+	"github.com/jncss/goisam/internal/pager"
 )
 
 // backupTime is the date in the name of a backup. It is in UTC so that

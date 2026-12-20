@@ -73,7 +73,7 @@ func (p *Pager) loadFreelist() error {
 			return fmt.Errorf("%w: free list page %d out of range", ErrCorrupt, id)
 		}
 		if _, err := p.d.ReadAt(buf, int64(id)*int64(p.pageSize)); err != nil {
-			return fmt.Errorf("pager: reading the free list: %w", err)
+			return fmt.Errorf("goisam: reading the free list: %w", err)
 		}
 		if !pageIntact(id, buf) {
 			return fmt.Errorf("%w: wrong checksum in free list page %d", ErrCorrupt, id)

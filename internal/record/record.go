@@ -20,12 +20,12 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/jncss/goisam/keyenc"
+	"github.com/jncss/goisam/internal/keyenc"
 )
 
 var (
-	ErrCorrupt = errors.New("record: corrupt record")
-	ErrType    = errors.New("record: wrong value")
+	ErrCorrupt = errors.New("goisam: corrupt record")
+	ErrType    = errors.New("goisam: wrong value")
 
 	le = binary.LittleEndian
 )
@@ -99,7 +99,7 @@ func (l *Layout) Append(dst []byte, vals []any) ([]byte, error) {
 				return dst[:start], fmt.Errorf("%w: field %q does not accept NULL", ErrType, t.Name)
 			}
 			dst[start+versionSize+i/8] |= 1 << (i % 8)
-		} else if n, ok := t.Kind.Normalize(v); ok {
+		} else if n, ok := keyenc.Normalize(t.Kind, v); ok {
 			v = n
 		} else {
 			return dst[:start], fmt.Errorf("%w: field %q expects %s, got %T", ErrType, t.Name, t.Kind, v)

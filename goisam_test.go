@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jncss/goisam/btree"
+	"github.com/jncss/goisam/internal/btree"
 )
 
 func people() Def {

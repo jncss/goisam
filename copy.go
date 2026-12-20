@@ -6,8 +6,8 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/jncss/goisam/pager"
-	"github.com/jncss/goisam/table"
+	"github.com/jncss/goisam/internal/pager"
+	"github.com/jncss/goisam/internal/table"
 )
 
 // CopyTo copies the database to a new, compact file: without the free space

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jncss/goisam/pager"
+	"github.com/jncss/goisam/internal/pager"
 )
 
 // Check checks the whole file: the structure of each tree, that each record can

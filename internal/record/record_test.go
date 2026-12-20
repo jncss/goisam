@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/jncss/goisam/keyenc"
+	"github.com/jncss/goisam/internal/keyenc"
 )
 
 var allKinds = []keyenc.Kind{keyenc.Int64, keyenc.Uint64, keyenc.Float64, keyenc.String, keyenc.Bytes, keyenc.Bool}

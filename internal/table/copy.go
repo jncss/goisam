@@ -3,8 +3,8 @@ package table
 import (
 	"fmt"
 
-	"github.com/jncss/goisam/btree"
-	"github.com/jncss/goisam/pager"
+	"github.com/jncss/goisam/internal/btree"
+	"github.com/jncss/goisam/internal/pager"
 )
 
 // copyBatch is roughly how many bytes Copy copies in each transaction. The new

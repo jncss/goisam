@@ -189,7 +189,7 @@ if errors.Is(err, context.Canceled) {
 - Once the commit has started, it goes on to the end.
 - Within the function, `tx.Context()` gives the context back.
 - With `OpenAll`, there are `shop.UpdateContext` and `shop.ViewContext`.
-- For a query on its own, there is [`Context`](04-queries.md#cancelling).
+- For a query on its own, there is [`WithContext`](04-queries.md#cancelling).
 
 ## Goroutines
 

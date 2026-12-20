@@ -43,16 +43,16 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/jncss/goisam/keyenc"
-	"github.com/jncss/goisam/pager"
+	"github.com/jncss/goisam/internal/keyenc"
+	"github.com/jncss/goisam/internal/pager"
 )
 
 var (
-	ErrCorrupt       = errors.New("btree: corrupt tree")
-	ErrReadOnly      = errors.New("btree: tree opened read-only")
+	ErrCorrupt       = errors.New("goisam: corrupt tree")
+	ErrReadOnly      = errors.New("goisam: tree opened read-only")
 	ErrKeyTooLarge   = keyenc.ErrKeyTooLarge // the same one, so that only one has to be checked
-	ErrValueTooLarge = errors.New("btree: value too long")
-	ErrDeleted       = errors.New("btree: the cursor entry has been deleted")
+	ErrValueTooLarge = errors.New("goisam: value too long")
+	ErrDeleted       = errors.New("goisam: the cursor entry has been deleted")
 )
 
 // MaxValue is the maximum length of a value.
@@ -205,7 +205,7 @@ func (t *Tree) begin() {
 
 func (t *Tree) end(err *error) {
 	if t.mutating && *err != nil {
-		t.err = fmt.Errorf("btree: failed modification, a Rollback is needed: %w", *err)
+		t.err = fmt.Errorf("goisam: failed modification, a Rollback is needed: %w", *err)
 	}
 	t.mutating = false
 }

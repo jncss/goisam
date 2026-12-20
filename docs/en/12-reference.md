@@ -78,7 +78,7 @@ structs `Client`, `Invoice` and `Line`, `shop` is a struct with all the tables, 
 | [`Fold`](#fold) | Lower case and without accents, as `text` indexes do. |
 | [`Query.Reverse`](#queryreverse) | Reverses the order of the results. |
 | [`Query.Limit`](#querylimit) | At most `n` records, the first ones after filtering and sorting. |
-| [`Query.Context`](#querycontext) | Makes the query stop, with `ctx.Err()`, when `ctx` ends. |
+| [`Query.WithContext`](#querywithcontext) | Makes the query stop, with `ctx.Err()`, when `ctx` ends. |
 | [`Query.All`](#queryall) | Walks the records of the query. |
 | [`Query.Slice`](#queryslice) | All the records of the query, in a slice. |
 | [`Query.First`](#queryfirst) | The first record of the query, or `ErrNotFound`. |
@@ -776,14 +776,14 @@ At most `n` records, the first ones after filtering and sorting.
 first10, err := clients.By("city").Eq("Vic").Limit(10).Slice()
 ```
 
-### `Query.Context`
+### `Query.WithContext`
 
-`func (q Query[T]) Context(ctx context.Context) Query[T]`
+`func (q Query[T]) WithContext(ctx context.Context) Query[T]`
 
 Makes the query stop, with `ctx.Err()`, when `ctx` ends.
 
 ```go
-list, err := clients.By("city").Eq("Vic").Context(ctx).Slice()
+list, err := clients.By("city").Eq("Vic").WithContext(ctx).Slice()
 ```
 
 ### `Query.All`

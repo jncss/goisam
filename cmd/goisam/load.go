@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jncss/goisam"
-	"github.com/jncss/goisam/pager"
+	"github.com/jncss/goisam/internal/pager"
 )
 
 // loadBatch is roughly how many bytes of input are loaded in each transaction

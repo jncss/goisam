@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/jncss/goisam/pager"
+	"github.com/jncss/goisam/internal/pager"
 )
 
 // Stats summarizes the shape of a tree.

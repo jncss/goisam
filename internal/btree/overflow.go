@@ -1,6 +1,6 @@
 package btree
 
-import "github.com/jncss/goisam/pager"
+import "github.com/jncss/goisam/internal/pager"
 
 // A value that does not fit in the leaf is stored in a chain of pages:
 //

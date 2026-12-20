@@ -516,7 +516,7 @@ type Query[T any] struct {
 	reverse  bool
 	limit    int
 	read     *int            // if it is not nil, it counts the records that scan reads
-	ctx      context.Context // see Context; nil = that of the transaction
+	ctx      context.Context // see WithContext; nil = that of the transaction
 }
 
 type bound struct {
@@ -611,13 +611,13 @@ func Desc[T any, K cmp.Ordered](key func(*T) K) func(a, b *T) int {
 // that of OrderBy. The limits From, To, etc. do not change.
 func (q Query[T]) Reverse() Query[T] { q.reverse = !q.reverse; return q }
 
-// Context makes the query stop, with ctx.Err(), when ctx ends. It is checked
+// WithContext makes the query stop, with ctx.Err(), when ctx ends. It is checked
 // while the records are read, also in Count, Update and Delete. Without it, the
 // query uses the context of the transaction of With, if it comes from
 // UpdateContext or ViewContext:
 //
-//	list, err := clients.By("city").Eq("Vic").Context(r.Context()).Slice()
-func (q Query[T]) Context(ctx context.Context) Query[T] { q.ctx = ctx; return q }
+//	list, err := clients.By("city").Eq("Vic").WithContext(r.Context()).Slice()
+func (q Query[T]) WithContext(ctx context.Context) Query[T] { q.ctx = ctx; return q }
 
 // context returns the context that applies to the query.
 func (q Query[T]) context() context.Context {

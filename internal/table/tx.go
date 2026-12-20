@@ -25,26 +25,26 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/jncss/goisam/btree"
-	"github.com/jncss/goisam/pager"
+	"github.com/jncss/goisam/internal/btree"
+	"github.com/jncss/goisam/internal/pager"
 )
 
 var (
-	ErrCorrupt     = errors.New("table: corrupt data")
-	ErrReadOnly    = errors.New("table: read-only transaction")
-	ErrSchema      = errors.New("table: invalid definition")
-	ErrTableExists = errors.New("table: the table already exists")
-	ErrNoTable     = errors.New("table: the table does not exist")
-	ErrIndexExists = errors.New("table: the index already exists")
-	ErrNoIndex     = errors.New("table: the index does not exist")
-	ErrBadRow      = errors.New("table: invalid record")
-	ErrNotFound    = errors.New("table: the record does not exist")
-	ErrDuplicate   = errors.New("table: duplicate value")
-	ErrNoSerial    = errors.New("table: the table has no Serial field")
-	ErrSerialFull  = errors.New("table: the values of the Serial field are used up")
-	ErrNoRef       = errors.New("table: the referenced record does not exist")
-	ErrInUse       = errors.New("table: there are records that refer to it")
-	ErrTxBroken    = errors.New("table: the transaction failed halfway and must be discarded")
+	ErrCorrupt     = errors.New("goisam: corrupt data")
+	ErrReadOnly    = errors.New("goisam: read-only transaction")
+	ErrSchema      = errors.New("goisam: invalid definition")
+	ErrTableExists = errors.New("goisam: the table already exists")
+	ErrNoTable     = errors.New("goisam: the table does not exist")
+	ErrIndexExists = errors.New("goisam: the index already exists")
+	ErrNoIndex     = errors.New("goisam: the index does not exist")
+	ErrBadRow      = errors.New("goisam: invalid record")
+	ErrNotFound    = errors.New("goisam: the record does not exist")
+	ErrDuplicate   = errors.New("goisam: duplicate value")
+	ErrNoSerial    = errors.New("goisam: the table has no Serial field")
+	ErrSerialFull  = errors.New("goisam: the values of the Serial field are used up")
+	ErrNoRef       = errors.New("goisam: the referenced record does not exist")
+	ErrInUse       = errors.New("goisam: there are records that refer to it")
+	ErrTxBroken    = errors.New("goisam: the transaction failed halfway and must be discarded")
 )
 
 // Tx is a transaction over all the tables of a file.

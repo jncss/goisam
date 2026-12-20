@@ -3,8 +3,8 @@ package table
 import (
 	"testing"
 
-	"github.com/jncss/goisam/keyenc"
-	"github.com/jncss/goisam/pager"
+	"github.com/jncss/goisam/internal/keyenc"
+	"github.com/jncss/goisam/internal/pager"
 )
 
 func TestCopyInBatches(t *testing.T) {

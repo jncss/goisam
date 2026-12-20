@@ -247,11 +247,11 @@ n, err = clients.Where(func(c *Client) bool { return c.Inactive }).Delete()
 
 ## Cancelling
 
-In a web server, if the client goes away, a long query goes on until the end. With `Context`
+In a web server, if the client goes away, a long query goes on until the end. With `WithContext`
 it stops, and gives `ctx.Err()` as the error:
 
 ```go
-list, err := clients.By("city").Eq("Vic").Context(ctx).Slice() // ctx is, for example, the r.Context() of an HTTP request
+list, err := clients.By("city").Eq("Vic").WithContext(ctx).Slice() // ctx is, for example, the r.Context() of an HTTP request
 ```
 
 It is also checked in `Count`, `Update` and `Delete`. Within a transaction with a context (see

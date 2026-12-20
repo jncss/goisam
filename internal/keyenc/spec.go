@@ -10,9 +10,9 @@ import (
 const MaxKeySize = 1024
 
 var (
-	ErrKeyTooLarge = errors.New("keyenc: key too large")
-	ErrType        = errors.New("keyenc: wrong value type")
-	ErrTooManyVals = errors.New("keyenc: more values than fields in the key")
+	ErrKeyTooLarge = errors.New("goisam: key too large")
+	ErrType        = errors.New("goisam: wrong value type")
+	ErrTooManyVals = errors.New("goisam: more values than fields in the key")
 )
 
 // Kind is the type of a key field.
@@ -194,7 +194,7 @@ func consumeValue(src []byte, f Field) (any, []byte, error) {
 	case Bool:
 		return wrap(ConsumeBool(src, f.Desc))
 	}
-	return nil, src, fmt.Errorf("keyenc: unknown Kind in field %q", f.Name)
+	return nil, src, fmt.Errorf("goisam: unknown Kind in field %q", f.Name)
 }
 
 func wrap[T any](v T, rest []byte, err error) (any, []byte, error) {
@@ -204,7 +204,7 @@ func wrap[T any](v T, rest []byte, err error) (any, []byte, error) {
 // Normalize converts v to the canonical type of k (int64, uint64, float64,
 // string, []byte or bool). It returns false if the type is not one accepted by
 // Encode.
-func (k Kind) Normalize(v any) (any, bool) {
+func Normalize(k Kind, v any) (any, bool) {
 	switch k {
 	case Int64:
 		switch x := v.(type) {
@@ -269,7 +269,7 @@ func appendValue(dst []byte, f Field, v any) ([]byte, bool) {
 			return dst, true
 		}
 	}
-	v, ok := f.Kind.Normalize(v)
+	v, ok := Normalize(f.Kind, v)
 	if !ok {
 		return dst, false
 	}

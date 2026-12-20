@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/jncss/goisam"
-	"github.com/jncss/goisam/btree"
-	"github.com/jncss/goisam/pager"
+	"github.com/jncss/goisam/internal/btree"
+	"github.com/jncss/goisam/internal/pager"
 )
 
 func makeFile(t *testing.T) string {

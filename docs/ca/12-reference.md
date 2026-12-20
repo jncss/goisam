@@ -78,7 +78,7 @@ estructures `Client`, `Invoice` i `Line`, `shop` és una estructura amb totes le
 | [`Fold`](#fold) | En minúscules i sense accents, com fan els índexs `text`. |
 | [`Query.Reverse`](#queryreverse) | Inverteix l'ordre dels resultats. |
 | [`Query.Limit`](#querylimit) | Com a molt `n` registres, els primers després de filtrar i ordenar. |
-| [`Query.Context`](#querycontext) | Fa que la consulta s'aturi, amb `ctx.Err()`, quan s'acaba `ctx`. |
+| [`Query.WithContext`](#querywithcontext) | Fa que la consulta s'aturi, amb `ctx.Err()`, quan s'acaba `ctx`. |
 | [`Query.All`](#queryall) | Recorre els registres de la consulta. |
 | [`Query.Slice`](#queryslice) | Tots els registres de la consulta, en un slice. |
 | [`Query.First`](#queryfirst) | El primer registre de la consulta, o `ErrNotFound`. |
@@ -776,14 +776,14 @@ Com a molt `n` registres, els primers després de filtrar i ordenar.
 first10, err := clients.By("city").Eq("Vic").Limit(10).Slice()
 ```
 
-### `Query.Context`
+### `Query.WithContext`
 
-`func (q Query[T]) Context(ctx context.Context) Query[T]`
+`func (q Query[T]) WithContext(ctx context.Context) Query[T]`
 
 Fa que la consulta s'aturi, amb `ctx.Err()`, quan s'acaba `ctx`.
 
 ```go
-list, err := clients.By("city").Eq("Vic").Context(ctx).Slice()
+list, err := clients.By("city").Eq("Vic").WithContext(ctx).Slice()
 ```
 
 ### `Query.All`

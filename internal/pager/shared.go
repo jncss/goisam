@@ -340,4 +340,4 @@ func (l *locks) poll(ctx context.Context, off int64, deadline time.Time) error {
 func isTurnLock(off int64) bool { return off >= queueLock }
 
 // ErrNoShared means that this platform does not support Options.Shared.
-var ErrNoShared = fmt.Errorf("pager: shared mode: %w", errors.ErrUnsupported)
+var ErrNoShared = fmt.Errorf("goisam: shared mode: %w", errors.ErrUnsupported)

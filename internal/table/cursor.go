@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jncss/goisam/btree"
-	"github.com/jncss/goisam/keyenc"
+	"github.com/jncss/goisam/internal/btree"
+	"github.com/jncss/goisam/internal/keyenc"
 )
 
 // Prefix is the beginning of a string. It is used to search with a Cursor:

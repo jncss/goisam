@@ -5,7 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"github.com/jncss/goisam/pager"
+	"github.com/jncss/goisam/internal/pager"
 )
 
 const (

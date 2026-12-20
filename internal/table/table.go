@@ -7,9 +7,9 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/jncss/goisam/btree"
-	"github.com/jncss/goisam/keyenc"
-	"github.com/jncss/goisam/record"
+	"github.com/jncss/goisam/internal/btree"
+	"github.com/jncss/goisam/internal/keyenc"
+	"github.com/jncss/goisam/internal/record"
 )
 
 // Table is a table opened within a transaction. A record is a []any with one
@@ -385,7 +385,7 @@ func (t *Table) AdvanceSerial(n int64) error {
 
 // serialValue converts a value already known to be Int64.
 func serialValue(v any) int64 {
-	n, _ := keyenc.Int64.Normalize(v)
+	n, _ := keyenc.Normalize(keyenc.Int64, v)
 	return n.(int64)
 }
 

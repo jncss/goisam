@@ -1,6 +1,6 @@
 package btree
 
-import "github.com/jncss/goisam/pager"
+import "github.com/jncss/goisam/internal/pager"
 
 // Cursor walks a tree in key order. Typical use:
 //

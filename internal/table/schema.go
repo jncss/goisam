@@ -8,9 +8,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/jncss/goisam/keyenc"
-	"github.com/jncss/goisam/pager"
-	"github.com/jncss/goisam/record"
+	"github.com/jncss/goisam/internal/keyenc"
+	"github.com/jncss/goisam/internal/pager"
+	"github.com/jncss/goisam/internal/record"
 )
 
 // MaxName is the maximum length, in bytes, of a name.

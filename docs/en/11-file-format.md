@@ -9,7 +9,8 @@ who wants to know what to expect from it. To modify the code, see also
 
 ## The layers
 
-Each layer only knows the ones below it, and is a separate Go package:
+Each layer only knows the ones below it, and is a separate Go package, in `internal/` except for
+`goisam`: they can change without notice, and cannot be imported from outside.
 
 ```text
 goisam     Store, Query, Tables, Tx

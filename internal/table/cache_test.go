@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jncss/goisam/keyenc"
+	"github.com/jncss/goisam/internal/keyenc"
 )
 
 // checkCache checks that what the Cache gives is the same as parsing the

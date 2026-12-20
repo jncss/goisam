@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jncss/goisam/btree"
+	"github.com/jncss/goisam/internal/btree"
 )
 
 func listDir(t *testing.T, dir string) []string {

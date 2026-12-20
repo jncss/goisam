@@ -27,7 +27,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jncss/goisam"
-	"github.com/jncss/goisam/pager"
+	"github.com/jncss/goisam/internal/pager"
 )
 
 const usage = `Usage:

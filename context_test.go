@@ -68,7 +68,7 @@ func TestQueryContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	n := 0
 	var err error
-	for _, e := range clients.By("").Context(ctx).All() {
+	for _, e := range clients.By("").WithContext(ctx).All() {
 		if err = e; err != nil {
 			break
 		}
@@ -80,13 +80,13 @@ func TestQueryContext(t *testing.T) {
 	if n > 10+checkEvery {
 		t.Fatal("it read", n)
 	}
-	_, err = clients.By("").Context(ctx).Count()
+	_, err = clients.By("").WithContext(ctx).Count()
 	wantErr(t, err, context.Canceled)
-	_, err = clients.OrderBy(Asc(func(c *client) string { return c.Name })).Context(ctx).Slice()
+	_, err = clients.OrderBy(Asc(func(c *client) string { return c.Name })).WithContext(ctx).Slice()
 	wantErr(t, err, context.Canceled)
-	_, err = clients.By("").Context(ctx).Update(func(c *client) { c.Name = "y" })
+	_, err = clients.By("").WithContext(ctx).Update(func(c *client) { c.Name = "y" })
 	wantErr(t, err, context.Canceled)
-	_, err = clients.By("").Context(ctx).Delete()
+	_, err = clients.By("").WithContext(ctx).Delete()
 	wantErr(t, err, context.Canceled)
 	if n, err := clients.Where(func(c *client) bool { return c.Name == "x" }).Count(); err != nil || n != 3000 {
 		t.Fatal(n, err)

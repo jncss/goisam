@@ -107,15 +107,15 @@ const (
 )
 
 var (
-	ErrClosed      = errors.New("pager: closed")
-	ErrLocked      = errors.New("pager: file open by another process")
-	ErrCorrupt     = errors.New("pager: corrupt file")
-	ErrInvalidPage = errors.New("pager: invalid page identifier")
-	ErrDoubleFree  = errors.New("pager: page freed twice")
-	ErrTxDone      = errors.New("pager: transaction already finished")
-	ErrBusy        = errors.New("pager: timed out waiting: another write transaction is open")
-	ErrFailed      = errors.New("pager: unrecoverable I/O error; close and reopen the file")
-	ErrReadOnly    = errors.New("pager: opened read-only")
+	ErrClosed      = errors.New("goisam: closed")
+	ErrLocked      = errors.New("goisam: file open by another process")
+	ErrCorrupt     = errors.New("goisam: corrupt file")
+	ErrInvalidPage = errors.New("goisam: invalid page identifier")
+	ErrDoubleFree  = errors.New("goisam: page freed twice")
+	ErrTxDone      = errors.New("goisam: transaction already finished")
+	ErrBusy        = errors.New("goisam: timed out waiting: another write transaction is open")
+	ErrFailed      = errors.New("goisam: unrecoverable I/O error; close and reopen the file")
+	ErrReadOnly    = errors.New("goisam: opened read-only")
 
 	magic    = [8]byte{'G', 'O', 'I', 'S', 'A', 'M', 0, 1}
 	crcTable = crc32.MakeTable(crc32.Castagnoli)
@@ -370,10 +370,10 @@ var publishFile = publish
 func Create(path string, opts *Options) (*Pager, error) {
 	o := opts.resolve()
 	if !validPageSize(o.PageSize) {
-		return nil, fmt.Errorf("pager: invalid page size: %d", o.PageSize)
+		return nil, fmt.Errorf("goisam: invalid page size: %d", o.PageSize)
 	}
 	if o.FileMode&0o600 != 0o600 {
-		return nil, fmt.Errorf("pager: with permissions %v it could not be opened", o.FileMode)
+		return nil, fmt.Errorf("goisam: with permissions %v it could not be opened", o.FileMode)
 	}
 	if o.Shared {
 		if err := sharedSupported(); err != nil {
@@ -600,7 +600,7 @@ func (p *Pager) readPage(id, numPages PageID) ([]byte, error) {
 	}
 	buf := make([]byte, p.pageSize)
 	if _, err := p.d.ReadAt(buf, int64(id)*int64(p.pageSize)); err != nil {
-		return nil, fmt.Errorf("pager: reading page %d: %w", id, err)
+		return nil, fmt.Errorf("goisam: reading page %d: %w", id, err)
 	}
 	if !pageIntact(id, buf) {
 		return nil, fmt.Errorf("%w: wrong checksum in page %d", ErrCorrupt, id)
@@ -648,7 +648,7 @@ func (p *Pager) writeMeta(m Meta) error {
 	if _, err := p.d.WriteAt(b, int64(m.TxID%2)*int64(p.pageSize)); err != nil {
 		// It may have reached the disk whole. Going on from the previous one would
 		// reuse pages that this one needs.
-		return p.fail(fmt.Errorf("pager: writing the meta page: %w", err))
+		return p.fail(fmt.Errorf("goisam: writing the meta page: %w", err))
 	}
 	return nil
 }
@@ -901,7 +901,7 @@ func (t *WriteTx) writeDirty(numPages PageID) error {
 	// The file must cover all the pages before writing.
 	if need := int64(numPages) * ps; need > p.fileSize {
 		if err := p.d.Truncate(need); err != nil {
-			return fmt.Errorf("pager: growing the file: %w", err)
+			return fmt.Errorf("goisam: growing the file: %w", err)
 		}
 		p.fileSize = need
 	}
@@ -914,7 +914,7 @@ func (t *WriteTx) writeDirty(numPages PageID) error {
 	for _, id := range order {
 		sealPage(id, t.dirty[id])
 		if _, err := p.d.WriteAt(t.dirty[id], int64(id)*ps); err != nil {
-			return fmt.Errorf("pager: writing page %d: %w", id, err)
+			return fmt.Errorf("goisam: writing page %d: %w", id, err)
 		}
 	}
 	return nil
@@ -1081,7 +1081,7 @@ func (t *WriteTx) commit() error {
 		}
 		sealPage(id, buf)
 		if _, err := p.d.WriteAt(buf, int64(id)*ps); err != nil {
-			return fmt.Errorf("pager: writing the free list: %w", err)
+			return fmt.Errorf("goisam: writing the free list: %w", err)
 		}
 	}
 	if err := p.sync(); err != nil {

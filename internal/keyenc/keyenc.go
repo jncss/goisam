@@ -15,9 +15,9 @@ import (
 
 var (
 	// ErrShortKey means that the key ends too early while decoding.
-	ErrShortKey = errors.New("keyenc: truncated key")
+	ErrShortKey = errors.New("goisam: truncated key")
 	// ErrCorrupt means that a sequence of bytes cannot be valid.
-	ErrCorrupt = errors.New("keyenc: corrupt key")
+	ErrCorrupt = errors.New("goisam: corrupt key")
 )
 
 const (

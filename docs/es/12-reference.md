@@ -78,7 +78,7 @@ estructuras `Client`, `Invoice` y `Line`, `shop` es una estructura con todas las
 | [`Fold`](#fold) | En minúsculas y sin acentos, como hacen los índices `text`. |
 | [`Query.Reverse`](#queryreverse) | Invierte el orden de los resultados. |
 | [`Query.Limit`](#querylimit) | Como mucho `n` registros, los primeros después de filtrar y ordenar. |
-| [`Query.Context`](#querycontext) | Hace que la consulta se detenga, con `ctx.Err()`, cuando se acaba `ctx`. |
+| [`Query.WithContext`](#querywithcontext) | Hace que la consulta se detenga, con `ctx.Err()`, cuando se acaba `ctx`. |
 | [`Query.All`](#queryall) | Recorre los registros de la consulta. |
 | [`Query.Slice`](#queryslice) | Todos los registros de la consulta, en un slice. |
 | [`Query.First`](#queryfirst) | El primer registro de la consulta, o `ErrNotFound`. |
@@ -776,14 +776,14 @@ Como mucho `n` registros, los primeros después de filtrar y ordenar.
 first10, err := clients.By("city").Eq("Vic").Limit(10).Slice()
 ```
 
-### `Query.Context`
+### `Query.WithContext`
 
-`func (q Query[T]) Context(ctx context.Context) Query[T]`
+`func (q Query[T]) WithContext(ctx context.Context) Query[T]`
 
 Hace que la consulta se detenga, con `ctx.Err()`, cuando se acaba `ctx`.
 
 ```go
-list, err := clients.By("city").Eq("Vic").Context(ctx).Slice()
+list, err := clients.By("city").Eq("Vic").WithContext(ctx).Slice()
 ```
 
 ### `Query.All`

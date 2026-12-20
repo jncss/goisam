@@ -251,10 +251,10 @@ n, err = clients.Where(func(c *Client) bool { return c.Inactive }).Delete()
 ## Cancel·lar
 
 En un servidor web, si el client se'n va, una consulta llarga continua fins al final. Amb
-`Context` s'atura, i dona `ctx.Err()` com a error:
+`WithContext` s'atura, i dona `ctx.Err()` com a error:
 
 ```go
-list, err := clients.By("city").Eq("Vic").Context(ctx).Slice() // ctx és, per exemple, el r.Context() d'una petició HTTP
+list, err := clients.By("city").Eq("Vic").WithContext(ctx).Slice() // ctx és, per exemple, el r.Context() d'una petició HTTP
 ```
 
 També es mira a `Count`, `Update` i `Delete`. Dins d'una transacció amb context (vegeu
