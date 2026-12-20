@@ -69,7 +69,7 @@ go get github.com/jncss/goisam
 ```
 
 Go 1.23 or later is required. There is also a [tool](docs/en/07-file.md#the-goisam-tool) to
-view the data, to check, export, import, compact and back up files, and to drop and rename tables:
+view the data, to check, export, import, compact and back up files, to drop and rename tables, and to write their Go structs:
 
 ```
 go install github.com/jncss/goisam/cmd/goisam@latest

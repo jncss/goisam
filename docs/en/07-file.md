@@ -142,6 +142,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam drop data.db logs` | Drops the table `logs` with all its records. There is no undo |
 | `goisam clear data.db logs` | Deletes all the records of `logs`, and leaves the table empty |
 | `goisam rename data.db customers clients` | Changes the name of a table, and the `ref` that point to it |
+| `goisam struct data.db` | Writes the [Go structs](#generating-the-structs) of the tables |
 | `goisam backup data.db backups 30` | Makes a [backup](#backups) and keeps the 30 newest ones |
 | `goisam restore backups/data-….db.gz new.db` | [Gets the database back](#restoring) from a backup |
 
@@ -184,6 +185,45 @@ same definition, and the records are added to it. If there is any error, it tell
 loads nothing.
 
 To check the file from a program there is `db.Check()`.
+
+### Generating the structs
+
+If you have a file but not the program that made it, `struct` writes the Go structs of its
+tables, with the tags that make them, and the struct for
+[`OpenAll`](05-transactions.md#without-with-openall):
+
+```
+$ goisam struct data.db > tables.go
+```
+
+```
+// Client is a record of the table "clients".
+type Client struct {
+	ID    int64     `goisam:"id,key,serial"`
+	Name  string    `goisam:"name,index:text"`
+	City  *string   `goisam:"city,index"`
+	Since time.Time `goisam:"since"` // all its values look like dates
+}
+
+// Data has all the tables. Open it with goisam.OpenAll[Data](db).
+type Data struct {
+	goisam.Tables[Data]
+	Clients *goisam.Store[Client] `goisam:"clients"`
+}
+```
+
+- The structs open the file without changing anything. You can rename the types and the
+  fields, but not the tags.
+- The file does not keep what the Go types were. Integers are `int64` or `uint64`, and
+  decimals `float64`. If all the values of an integer look like dates, it writes `time.Time`,
+  and if all those of a string are JSON, `json.RawMessage` with `json`. A comment says so:
+  check them.
+- `-typed` also writes methods with types, which the compiler checks: `shop.Client(7)`
+  instead of `shop.Clients.Get(7)`, `shop.ClientsByCity("Vic")`, `shop.InvoiceClient(&inv)`
+  and `shop.ClientInvoices(7)` for the references, and constants with the names of the tables
+  and the indexes.
+- `-package` gives the name of the package (`main`), and `-name` that of the struct with all
+  the tables (that of the file: `Data` for `data.db`).
 
 ## Speed
 

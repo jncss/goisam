@@ -1,5 +1,5 @@
 // The goisam command shows, checks, dumps, loads, compacts, backs up and restores
-// goisam files, and drops and renames tables.
+// goisam files, drops and renames tables, and writes their Go structs.
 //
 //	goisam show file [table]        shows the tables, or the records of one
 //	goisam check file               checks that the file is correct
@@ -11,6 +11,7 @@
 //	goisam drop file table...       drops tables with all their records
 //	goisam rename file table new    changes the name of a table
 //	goisam clear file table...      deletes all the records of tables
+//	goisam struct file [table...]   writes the Go structs of the tables
 package main
 
 import (
@@ -43,6 +44,8 @@ const usage = `Usage:
   goisam drop file table...     drops tables with all their records
   goisam rename file table new  changes the name of a table
   goisam clear file table...    deletes all the records of tables
+  goisam struct [options] file [table...]
+                                writes the Go structs of the tables
 
 show without a table tells which fields, indexes and records each one has. With a
 table, it shows its records in columns. The conditions, which must all be met, are:
@@ -78,6 +81,17 @@ one of them. There is no undo: make a backup first. The file does not shrink; th
 space is reused, or compact recovers it.
 
 clear is like drop, but the tables stay, empty, with their indexes.
+
+struct writes, in Go, a struct for each table with the tags that make it, and the
+struct for OpenAll. What the file does not keep, it guesses from the records: int64
+fields whose values all look like dates are time.Time, and strings that are all JSON
+are json.RawMessage with the json option. The names of the fields of int and
+float types are int64, uint64 and float64. Options:
+  -typed        also methods with types: Client(id) instead of Clients.Get(id),
+                ClientsByCity(city), the references in both directions, and
+                constants with the names of the tables and indexes
+  -package p    the name of the package (main)
+  -name Shop    the name of the struct with all the tables (that of the file)
 
 rename does not touch the records, and the tables that refer to it are updated. The
 programs must use the new name: with OpenAll, the tag goisam:"new,was=old" also
@@ -122,6 +136,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			_, err := fmt.Fprintf(out, "renamed: %s to %s\n", args[2], args[3])
 			return err
 		}
+	case len(args) > 0 && args[0] == "struct":
+		o, err := parseStruct(args[1:])
+		if err != nil {
+			if !errors.Is(err, flag.ErrHelp) {
+				fmt.Fprintf(stderr, "goisam: struct: %v\n\n", err)
+			}
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		path = o.path
+		f = func(db *goisam.DB) error { return genStruct(db, out, o) }
 	case len(args) == 3 && args[0] == "compact":
 		f = func(db *goisam.DB) error { return compact(db, out, args[2]) }
 	case (len(args) == 3 || len(args) == 4) && args[0] == "backup":

@@ -145,6 +145,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam drop data.db logs` | Elimina la taula `logs` amb tots els registres. No es pot desfer |
 | `goisam clear data.db logs` | Esborra tots els registres de `logs`, i deixa la taula buida |
 | `goisam rename data.db customers clients` | Canvia el nom d'una taula, i els `ref` que hi apunten |
+| `goisam struct data.db` | Escriu les [estructures de Go](#generar-les-estructures) de les taules |
 | `goisam backup data.db backups 30` | En fa una [còpia de seguretat](#còpies-de-seguretat) i conserva les 30 més noves |
 | `goisam restore backups/data-….db.gz new.db` | [Recupera la base de dades](#restaurar) d'una còpia |
 
@@ -187,6 +188,44 @@ mateixa definició, i s'hi afegeixen els registres. Si hi ha cap error, diu a qu
 línia és i no carrega res.
 
 Per comprovar el fitxer des d'un programa hi ha `db.Check()`.
+
+### Generar les estructures
+
+Si tens un fitxer però no el programa que l'ha fet, `struct` escriu les estructures de Go de les
+seves taules, amb les etiquetes que les fan, i l'estructura per a
+[`OpenAll`](05-transactions.md#sense-with-openall):
+
+```
+$ goisam struct data.db > tables.go
+```
+
+```
+// Client is a record of the table "clients".
+type Client struct {
+	ID    int64     `goisam:"id,key,serial"`
+	Name  string    `goisam:"name,index:text"`
+	City  *string   `goisam:"city,index"`
+	Since time.Time `goisam:"since"` // all its values look like dates
+}
+
+// Data has all the tables. Open it with goisam.OpenAll[Data](db).
+type Data struct {
+	goisam.Tables[Data]
+	Clients *goisam.Store[Client] `goisam:"clients"`
+}
+```
+
+- Les estructures obren el fitxer sense canviar-hi res. Pots canviar el nom dels tipus i dels
+  camps, però no les etiquetes.
+- El fitxer no guarda quins eren els tipus de Go. Els enters són `int64` o `uint64`, i els
+  decimals `float64`. Si tots els valors d'un enter semblen dates, escriu `time.Time`, i si tots
+  els d'un text són JSON, `json.RawMessage` amb `json`. Un comentari ho diu: revisa'ls.
+- `-typed` també escriu mètodes amb tipus, que el compilador comprova: `shop.Client(7)` en lloc
+  de `shop.Clients.Get(7)`, `shop.ClientsByCity("Vic")`, `shop.InvoiceClient(&inv)` i
+  `shop.ClientInvoices(7)` per a les referències, i constants amb els noms de les taules i dels
+  índexs.
+- `-package` dona el nom del paquet (`main`), i `-name` el de l'estructura amb totes les taules
+  (el del fitxer: `Data` per a `data.db`).
 
 ## Velocitat
 

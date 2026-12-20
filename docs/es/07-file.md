@@ -145,6 +145,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam drop data.db logs` | Elimina la tabla `logs` con todos sus registros. No se puede deshacer |
 | `goisam clear data.db logs` | Borra todos los registros de `logs`, y deja la tabla vacía |
 | `goisam rename data.db customers clients` | Cambia el nombre de una tabla, y los `ref` que apuntan a ella |
+| `goisam struct data.db` | Escribe las [estructuras de Go](#generar-las-estructuras) de las tablas |
 | `goisam backup data.db backups 30` | Hace una [copia de seguridad](#copias-de-seguridad) y conserva las 30 más nuevas |
 | `goisam restore backups/data-….db.gz new.db` | [Recupera la base de datos](#restaurar) de una copia |
 
@@ -187,6 +188,45 @@ misma definición, y se le añaden los registros. Si hay algún error, dice en q
 línea está y no carga nada.
 
 Para comprobar el fichero desde un programa está `db.Check()`.
+
+### Generar las estructuras
+
+Si tienes un fichero pero no el programa que lo ha hecho, `struct` escribe las estructuras de Go
+de sus tablas, con las etiquetas que las hacen, y la estructura para
+[`OpenAll`](05-transactions.md#sin-with-openall):
+
+```
+$ goisam struct data.db > tables.go
+```
+
+```
+// Client is a record of the table "clients".
+type Client struct {
+	ID    int64     `goisam:"id,key,serial"`
+	Name  string    `goisam:"name,index:text"`
+	City  *string   `goisam:"city,index"`
+	Since time.Time `goisam:"since"` // all its values look like dates
+}
+
+// Data has all the tables. Open it with goisam.OpenAll[Data](db).
+type Data struct {
+	goisam.Tables[Data]
+	Clients *goisam.Store[Client] `goisam:"clients"`
+}
+```
+
+- Las estructuras abren el fichero sin cambiar nada. Puedes cambiar el nombre de los tipos y de
+  los campos, pero no las etiquetas.
+- El fichero no guarda cuáles eran los tipos de Go. Los enteros son `int64` o `uint64`, y los
+  decimales `float64`. Si todos los valores de un entero parecen fechas, escribe `time.Time`, y
+  si todos los de un texto son JSON, `json.RawMessage` con `json`. Un comentario lo dice:
+  revísalos.
+- `-typed` también escribe métodos con tipos, que el compilador comprueba: `shop.Client(7)` en
+  lugar de `shop.Clients.Get(7)`, `shop.ClientsByCity("Vic")`, `shop.InvoiceClient(&inv)` y
+  `shop.ClientInvoices(7)` para las referencias, y constantes con los nombres de las tablas y de
+  los índices.
+- `-package` da el nombre del paquete (`main`), y `-name` el de la estructura con todas las
+  tablas (el del fichero: `Data` para `data.db`).
 
 ## Velocidad
 

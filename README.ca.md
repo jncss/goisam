@@ -70,7 +70,7 @@ go get github.com/jncss/goisam
 ```
 
 Cal Go 1.23 o posterior. També hi ha una [eina](docs/ca/07-file.md#leina-goisam) per
-veure les dades, comprovar, exportar, importar, compactar i copiar fitxers, i esborrar taules o canviar-ne el nom:
+veure les dades, comprovar, exportar, importar, compactar i copiar fitxers, esborrar taules o canviar-ne el nom, i escriure'n les estructures de Go:
 
 ```
 go install github.com/jncss/goisam/cmd/goisam@latest
