@@ -163,12 +163,25 @@ type step struct {
 
 // find goes down to the leaf that covers key. In the leaf, idx is the
 // lowerBound (which can be count()).
+//
+// path is where the result is written. If it comes from another search in the
+// same tree, the pages that they have in common are not read again.
 func (t *Tree) find(path []step, key []byte) ([]step, bool, error) {
+	old := path
+	if t.w != nil {
+		old = nil // the pages can have changed
+	}
+	path = path[:0]
 	id := t.root
-	for range maxDepth {
-		n, err := t.load(id)
-		if err != nil {
-			return nil, false, err
+	for i := range maxDepth {
+		var n node
+		if i < len(old) && old[i].id == id {
+			n = old[i].n
+		} else {
+			var err error
+			if n, err = t.load(id); err != nil {
+				return nil, false, err
+			}
 		}
 		if n.isLeaf() {
 			i, exact := n.lowerBound(key)

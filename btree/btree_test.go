@@ -974,3 +974,61 @@ func BenchmarkScan(b *testing.B) {
 		}
 	}
 }
+
+// countReader counts the pages that are read.
+type countReader struct {
+	Reader
+	n int
+}
+
+func (r *countReader) Read(id pager.PageID) ([]byte, error) { r.n++; return r.Reader.Read(id) }
+
+// A cursor takes advantage of the pages of the previous search. The result has
+// to be the same as with a new one, wherever the previous one ended up.
+func TestCursorReusesPath(t *testing.T) {
+	p, _ := newPager(t, 512)
+	tx := begin(t, p)
+	tr := Edit(tx, 0)
+	key := func(i int) []byte { return fmt.Appendf(nil, "key%06d", i) }
+	const n = 5000
+	for i := range n {
+		put(t, tr, key(2*i), key(i))
+	}
+	commit(t, tx, tr)
+
+	r := &countReader{Reader: beginRead(t, p)}
+	view := View(r, tr.Root())
+	reused := view.Cursor()
+	rng := rand.New(rand.NewSource(1))
+	for step := range 20000 {
+		k, fresh := key(rng.Intn(2*n+10)-5), view.Cursor()
+		var got, want bool
+		switch rng.Intn(6) {
+		case 0:
+			got, want = reused.SeekLT(k), fresh.SeekLT(k)
+		case 1: // from here, the path is not that of a search
+			got, want = reused.First(), fresh.First()
+		case 2:
+			got, want = reused.Last(), fresh.Last()
+		default:
+			got, want = reused.Seek(k), fresh.Seek(k)
+		}
+		for range rng.Intn(20) {
+			if rng.Intn(3) == 0 {
+				got, want = reused.Prev(), fresh.Prev()
+			} else {
+				got, want = reused.Next(), fresh.Next()
+			}
+		}
+		v1, err1 := reused.Value()
+		v2, err2 := fresh.Value()
+		if got != want || !bytes.Equal(reused.Key(), fresh.Key()) || !bytes.Equal(v1, v2) || err1 != nil || err2 != nil {
+			t.Fatalf("step %d: %v %q %v, want %v %q %v", step, got, reused.Key(), err1, want, fresh.Key(), err2)
+		}
+	}
+
+	reused.Seek(key(500))
+	if r.n = 0; !reused.Seek(key(500)) || r.n != 0 {
+		t.Fatalf("searching the same key again reads %d pages", r.n)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,6 +23,13 @@ type model struct {
 	previous map[string]bool // the names in was
 	serial   int             // position in fields, or -1
 	def      Def
+	last     atomic.Pointer[columnMap] // the last result of columns
+}
+
+// columnMap tells which field of a model each field of a table is.
+type columnMap struct {
+	names []string // Table.Columns
+	cols  []int
 }
 
 type modelField struct {

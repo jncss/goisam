@@ -227,8 +227,10 @@ no cabe en ella, hay que sumar el acceso al disco.
 - Pon los índices desde el principio, si ya sabes que los querrás.
 - El fichero no encoge nunca: el espacio borrado se reutiliza. Con mucho espacio
   libre, cada commit es más lento; `goisam compact` lo arregla.
-- Subir `CachePages` casi no ayuda, porque el sistema operativo ya guarda el
-  fichero en memoria.
+- Subir `CachePages` ayuda si caben ahí los datos que más usas: leer una página de la memoria
+  del sistema operativo cuesta cerca de 1 µs. Con un fichero de 33 MB, buscar las 10 facturas de
+  un cliente pasa de 22 µs a 10 µs con `CachePages: 8192` (32 MB). Si el fichero es mucho más
+  grande, casi no se nota.
 
 Para repetirlo: `GOISAM_VOLUME=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .`
 

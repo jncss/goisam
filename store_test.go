@@ -856,3 +856,46 @@ func BenchmarkStoreGet(b *testing.B) {
 		return nil
 	}))
 }
+
+// A Store remembers where its fields are in the table: it has to notice when
+// they change places, also within a transaction that is then undone.
+func TestStoreFieldsMove(t *testing.T) {
+	type rec struct {
+		ID int    `goisam:"id,key"`
+		B  string `goisam:"b"`
+	}
+	db := emptyDB(t)
+	must(t, db.Update(func(tx *Tx) error {
+		_, err := tx.CreateTable(Def{Name: "t", Key: []KeyField{{Name: "id"}}, Fields: []Field{
+			{Name: "id", Kind: Int64}, {Name: "a", Kind: String, Nullable: true}, {Name: "b", Kind: String},
+		}})
+		return err
+	}))
+	s := store[rec](t, db, "t")
+	must(t, s.Insert(&rec{1, "one"}))
+	check := func(s *Store[rec]) {
+		t.Helper()
+		if r, err := s.Get(1); err != nil || r.B != "one" {
+			t.Fatal(r, err)
+		}
+	}
+	check(s)
+	drop := func(tx *Tx) error {
+		tb, err := tx.Table("t")
+		must(t, err)
+		must(t, tb.DropField("a")) // b goes from third to second
+		check(s.With(tx))
+		return nil
+	}
+	undone := errors.New("undone")
+	if err := db.Update(func(tx *Tx) error { drop(tx); return undone }); !errors.Is(err, undone) {
+		t.Fatal(err)
+	}
+	check(s)
+	must(t, db.Update(drop))
+	check(s)
+	must(t, s.Insert(&rec{2, "two"}))
+	if r, err := s.Get(2); err != nil || r.B != "two" {
+		t.Fatal(r, err)
+	}
+}

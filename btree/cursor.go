@@ -143,8 +143,8 @@ func (c *Cursor) try(f func() error) (err error) {
 }
 
 func (c *Cursor) seekGE(key []byte) (exact bool, err error) {
-	c.path = c.path[:0]
 	if c.t.root == 0 {
+		c.path = c.path[:0]
 		return false, nil
 	}
 	path, exact, err := c.t.find(c.path, key)
@@ -161,8 +161,8 @@ func (c *Cursor) seekGE(key []byte) (exact bool, err error) {
 }
 
 func (c *Cursor) seekLT(key []byte) error {
-	c.path = c.path[:0]
 	if c.t.root == 0 {
+		c.path = c.path[:0]
 		return nil
 	}
 	path, _, err := c.t.find(c.path, key)

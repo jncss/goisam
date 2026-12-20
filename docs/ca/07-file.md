@@ -227,8 +227,10 @@ no hi cap, s'hi ha de sumar l'accés al disc.
 - Poseu els índexs des del principi, si ja sabeu que els voldreu.
 - El fitxer no s'encongeix mai: l'espai esborrat es reutilitza. Amb molt d'espai
   lliure, cada commit és més lent; `goisam compact` ho arregla.
-- Apujar `CachePages` gairebé no hi ajuda, perquè el sistema operatiu ja guarda el
-  fitxer en memòria.
+- Apujar `CachePages` ajuda si hi caben les dades que més fas servir: llegir una pàgina de la
+  memòria del sistema operatiu costa prop d'1 µs. Amb un fitxer de 33 MB, buscar les 10 factures
+  d'un client passa de 22 µs a 10 µs amb `CachePages: 8192` (32 MB). Si el fitxer és molt més
+  gran, gairebé no es nota.
 
 Per repetir-ho: `GOISAM_VOLUME=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .`
 

@@ -39,6 +39,7 @@ type Cursor struct {
 	tree *btree.Tree
 	spec keyenc.Spec
 	c    *btree.Cursor
+	recs *btree.Cursor // in an index, to look up the records; nil until needed
 	err  error
 }
 
@@ -192,12 +193,21 @@ func (c *Cursor) Row() ([]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		var ok bool
-		if rec, ok, err = c.t.primary.Get(c.c.Key()[n:]); err != nil {
+		// A cursor remembers the pages of the previous search: usually they share all
+		// but the last one.
+		if c.recs == nil {
+			c.recs = c.t.primary.Cursor()
+		}
+		pk := c.c.Key()[n:]
+		ok := c.recs.Seek(pk) && bytes.Equal(c.recs.Key(), pk)
+		if err := c.recs.Err(); err != nil {
 			return nil, err
 		}
 		if !ok {
 			return nil, fmt.Errorf("%w: index %q points to a record that does not exist", ErrCorrupt, c.ix.name)
+		}
+		if rec, err = c.recs.Value(); err != nil {
+			return nil, err
 		}
 	}
 	return c.t.decode(rec)

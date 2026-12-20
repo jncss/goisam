@@ -20,28 +20,28 @@ reading them all, and operations in the rest. Except the size, more is better. W
 
 | Operation | goisam | bbolt | SQLite (C) | SQLite (Go) |
 |---|---:|---:|---:|---:|
-| Insert, 1 per commit | 140 | 380 | 290 | 290 |
-| Insert, 100 per commit | 12,000 | 24,000 | 23,000 | 24,000 |
-| Insert, 10,000 per commit | 270,000 | 290,000 | 290,000 | 240,000 |
-| Get by key, at random | 370,000 | 1,300,000 | 230,000 | 200,000 |
-| The same, 8 goroutines | 760,000 | 1,600,000 | 960,000 | 700,000 |
-| The 10 of a client, with the index | 45,000 | 260,000 | 52,000 | 86,000 |
-| Read all the records | 3,500,000 | 33,000,000 | 2,200,000 | 4,200,000 |
-| Modify one, with its commit | 130 | 170 | 280 | 270 |
+| Insert, 1 per commit | 360 | 360 | 720 | 700 |
+| Insert, 100 per commit | 25,000 | 25,000 | 52,000 | 51,000 |
+| Insert, 10,000 per commit | 340,000 | 310,000 | 350,000 | 280,000 |
+| Get by key, at random | 380,000 | 1,300,000 | 230,000 | 200,000 |
+| The same, 8 goroutines | 1,300,000 | 1,800,000 | 910,000 | 670,000 |
+| The 10 of a client, with the index | 46,000 | 260,000 | 52,000 | 87,000 |
+| Read all the records | 4,000,000 | 34,000,000 | 2,300,000 | 4,200,000 |
+| Modify one, with its commit | 310 | 350 | 710 | 700 |
 | Size of the file | 33 MB | 71 MB | 20 MB | 20 MB |
 
 With 2 million, in a single round:
 
 | Operation | goisam | bbolt | SQLite (C) | SQLite (Go) |
 |---|---:|---:|---:|---:|
-| Insert, 1 per commit | 130 | 370 | 270 | 190 |
-| Insert, 100 per commit | 15,000 | 24,000 | 20,000 | 16,000 |
-| Insert, 10,000 per commit | 67,000 | 60,000 | 56,000 | 55,000 |
-| Get by key, at random | 260,000 | 860,000 | 210,000 | 180,000 |
-| The same, 8 goroutines | 400,000 | 1,300,000 | 810,000 | 570,000 |
-| The 10 of a client, with the index | 31,000 | 130,000 | 42,000 | 42,000 |
-| Read all the records | 3,300,000 | 28,000,000 | 2,100,000 | 3,900,000 |
-| Modify one, with its commit | 130 | 140 | 170 | 200 |
+| Insert, 1 per commit | 190 | 130 | 260 | 300 |
+| Insert, 100 per commit | 15,000 | 11,000 | 22,000 | 23,000 |
+| Insert, 10,000 per commit | 66,000 | 60,000 | 57,000 | 56,000 |
+| Get by key, at random | 270,000 | 830,000 | 210,000 | 180,000 |
+| The same, 8 goroutines | 880,000 | 1,500,000 | 920,000 | 610,000 |
+| The 10 of a client, with the index | 31,000 | 130,000 | 42,000 | 40,000 |
+| Read all the records | 3,900,000 | 28,000,000 | 2,200,000 | 3,800,000 |
+| Modify one, with its commit | 100 | 87 | 260 | 280 |
 | Size of the file | 290 MB | 490 MB | 170 MB | 170 MB |
 
 The figures of the commits depend above all on the disk, and they change a lot from one run to another:

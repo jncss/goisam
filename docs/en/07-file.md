@@ -221,8 +221,10 @@ the disk access has to be added.
 - Add the indexes from the start, if you already know that you will want them.
 - The file never shrinks: deleted space is reused. With a lot of free space, each commit is
   slower; `goisam compact` fixes it.
-- Raising `CachePages` hardly helps, because the operating system already keeps the file in
-  memory.
+- Raising `CachePages` helps if the data that you use most fits there: reading a page from the
+  memory of the operating system costs about 1 µs. With a 33 MB file, finding the 10 invoices of
+  a client goes from 22 µs to 10 µs with `CachePages: 8192` (32 MB). If the file is much larger,
+  it is hardly noticed.
 
 To repeat it: `GOISAM_VOLUME=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .`
 

@@ -169,10 +169,28 @@ func interiorCell(key []byte, child pager.PageID) []byte {
 // lowerBound returns the first index with a key >= key, and whether it is
 // equal.
 func (n node) lowerBound(key []byte) (int, bool) {
+	// Searches spend most of their time here. It is n.key(mid), but looking only
+	// at the key of the cell: whoever uses the rest checks it.
+	hdr, slotsEnd := interiorCellHeader, n.slotsEnd()
+	if n.isLeaf() {
+		hdr = leafCellHeader
+	}
 	lo, hi := 0, n.count()
 	for lo < hi {
 		mid := int(uint(lo+hi) >> 1)
-		switch c := bytes.Compare(n.key(mid), key); {
+		start := n.cellOffset(mid) + hdr
+		if start < slotsEnd+hdr || start > len(n) {
+			corrupt("cell %d is outside the page", mid)
+		}
+		klen := start - 2 // in an interior cell, the length is just before the key
+		if hdr == leafCellHeader {
+			klen = start - leafCellHeader
+		}
+		end := start + int(le.Uint16(n[klen:]))
+		if end > len(n) {
+			corrupt("cell %d is outside the page", mid)
+		}
+		switch c := bytes.Compare(n[start:end], key); {
 		case c == 0:
 			return mid, true
 		case c < 0:

@@ -124,9 +124,14 @@ func (s *Store[T]) run(own func(func(*Tx) error) error, f func(t *Table) error) 
 }
 
 // columns tells which field of T each field of the table is; -1 if there is
-// none.
+// none. It must not be modified.
 func (m *model) columns(t *Table) ([]int, error) {
 	names := t.Columns()
+	// It is needed for each record. The list is the same one, not only equal, for
+	// as long as the schema does not change.
+	if c := m.last.Load(); c != nil && len(c.names) == len(names) && &c.names[0] == &names[0] {
+		return c.cols, nil
+	}
 	cols, found := make([]int, len(names)), 0
 	for i, name := range names {
 		if p, ok := m.byName[name]; ok {
@@ -139,6 +144,7 @@ func (m *model) columns(t *Table) ([]int, error) {
 	if found != len(m.fields) {
 		return nil, fmt.Errorf("%w: table %q lacks fields of %v", ErrSchema, m.def.Name, m.typ)
 	}
+	m.last.Store(&columnMap{names, cols})
 	return cols, nil
 }
 

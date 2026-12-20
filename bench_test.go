@@ -68,3 +68,30 @@ func BenchmarkDiskScan(b *testing.B) {
 	}
 	b.ReportMetric(float64(b.N)*200000/b.Elapsed().Seconds(), "rec/s")
 }
+
+// Ten records that are in different pages.
+func BenchmarkDiskIndex(b *testing.B) {
+	s := benchStore(b, 200000)
+	find := func() error {
+		l, err := s.By("city").Eq(fmt.Sprintf("City %d", rand.Intn(500))).Limit(10).Slice()
+		if err == nil && len(l) != 10 {
+			err = fmt.Errorf("there are %d", len(l))
+		}
+		return err
+	}
+	b.Run("1_goroutine", func(b *testing.B) {
+		for range b.N {
+			must(b, find())
+		}
+	})
+	b.Run("parallel", func(b *testing.B) {
+		b.RunParallel(func(pb *testing.PB) {
+			for pb.Next() {
+				if err := find(); err != nil {
+					b.Error(err)
+					return
+				}
+			}
+		})
+	})
+}

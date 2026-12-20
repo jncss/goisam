@@ -32,3 +32,29 @@ func TestCacheDisabled(t *testing.T) {
 		t.Fatal("with capacity 0 nothing must be kept")
 	}
 }
+
+func TestCacheShards(t *testing.T) {
+	for _, c := range []struct{ cap, shards int }{{0, 1}, {1, 1}, {127, 1}, {128, 2}, {1000, 8}, {DefaultCachePages, 16}, {100_003, 16}} {
+		k := newCache(c.cap)
+		if len(k.shards) != c.shards {
+			t.Errorf("%d pages: %d shards, want %d", c.cap, len(k.shards), c.shards)
+		}
+		// Consecutive pages fill it completely, and it never goes over.
+		for id := range PageID(2*c.cap + 100) {
+			k.put(id, []byte{byte(id)})
+		}
+		if k.len() != c.cap {
+			t.Errorf("%d pages: it has %d", c.cap, k.len())
+		}
+		for id := PageID(c.cap + 100); id < PageID(2*c.cap+100); id++ {
+			if b, ok := k.get(id); ok && b[0] != byte(id) {
+				t.Fatalf("%d pages: wrong page %d", c.cap, id)
+			} else if !ok && c.cap%c.shards == 0 {
+				t.Fatalf("%d pages: %d is missing", c.cap, id)
+			}
+		}
+		if k.clear(); k.len() != 0 {
+			t.Errorf("%d pages: clear leaves %d", c.cap, k.len())
+		}
+	}
+}

@@ -57,6 +57,7 @@ Pending: shared mode on Windows and macOS.
 
 - Pages **0 and 1 are meta pages**; ID 0 means “no page”. They are never returned to the layer above.
 - COW pattern: `Alloc()` → write → `SetRoot(new)` → `Free(old)` → `Commit()`.
+- The page cache is divided into up to 16 shards, each with its lock and its own LRU ([pager/cache.go](pager/cache.go)): with a single lock, 8 goroutines only read twice as fast as one.
 - `ReadTx.Read` returns an **immutable** `[]byte` shared with the cache: do not modify it.
 - The buffers of `WriteTx.Alloc` can be modified until `Commit` or `Spill`; after that they are immutable.
 - `WriteTx.Spill` writes the modified pages to the file if there are more than `Options.TxPages` (64 MB), so that a large transaction does not fill the memory. From then on they are treated like committed ones (`IsDirty` is false: they are copied), but when freed they are reused right away. The B+tree calls it at the start of `Put` and `Delete`, and **only there**: in the middle of a modification there are half-written buffers. Before writing, the same guarantee as at the commit is needed (`durable`). If it fails, the transaction cannot be committed.
@@ -95,6 +96,7 @@ The design is in the comment of [pager/shared.go](pager/shared.go). What must no
 - A range `[lo, hi)` is walked forward with `Seek(lo)` and backwards with `SeekLT(hi)` (or `Last` if `PrefixEnd` returned nil).
 - Nodes that are not very full (< 1/4) are only merged if they fit together with a sibling; otherwise they are left like that on purpose.
 - A page with an impossible structure gives `btree.ErrCorrupt`, never a panic.
+- In a `View` tree, a cursor does not read again the pages that a search shares with its previous position (`Tree.find`). `table.Cursor.Row` takes advantage of it to look up the records of an index.
 - `Cursor.Value()` returns `([]byte, error)` and reads the overflow at that moment, on each call: walking only keys does not load the large values.
 - Overflow chains are immutable: changing a large value rewrites all of it.
 
