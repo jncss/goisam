@@ -201,7 +201,7 @@ una sola transacció. Si alguna cosa falla, la taula queda com estava.
 | Afegir, canviar o treure un índex | Es crea, es refà o s'esborra |
 | Fer `unique` un camp amb repetits | `ErrDuplicate`: primer cal arreglar les dades |
 | Afegir, canviar o treure un `ref` | Es comprova que tots els registres el compleixin; si no, `ErrNoRef` |
-| Treure un camp | Les dades **es conserven** a la taula, i tornen si el torneu a posar |
+| Treure un camp | Les dades **es conserven** a la taula, i tornen si el torneu a posar. Si era `unique` o `ref`, [feu-ho en dos passos](#treure-un-camp-unique-o-ref) |
 | Canviar el nom al tag | Amb [`was`](#canviar-el-nom-dun-camp), les dades es conserven. Sense, és com treure'n un i afegir-ne un altre: el nou surt buit |
 | Canviar el tipus, si és punter, la clau primària o `serial` | `ErrSchema` |
 
@@ -232,6 +232,15 @@ o `ref`.
   hi ajuda: copieu els valors com a l'apartat següent.
 - Actualitzeu alhora tots els programes que facin servir el fitxer. Un d'antic no trobaria el
   camp, o el tornaria a crear, buit.
+
+### Treure un camp unique o ref
+
+Com que la taula conserva el camp, també en conserva les condicions: els registres nous hi
+tindrien tots el mateix valor buit, i el segon donaria `ErrDuplicate`; o `ErrNoRef`, amb un
+`ref`. Primer traieu-ne només l'opció i obriu la taula una vegada. Després ja podeu treure el camp.
+
+Si ja l'heu tret, torneu-lo a posar sense l'opció, obriu la taula i traieu-lo un altre cop. Amb
+un punter no hi ha cap problema: el valor és `nil`.
 
 ### Passar dades a un camp nou
 

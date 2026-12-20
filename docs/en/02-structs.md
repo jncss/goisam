@@ -201,7 +201,7 @@ in a single transaction. If anything fails, the table stays as it was.
 | Adding, changing or removing an index | It is created, rebuilt or dropped |
 | Making `unique` a field with repeated values | `ErrDuplicate`: the data has to be fixed first |
 | Adding, changing or removing a `ref` | All the records are checked; if any does not comply, `ErrNoRef` |
-| Removing a field | The data **is kept** in the table, and comes back if you add the field again |
+| Removing a field | The data **is kept** in the table, and comes back if you add the field again. If it was `unique` or `ref`, [do it in two steps](#removing-a-unique-or-ref-field) |
 | Changing the name in the tag | With [`was`](#renaming-a-field), the data is kept. Without it, it is like removing one and adding another: the new one is empty |
 | Changing the type, whether it is a pointer, the primary key or `serial` | `ErrSchema` |
 
@@ -232,6 +232,15 @@ large the table is, and it also works for the primary key and for fields with `s
   is empty. `was` no longer helps: copy the values as in the next section.
 - Update all the programs that use the file at the same time. An old one would not find the
   field, or would create it again, empty.
+
+### Removing a unique or ref field
+
+As the table keeps the field, it also keeps its conditions: the new records would all have the
+same empty value there, and the second one would give `ErrDuplicate`; or `ErrNoRef`, with a
+`ref`. First remove only the option and open the table once. Then you can remove the field.
+
+If you have already removed it, put it back without the option, open the table and remove it
+again. With a pointer it is not a problem: the value is `nil`.
 
 ### Moving data to a new field
 

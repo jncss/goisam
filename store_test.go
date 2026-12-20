@@ -644,6 +644,92 @@ func TestStoreRename(t *testing.T) {
 	}
 }
 
+// An older program opens the table after the renaming, and then the new one has
+// to be able to go on.
+func TestStoreRenameAndOldProgram(t *testing.T) {
+	type other struct {
+		ID int `goisam:"id,key"`
+	}
+	type v1 struct {
+		ID    int    `goisam:"id,key,serial"`
+		Mail  string `goisam:"mail,unique,index=both:1"`
+		Other *int   `goisam:"other,index=both:2,index,ref=others"`
+	}
+	type v2 struct {
+		ID    int    `goisam:"id,key,serial"`
+		Email string `goisam:"email,unique,index=both:1,was=mail"`
+		Link  *int   `goisam:"link,index=both:2,index,ref=others,was=other"`
+	}
+	db := emptyDB(t)
+	must(t, store[other](t, db, "others").Insert(&other{1}))
+	must(t, store[v1](t, db, "t").Insert(&v1{Mail: "a", Other: ptr(1)}))
+	store[v2](t, db, "t")
+	old := store[v1](t, db, "t")
+	must(t, old.Modify(func(r *v1) { r.Mail = "old" }, 1))
+
+	s := store[v2](t, db, "t")
+	must(t, s.Insert(&v2{Email: "b", Link: ptr(1)}, &v2{Email: "c"}))
+	wantErr(t, s.Insert(&v2{Email: "a"}), ErrDuplicate)
+	if r := must2(s.By("both").Eq("a", 1).First()); r.ID != 1 {
+		t.Fatal(r)
+	}
+	// What the old one wrote is still there.
+	type both struct {
+		ID   int    `goisam:"id,key,serial"`
+		Mail string `goisam:"mail"`
+	}
+	if r := must2(store[both](t, db, "t").Get(1)); r.Mail != "old" {
+		t.Fatal(r)
+	}
+}
+
+// Without a field that is unique or ref it is only possible to insert what does
+// not repeat its zero value: the error has to tell why.
+func TestStoreInsertWithoutField(t *testing.T) {
+	type v1 struct {
+		ID   int    `goisam:"id,key,serial"`
+		Code string `goisam:"code,unique"`
+		Boss int    `goisam:"boss"`
+	}
+	type ref struct {
+		ID   int    `goisam:"id,key,serial"`
+		Code string `goisam:"code"`
+		Boss int    `goisam:"boss,index,ref=t"`
+	}
+	type short struct {
+		ID int `goisam:"id,key,serial"`
+	}
+	db := emptyDB(t)
+	store[v1](t, db, "t")
+	s := store[short](t, db, "t")
+	must(t, s.Insert(&short{}))
+	hint := func(err error, is error, field string) {
+		t.Helper()
+		wantErr(t, err, is)
+		if !strings.Contains(err.Error(), fmt.Sprintf("does not have field %q", field)) {
+			t.Error(err)
+		}
+	}
+	hint(s.Insert(&short{}), ErrDuplicate, "code")
+	hint(s.Insert(&short{ID: 9}), ErrDuplicate, "code")
+	if err := s.Insert(&short{ID: 1}); !errors.Is(err, ErrDuplicate) || strings.Contains(err.Error(), "does not have") {
+		t.Error(err)
+	}
+	store[ref](t, db, "r")
+	hint(store[short](t, db, "r").Insert(&short{}), ErrNoRef, "boss")
+
+	// The remedy that the error gives.
+	type fixed struct {
+		ID   int    `goisam:"id,key,serial"`
+		Code string `goisam:"code"`
+		Boss int    `goisam:"boss"`
+	}
+	for _, name := range []string{"t", "r"} {
+		store[fixed](t, db, name)
+		must(t, store[short](t, db, name).Insert(&short{}, &short{}))
+	}
+}
+
 func TestStoreIndexRedefined(t *testing.T) {
 	type v1 struct {
 		K int `goisam:",key"`

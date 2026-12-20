@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 )
 
 type paged struct {
@@ -115,6 +116,26 @@ func TestAfterRecord(t *testing.T) {
 			}
 		}
 		must(t, s.Delete(r.A, r.K))
+	}
+}
+
+// The record may have been inserted just now, with times that the table does
+// not store whole.
+func TestAfterRecordNotRead(t *testing.T) {
+	type event struct {
+		ID int       `goisam:"id,key,serial"`
+		At time.Time `goisam:"at,index"`
+	}
+	s := store[event](t, emptyDB(t), "t")
+	at := time.Date(2026, 1, 1, 0, 0, 0, 1999, time.UTC)
+	a, b, c := event{At: at}, event{At: at}, event{At: at}
+	must(t, s.Insert(&a, &b, &c))
+	asc := func(x, y *event) int { return x.At.Compare(y.At) }
+	desc := func(x, y *event) int { return y.At.Compare(x.At) }
+	for i, q := range []Query[event]{s.By("at"), s.OrderBy(asc), s.OrderBy(desc)} {
+		if l := must2(q.AfterRecord(&b).Slice()); len(l) != 1 || l[0].ID != 3 {
+			t.Error(i, l)
+		}
 	}
 }
 

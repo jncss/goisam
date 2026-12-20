@@ -201,7 +201,7 @@ adapta, en una sola transacción. Si algo falla, la tabla queda como estaba.
 | Añadir, cambiar o quitar un índice | Se crea, se rehace o se borra |
 | Hacer `unique` un campo con repetidos | `ErrDuplicate`: primero hay que arreglar los datos |
 | Añadir, cambiar o quitar un `ref` | Se comprueba que todos los registros lo cumplan; si no, `ErrNoRef` |
-| Quitar un campo | Los datos **se conservan** en la tabla, y vuelven si lo pones otra vez |
+| Quitar un campo | Los datos **se conservan** en la tabla, y vuelven si lo pones otra vez. Si era `unique` o `ref`, [hazlo en dos pasos](#quitar-un-campo-unique-o-ref) |
 | Cambiar el nombre en el tag | Con [`was`](#cambiar-el-nombre-de-un-campo), los datos se conservan. Sin él, es como quitar uno y añadir otro: el nuevo sale vacío |
 | Cambiar el tipo, si es puntero, la clave primaria o `serial` | `ErrSchema` |
 
@@ -232,6 +232,15 @@ que sea la tabla, y también sirve para la clave primaria y para los campos con 
   no ayuda: copia los valores como en el apartado siguiente.
 - Actualiza a la vez todos los programas que usen el fichero. Uno antiguo no encontraría el
   campo, o lo volvería a crear, vacío.
+
+### Quitar un campo unique o ref
+
+Como la tabla conserva el campo, también conserva sus condiciones: los registros nuevos
+tendrían todos en él el mismo valor vacío, y el segundo daría `ErrDuplicate`; o `ErrNoRef`, con un
+`ref`. Primero quita solo la opción y abre la tabla una vez. Después ya puedes quitar el campo.
+
+Si ya lo has quitado, ponlo otra vez sin la opción, abre la tabla y vuelve a quitarlo. Con un
+puntero no hay ningún problema: el valor es `nil`.
 
 ### Pasar datos a un campo nuevo
 

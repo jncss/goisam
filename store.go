@@ -207,7 +207,7 @@ func (m *model) insert(t *Table, v reflect.Value) error {
 	}
 	field, auto := m.serialField(v)
 	if !auto {
-		return t.Insert(row...)
+		return m.explainUnknown(t.Insert(row...))
 	}
 	for i, name := range t.Columns() {
 		if name == m.fields[m.serial].name {
@@ -216,10 +216,25 @@ func (m *model) insert(t *Table, v reflect.Value) error {
 	}
 	id, err := t.InsertSerial(row...)
 	if err != nil {
-		return err
+		return m.explainUnknown(err)
 	}
 	field.SetInt(id)
 	return nil
+}
+
+// explainUnknown adds to the error of an insertion that the culprit is a field
+// that T does not have, which is otherwise hard to guess.
+func (m *model) explainUnknown(err error) error {
+	var c *ConflictError
+	if errors.As(err, &c) && c.Table == m.def.Name {
+		for _, name := range c.Fields {
+			if _, ok := m.byName[name]; !ok {
+				return fmt.Errorf("%w (%v does not have field %q, which is still unique or ref in the table: "+
+					"open it once with the field but without that option)", err, m.typ, name)
+			}
+		}
+	}
+	return err
 }
 
 func zeroValue(k Kind) any {
@@ -259,6 +274,24 @@ func (m *model) entry(index string, v reflect.Value) ([]any, error) {
 		}
 	}
 	return vals, nil
+}
+
+// stored returns a pointer to a copy of v as it would be read from the table:
+// for example, with the times in microseconds. Otherwise, comparing it with
+// records that have been read could give another order.
+func (m *model) stored(v reflect.Value) (reflect.Value, error) {
+	out := reflect.New(m.typ)
+	for i := range m.fields {
+		f := &m.fields[i]
+		x, err := f.encode(v.FieldByIndex(f.path))
+		if err != nil {
+			return out, err
+		}
+		if err := f.decode(out.Elem().FieldByIndex(f.path), x); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
 }
 
 // key returns the primary key of v.
@@ -678,9 +711,14 @@ func (q Query[T]) follows() (func(rec *T, c *Cursor) (bool, error), error) {
 	if q.after == nil || len(q.order) == 0 {
 		return func(*T, *Cursor) (bool, error) { return true, nil }, nil
 	}
-	entry, err := q.s.m.entry(q.index, reflect.ValueOf(q.after).Elem())
+	after, err := q.s.m.stored(reflect.ValueOf(q.after).Elem())
+	if err != nil {
+		return nil, err
+	}
+	last := after.Interface().(*T)
+	entry, err := q.s.m.entry(q.index, after.Elem())
 	return func(rec *T, c *Cursor) (bool, error) {
-		if d := q.compare(rec, q.after); d != 0 {
+		if d := q.compare(rec, last); d != 0 {
 			return d > 0, nil
 		}
 		d, err := c.Compare(entry...) // ties follow the order of the walk

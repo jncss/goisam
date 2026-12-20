@@ -16,11 +16,12 @@ const tagName = "goisam"
 
 // model is what has been understood from a struct and its tags.
 type model struct {
-	typ    reflect.Type
-	fields []modelField
-	byName map[string]int
-	serial int // position in fields, or -1
-	def    Def
+	typ      reflect.Type
+	fields   []modelField
+	byName   map[string]int
+	previous map[string]bool // the names in was
+	serial   int             // position in fields, or -1
+	def      Def
 }
 
 type modelField struct {
@@ -43,7 +44,7 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 	if typ.Kind() != reflect.Struct || typ == timeType {
 		return nil, fmt.Errorf("%w: %v is not a struct", ErrSchema, typ)
 	}
-	m := &model{typ: typ, byName: map[string]int{}, serial: -1, def: Def{Name: table}}
+	m := &model{typ: typ, byName: map[string]int{}, previous: map[string]bool{}, serial: -1, def: Def{Name: table}}
 	var key []keyPart
 	type indexParts struct {
 		Index
@@ -158,16 +159,15 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 	if err := walk(typ, nil); err != nil {
 		return nil, err
 	}
-	previous := map[string]string{}
 	for _, f := range m.fields {
 		for _, old := range f.was {
 			if _, ok := m.byName[old]; ok {
 				return nil, fmt.Errorf("%w: %v: was=%s in field %q: there is still a field with that name", ErrSchema, typ, old, f.name)
 			}
-			if other, ok := previous[old]; ok {
-				return nil, fmt.Errorf("%w: %v: was=%s is in both %q and %q", ErrSchema, typ, old, other, f.name)
+			if m.previous[old] {
+				return nil, fmt.Errorf("%w: %v: was=%s is there twice", ErrSchema, typ, old)
 			}
-			previous[old] = f.name
+			m.previous[old] = true
 		}
 	}
 	if len(key) == 0 {
@@ -583,10 +583,24 @@ func (m *model) syncTable(tx *Tx) error {
 			have.Fields[at].Ref = ""
 		}
 	}
+	// If a previous name is still there, an older program has created the field
+	// again. Its data is kept, but without ref or indexes: as this struct always
+	// leaves it empty, a unique index would not let it insert anything.
+	for i, h := range have.Fields {
+		if m.previous[h.Name] && h.Ref != "" {
+			if err := t.DropRef(h.Name); err != nil {
+				return err
+			}
+			have.Fields[i].Ref = ""
+		}
+	}
 	// Extra indexes are dropped, unless they are on fields that this struct does
 	// not know.
 	for _, h := range have.Indexes {
-		known := !slices.ContainsFunc(h.Fields, func(k KeyField) bool { _, ok := m.byName[k.Name]; return !ok })
+		known := !slices.ContainsFunc(h.Fields, func(k KeyField) bool {
+			_, ok := m.byName[k.Name]
+			return !ok && !m.previous[k.Name]
+		})
 		same := slices.ContainsFunc(m.def.Indexes, func(ix Index) bool { return equalIndex(ix, h) })
 		replaced := slices.ContainsFunc(m.def.Indexes, func(ix Index) bool { return ix.Name == h.Name })
 		if !same && (known || replaced) {
