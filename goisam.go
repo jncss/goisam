@@ -137,8 +137,11 @@ type Options struct {
 	// 65536 (4096 by default). It limits the size of keys: a key, or an index entry
 	// including the primary key, cannot be longer than a quarter of a page or 1024
 	// bytes.
-	PageSize   int
-	CachePages int // pages in memory (0 = 2048, negative = none)
+	PageSize int
+
+	// CachePages is how many pages are kept in memory for reading (0 = as many as
+	// make 32 MB, negative = none).
+	CachePages int
 
 	// TxPages is how many modified pages an Update keeps in memory: when it has
 	// more, it writes them to the file as it goes, and they are not seen until it

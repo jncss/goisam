@@ -34,7 +34,7 @@ db, err := goisam.Open("data.db", &goisam.Options{
 | `MustExist` | `false` | Da error si el fichero no existe, en lugar de crearlo |
 | `Shared` | `false` | Permite que otros procesos lo abran a la vez |
 | `BusyTimeout` | 30 s | Cuánto espera un `Update` a que acabe otro (negativo = sin límite) |
-| `CachePages` | 2048 | Páginas que se guardan en memoria: con páginas de 4 kB, 8 MB |
+| `CachePages` | 32 MB | Páginas que se guardan en memoria para leer. Se pone en páginas: con las de 4 kB, 8192 |
 | `TxPages` | 64 MB | Páginas modificadas que un `Update` tiene en memoria antes de irlas escribiendo |
 | `FileMode` | `0600` | Permisos al crearlo |
 | `PageSize` | 4096 | Tamaño de página al crearlo. Casi nunca hay que tocarlo |
@@ -181,8 +181,8 @@ escrituras**:
 | Insertar, 1 por commit | 370 |
 | Insertar, 100 por commit | 30.000 |
 | Insertar, 200.000 en un commit | 440.000 |
-| `Get` aleatorio | 500.000 |
-| Recorrer toda la tabla | 2.800.000 |
+| `Get` aleatorio | 780.000 |
+| Recorrer toda la tabla | 3.900.000 |
 
 Medido con un SSD NVMe, registros pequeños y un índice. Para repetirlo en tu disco:
 `TMPDIR=$HOME go test -run xxx -bench Disk .`
@@ -204,33 +204,33 @@ registros por commit:
 | | 5 millones de registros | 25 millones |
 |---|---|---|
 | Tamaño del fichero | 0,4 GB | 2 GB |
-| Insertar, por registro, al final | 8 µs | 16 µs |
-| `Get` aleatorio | 9 µs | 15 µs |
-| Encontrar las 10 facturas de un cliente | 26 µs | 33 µs |
-| Cambiar un registro, con su commit | 5 ms | 10 ms |
-| Añadir un índice a 4 y a 20 millones de líneas | 3 s | 17 s |
-| `Check` | 9 s | 65 s |
-| `CopyTo` | 4 s | 19 s |
+| Insertar, por registro, al final | 8 µs | 12 µs |
+| `Get` aleatorio | 2 µs | 4 µs |
+| Encontrar las 10 facturas de un cliente | 13 µs | 24 µs |
+| Cambiar un registro, con su commit | 12 ms | 11 ms |
+| Añadir un índice a 4 y a 20 millones de líneas | 3 s | 16 s |
+| `Check` | 12 s | 94 s |
+| `CopyTo` | 4 s | 24 s |
 
-Estas lecturas salen sobre todo de la memoria del sistema operativo. Si el fichero
-no cabe en ella, hay que sumar el acceso al disco.
+Estas lecturas salen de la memoria del sistema operativo. La primera vez, o si el fichero
+no cabe en ella, hay que sumar el acceso al disco: con 25 millones, un `Get` tardaba 24 µs.
 
 - **La memoria no depende del fichero.** Con 25 millones de registros, el programa usa
-  unos 50 MB. Un `Update` muy grande no llena más: cuando ha modificado
+  entre 50 y 90 MB. Un `Update` muy grande no llena más: cuando ha modificado
   `TxPages` páginas, las va escribiendo en el fichero, y no se ven hasta que se confirma.
-  Añadir un índice a 20 millones de registros necesitó 240 MB.
+  Añadir un índice a 20 millones de registros necesitó 270 MB.
 - **Los borrados muy grandes sí que la necesitan**, porque hay que saber todo lo que
-  tiene que caer antes de empezar: 500 MB para 2,5 millones de registros. Con menos
+  tiene que caer antes de empezar: 560 MB para 2,5 millones de registros. Con menos
   memoria, hazlo por trozos, por ejemplo con `From` y `To`. Es más lento, y si se
   corta a medias, los trozos hechos quedan borrados.
 - Si te sobra memoria, subir `TxPages` puede hacer más rápidos los `Update` muy grandes.
 - Pon los índices desde el principio, si ya sabes que los querrás.
 - El fichero no encoge nunca: el espacio borrado se reutiliza. Con mucho espacio
   libre, cada commit es más lento; `goisam compact` lo arregla.
-- Subir `CachePages` ayuda si caben ahí los datos que más usas: leer una página de la memoria
-  del sistema operativo cuesta cerca de 1 µs. Con un fichero de 33 MB, buscar las 10 facturas de
-  un cliente pasa de 22 µs a 10 µs con `CachePages: 8192` (32 MB). Si el fichero es mucho más
-  grande, casi no se nota.
+- `CachePages` ayuda si caben ahí los datos que más usas: leer una página de la memoria del
+  sistema operativo cuesta cerca de 1 µs. Con un fichero de 33 MB, buscar las 10 facturas de un
+  cliente tarda 22 µs con 8 MB y 10 µs con los 32 MB por defecto. Con un fichero de 2 GB no se
+  nota. Go puede llegar a ocupar cerca del doble de esa memoria; para gastar menos, bájala.
 
 Para repetirlo: `GOISAM_VOLUME=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .`
 

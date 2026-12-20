@@ -34,7 +34,7 @@ func TestCacheDisabled(t *testing.T) {
 }
 
 func TestCacheShards(t *testing.T) {
-	for _, c := range []struct{ cap, shards int }{{0, 1}, {1, 1}, {127, 1}, {128, 2}, {1000, 8}, {DefaultCachePages, 16}, {100_003, 16}} {
+	for _, c := range []struct{ cap, shards int }{{0, 1}, {1, 1}, {127, 1}, {128, 2}, {1000, 8}, {2048, 16}, {100_003, 16}} {
 		k := newCache(c.cap)
 		if len(k.shards) != c.shards {
 			t.Errorf("%d pages: %d shards, want %d", c.cap, len(k.shards), c.shards)

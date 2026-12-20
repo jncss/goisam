@@ -100,10 +100,17 @@ func TestCreateAfterInterruption(t *testing.T) {
 }
 
 func TestCreateKeepsOptions(t *testing.T) {
-	for _, c := range []struct{ pages, want int }{{0, DefaultCachePages}, {-1, 0}, {7, 7}} {
-		p := mustCreate(t, tmpPath(t), &Options{CachePages: c.pages})
-		if p.cache.cap != c.want {
-			t.Errorf("CachePages %d: %d, want %d", c.pages, p.cache.cap, c.want)
+	for _, c := range []struct{ size, pages, want int }{{0, 0, 8192}, {512, 0, 65536}, {65536, 0, 512}, {0, -1, 0}, {0, 7, 7}} {
+		path := tmpPath(t)
+		p := mustCreate(t, path, &Options{PageSize: c.size, CachePages: c.pages})
+		if err := p.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// When opening, the page size comes from the file.
+		for _, p := range []*Pager{p, mustOpen(t, path, &Options{CachePages: c.pages})} {
+			if p.cache.cap != c.want {
+				t.Errorf("%+v: %d pages", c, p.cache.cap)
+			}
 		}
 	}
 	path := tmpPath(t)

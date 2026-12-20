@@ -34,7 +34,7 @@ db, err := goisam.Open("data.db", &goisam.Options{
 | `MustExist` | `false` | Gives an error if the file does not exist, instead of creating it |
 | `Shared` | `false` | Lets other processes open it at the same time |
 | `BusyTimeout` | 30 s | How long an `Update` waits for another one to finish (negative = no limit) |
-| `CachePages` | 2048 | Pages kept in memory: with 4 kB pages, 8 MB |
+| `CachePages` | 32 MB | Pages kept in memory for reading. It is given in pages: with 4 kB ones, 8192 |
 | `TxPages` | 64 MB | Modified pages that an `Update` keeps in memory before it starts writing them |
 | `FileMode` | `0600` | Permissions when creating it |
 | `PageSize` | 4096 | Page size when creating it. It rarely needs to be touched |
@@ -177,8 +177,8 @@ else costs microseconds. Therefore, **group your writes**:
 | Insert, 1 per commit | 370 |
 | Insert, 100 per commit | 30,000 |
 | Insert, 200,000 in one commit | 440,000 |
-| Random `Get` | 500,000 |
-| Walk the whole table | 2,800,000 |
+| Random `Get` | 780,000 |
+| Walk the whole table | 3,900,000 |
 
 Measured with an NVMe SSD, small records and one index. To repeat it on your disk:
 `TMPDIR=$HOME go test -run xxx -bench Disk .`
@@ -199,32 +199,32 @@ commit:
 | | 5 million records | 25 million |
 |---|---|---|
 | File size | 0.4 GB | 2 GB |
-| Insert, per record, at the end | 8 µs | 16 µs |
-| Random `Get` | 9 µs | 15 µs |
-| Find the 10 invoices of a client | 26 µs | 33 µs |
-| Change a record, with its commit | 5 ms | 10 ms |
-| Add an index to 4 and to 20 million lines | 3 s | 17 s |
-| `Check` | 9 s | 65 s |
-| `CopyTo` | 4 s | 19 s |
+| Insert, per record, at the end | 8 µs | 12 µs |
+| Random `Get` | 2 µs | 4 µs |
+| Find the 10 invoices of a client | 13 µs | 24 µs |
+| Change a record, with its commit | 12 ms | 11 ms |
+| Add an index to 4 and to 20 million lines | 3 s | 16 s |
+| `Check` | 12 s | 94 s |
+| `CopyTo` | 4 s | 24 s |
 
-These reads come mostly from the memory of the operating system. If the file does not fit there,
-the disk access has to be added.
+These reads come from the memory of the operating system. The first time, or if the file does not
+fit there, the disk access has to be added: with 25 million, a `Get` took 24 µs.
 
-- **Memory does not depend on the file.** With 25 million records, the program uses about 50 MB.
+- **Memory does not depend on the file.** With 25 million records, the program uses between 50 and 90 MB.
   A very large `Update` does not use more: once it has modified `TxPages` pages, it writes them to
   the file as it goes, and they are not seen until it is committed. Adding an index to 20 million
-  records needed 240 MB.
+  records needed 270 MB.
 - **Very large deletions do need it**, because everything that must go has to be known before
-  starting: 500 MB for 2.5 million records. With less memory, do it in chunks, for example with
+  starting: 560 MB for 2.5 million records. With less memory, do it in chunks, for example with
   `From` and `To`. It is slower, and if it is cut halfway, the chunks already done stay deleted.
 - If you have memory to spare, raising `TxPages` can make very large `Update` calls faster.
 - Add the indexes from the start, if you already know that you will want them.
 - The file never shrinks: deleted space is reused. With a lot of free space, each commit is
   slower; `goisam compact` fixes it.
-- Raising `CachePages` helps if the data that you use most fits there: reading a page from the
-  memory of the operating system costs about 1 µs. With a 33 MB file, finding the 10 invoices of
-  a client goes from 22 µs to 10 µs with `CachePages: 8192` (32 MB). If the file is much larger,
-  it is hardly noticed.
+- `CachePages` helps if the data that you use most fits there: reading a page from the memory of
+  the operating system costs about 1 µs. With a 33 MB file, finding the 10 invoices of a client
+  takes 22 µs with 8 MB and 10 µs with the default 32 MB. With a 2 GB file, it is not noticed. Go
+  can take up to about twice that memory; to use less, lower it.
 
 To repeat it: `GOISAM_VOLUME=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .`
 

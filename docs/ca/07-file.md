@@ -34,7 +34,7 @@ db, err := goisam.Open("data.db", &goisam.Options{
 | `MustExist` | `false` | Dona error si el fitxer no existeix, en lloc de crear-lo |
 | `Shared` | `false` | Permet que altres processos l'obrin alhora |
 | `BusyTimeout` | 30 s | Quant espera un `Update` que n'acabi un altre (negatiu = sense límit) |
-| `CachePages` | 2048 | Pàgines que es guarden en memòria: amb pàgines de 4 kB, 8 MB |
+| `CachePages` | 32 MB | Pàgines que es guarden en memòria per llegir. Es posa en pàgines: amb les de 4 kB, 8192 |
 | `TxPages` | 64 MB | Pàgines modificades que un `Update` té en memòria abans d'anar-les escrivint |
 | `FileMode` | `0600` | Permisos en crear-lo |
 | `PageSize` | 4096 | Mida de pàgina en crear-lo. Rarament cal tocar-la |
@@ -181,8 +181,8 @@ escriptures**:
 | Inserir, 1 per commit | 370 |
 | Inserir, 100 per commit | 30.000 |
 | Inserir, 200.000 en un commit | 440.000 |
-| `Get` aleatori | 500.000 |
-| Recórrer tota la taula | 2.800.000 |
+| `Get` aleatori | 780.000 |
+| Recórrer tota la taula | 3.900.000 |
 
 Mesurat amb un SSD NVMe, registres petits i un índex. Per repetir-ho al vostre disc:
 `TMPDIR=$HOME go test -run xxx -bench Disk .`
@@ -204,33 +204,33 @@ registres per commit:
 | | 5 milions de registres | 25 milions |
 |---|---|---|
 | Mida del fitxer | 0,4 GB | 2 GB |
-| Inserir, per registre, al final | 8 µs | 16 µs |
-| `Get` aleatori | 9 µs | 15 µs |
-| Trobar les 10 factures d'un client | 26 µs | 33 µs |
-| Canviar un registre, amb el seu commit | 5 ms | 10 ms |
-| Afegir un índex a 4 i a 20 milions de línies | 3 s | 17 s |
-| `Check` | 9 s | 65 s |
-| `CopyTo` | 4 s | 19 s |
+| Inserir, per registre, al final | 8 µs | 12 µs |
+| `Get` aleatori | 2 µs | 4 µs |
+| Trobar les 10 factures d'un client | 13 µs | 24 µs |
+| Canviar un registre, amb el seu commit | 12 ms | 11 ms |
+| Afegir un índex a 4 i a 20 milions de línies | 3 s | 16 s |
+| `Check` | 12 s | 94 s |
+| `CopyTo` | 4 s | 24 s |
 
-Aquestes lectures surten sobretot de la memòria del sistema operatiu. Si el fitxer
-no hi cap, s'hi ha de sumar l'accés al disc.
+Aquestes lectures surten de la memòria del sistema operatiu. La primera vegada, o si el
+fitxer no hi cap, s'hi ha de sumar l'accés al disc: amb 25 milions, un `Get` trigava 24 µs.
 
 - **La memòria no depèn del fitxer.** Amb 25 milions de registres, el programa en fa
-  servir uns 50 MB. Un `Update` molt gran no n'omple més: quan ha modificat
+  servir entre 50 i 90 MB. Un `Update` molt gran no n'omple més: quan ha modificat
   `TxPages` pàgines, les va escrivint al fitxer, i no es veuen fins que es confirma.
-  Afegir un índex a 20 milions de registres va necessitar 240 MB.
+  Afegir un índex a 20 milions de registres va necessitar 270 MB.
 - **Els esborrats molt grans sí que en necessiten**, perquè s'ha de saber tot el que
-  ha de caure abans de començar: 500 MB per a 2,5 milions de registres. Amb menys
+  ha de caure abans de començar: 560 MB per a 2,5 milions de registres. Amb menys
   memòria, feu-ho per trossos, per exemple amb `From` i `To`. És més lent, i si es
   talla a mitges, els trossos fets queden esborrats.
 - Si us sobra memòria, apujar `TxPages` pot fer més ràpids els `Update` molt grans.
 - Poseu els índexs des del principi, si ja sabeu que els voldreu.
 - El fitxer no s'encongeix mai: l'espai esborrat es reutilitza. Amb molt d'espai
   lliure, cada commit és més lent; `goisam compact` ho arregla.
-- Apujar `CachePages` ajuda si hi caben les dades que més fas servir: llegir una pàgina de la
-  memòria del sistema operatiu costa prop d'1 µs. Amb un fitxer de 33 MB, buscar les 10 factures
-  d'un client passa de 22 µs a 10 µs amb `CachePages: 8192` (32 MB). Si el fitxer és molt més
-  gran, gairebé no es nota.
+- `CachePages` ajuda si hi caben les dades que més feu servir: llegir una pàgina de la memòria
+  del sistema operatiu costa prop d'1 µs. Amb un fitxer de 33 MB, buscar les 10 factures d'un
+  client triga 22 µs amb 8 MB i 10 µs amb els 32 MB per defecte. Amb un fitxer de 2 GB no es
+  nota. Go pot arribar a ocupar prop del doble d'aquesta memòria; per gastar-ne menys, abaixeu-la.
 
 Per repetir-ho: `GOISAM_VOLUME=100000 TMPDIR=$HOME go test -run Volume -v -timeout 2h .`
 

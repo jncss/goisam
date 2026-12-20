@@ -88,7 +88,7 @@ const (
 	DefaultPageSize   = 4096
 	MinPageSize       = 512
 	MaxPageSize       = 65536
-	DefaultCachePages = 2048
+	defaultCacheBytes = 32 << 20
 	defaultTxBytes    = 64 << 20
 
 	// PageHeader is the number of bytes at the start of each page reserved for the
@@ -122,7 +122,7 @@ var (
 // Options configures Create and Open.
 type Options struct {
 	PageSize   int         // only for Create; a power of 2 between 512 and 65536 (default 4096)
-	CachePages int         // pages in the cache (0 = default, <0 = no cache)
+	CachePages int         // pages in the cache (0 = as many as fit in 32 MB, <0 = no cache)
 	NoSync     bool        // do not fsync (only for tests and benchmarks: durability is lost)
 	FileMode   os.FileMode // only for Create (default 0600)
 
@@ -157,12 +157,6 @@ func (o *Options) resolve() Options {
 	}
 	if r.PageSize == 0 {
 		r.PageSize = DefaultPageSize
-	}
-	switch {
-	case r.CachePages == 0:
-		r.CachePages = DefaultCachePages
-	case r.CachePages < 0:
-		r.CachePages = 0
 	}
 	if r.FileMode == 0 {
 		r.FileMode = 0o600
@@ -327,6 +321,11 @@ func newPager(f *os.File, o Options, m Meta, fileSize int64) *Pager {
 	if o.wrap != nil {
 		d = o.wrap(d)
 	}
+	// They are counted in pages, but what matters is the memory they take.
+	cachePages := max(o.CachePages, 0)
+	if o.CachePages == 0 {
+		cachePages = defaultCacheBytes / int(m.PageSize)
+	}
 	txPages := o.TxPages
 	if txPages == 0 {
 		txPages = defaultTxBytes / int(m.PageSize)
@@ -338,7 +337,7 @@ func newPager(f *os.File, o Options, m Meta, fileSize int64) *Pager {
 		noSync:   o.NoSync,
 		busy:     o.BusyTimeout,
 		writer:   make(chan struct{}, 1),
-		cache:    newCache(o.CachePages),
+		cache:    newCache(cachePages),
 		txPages:  txPages,
 		meta:     m,
 		readers:  make(map[uint64]int),
