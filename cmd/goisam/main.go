@@ -18,7 +18,6 @@ package main
 import (
 	"bufio"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -232,7 +231,12 @@ func runLoad(args []string, in io.Reader, out io.Writer) error {
 		defer f.Close()
 		in = f
 	}
-	return load(args[0], in, out)
+	st, err := goisam.Load(args[0], in)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "ok: %s, %s\n", plural(st.Tables, "table", "tables"), plural(st.Records, "record", "records"))
+	return err
 }
 
 func backup(db *goisam.DB, out io.Writer, dir string, keep int) error {
@@ -353,126 +357,10 @@ func check(db *goisam.DB, out io.Writer) error {
 }
 
 func dump(db *goisam.DB, out *bufio.Writer, names []string) error {
-	return db.View(func(tx *goisam.Tx) error {
-		if len(names) == 0 {
-			var err error
-			if names, err = tx.Tables(); err != nil {
-				return err
-			}
-		}
-		for _, name := range names {
-			if err := dumpTable(tx, out, name); err != nil {
-				return fmt.Errorf("table %q: %w", name, err)
-			}
-		}
-		return nil
-	})
+	return db.Dump(out, names...)
 }
 
-type (
-	jsonHeader struct {
-		Table      string  `json:"table"`
-		Definition jsonDef `json:"definition"`
-
-		// LastSerial is the last value assigned, which can be greater than that of any
-		// record.
-		LastSerial int64 `json:"last_serial,omitempty"`
-	}
-	jsonDef struct {
-		Fields  []jsonField `json:"fields"`
-		Key     []jsonKey   `json:"key"`
-		Indexes []jsonIndex `json:"indexes,omitempty"`
-	}
-	jsonField struct {
-		Name     string `json:"name"`
-		Type     string `json:"type"`
-		Nullable bool   `json:"nullable,omitempty"`
-		Serial   bool   `json:"serial,omitempty"`
-		Ref      string `json:"ref,omitempty"`
-		Cascade  bool   `json:"cascade,omitempty"`
-		Default  any    `json:"default,omitempty"`
-	}
-	jsonKey struct {
-		Field string `json:"field"`
-		Desc  bool   `json:"desc,omitempty"`
-		Text  bool   `json:"text,omitempty"`
-	}
-	jsonIndex struct {
-		Name   string    `json:"name"`
-		Fields []jsonKey `json:"fields"`
-		Unique bool      `json:"unique,omitempty"`
-	}
-)
-
-func newHeader(d goisam.Def) jsonHeader {
-	keys := func(in []goisam.KeyField) (out []jsonKey) {
-		for _, k := range in {
-			out = append(out, jsonKey{k.Name, k.Desc, k.Text})
-		}
-		return out
-	}
-	h := jsonHeader{Table: d.Name, Definition: jsonDef{Key: keys(d.Key)}}
-	for _, f := range d.Fields {
-		h.Definition.Fields = append(h.Definition.Fields, jsonField{f.Name, f.Kind.String(), f.Nullable, f.Serial, f.Ref, f.Cascade, jsonValue(f.Default)})
-	}
-	for _, ix := range d.Indexes {
-		h.Definition.Indexes = append(h.Definition.Indexes, jsonIndex{ix.Name, keys(ix.Fields), ix.Unique})
-	}
-	return h
-}
-
-func dumpTable(tx *goisam.Tx, out *bufio.Writer, name string) error {
-	t, err := tx.Table(name)
-	if err != nil {
-		return err
-	}
-	d, err := t.Def()
-	if err != nil {
-		return err
-	}
-	h := newHeader(d)
-	h.LastSerial = t.LastSerial()
-	labels := make([][]byte, len(d.Fields)) // names already encoded
-	for i, f := range d.Fields {
-		if labels[i], err = json.Marshal(f.Name); err != nil {
-			return err
-		}
-	}
-	enc := json.NewEncoder(out)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(h); err != nil {
-		return err
-	}
-
-	c, err := t.Cursor("")
-	if err != nil {
-		return err
-	}
-	for ok := c.First(); ok; ok = c.Next() {
-		row, err := c.Row()
-		if err != nil {
-			return err
-		}
-		// By hand and not with a map, to keep the order of the fields.
-		for i, v := range row {
-			out.WriteByte("{,"[min(i, 1)])
-			out.Write(labels[i])
-			out.WriteByte(':')
-			b, err := json.Marshal(jsonValue(v))
-			if err != nil {
-				return err
-			}
-			out.Write(b)
-		}
-		// A write error stays in the bufio.Writer and comes out here.
-		if _, err := out.WriteString("}\n"); err != nil {
-			return err
-		}
-	}
-	return c.Err()
-}
-
-// jsonValue adapts the values that JSON cannot represent.
+// jsonValue adapts the values that JSON cannot represent, as dump does.
 func jsonValue(v any) any {
 	switch x := v.(type) {
 	case float64:

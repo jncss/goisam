@@ -29,6 +29,9 @@ estructuras `Client`, `Invoice` y `Line`, `shop` es una estructura con todas las
 | [`DB.Backup`](#dbbackup) | Hace una copia de seguridad comprimida y comprobada en una carpeta. |
 | [`BackupOptions`](#backupoptions) | Opciones de `Backup`: `Keep` es cuántas copias de la base de datos hay que conservar, contando la nueva; las más viejas se borran (0 = ninguna). |
 | [`Restore`](#restore) | Crea una base de datos a partir de una copia de seguridad. |
+| [`DB.Dump`](#dbdump) | Escribe las tablas en JSON, un objeto por línea, mientras se usa la base de datos. |
+| [`Load`](#load) | Carga lo que escribe `Dump`, en una base de datos nueva o en una que ya existe. |
+| [`LoadStats`](#loadstats) | Qué ha cargado `Load`: tablas y registros. |
 
 **[Tablas con estructuras](#tablas-con-estructuras)**
 
@@ -351,6 +354,50 @@ Crea una base de datos a partir de una copia de seguridad. La comprueba toda y n
 
 ```go
 err := goisam.Restore("backups/data-20261231-235959Z.db.gz", "data.db")
+```
+
+### `DB.Dump`
+
+`func (db *DB) Dump(w io.Writer, tables ...string) error`
+
+Escribe las tablas en JSON, un objeto por línea, mientras se usa la base de datos. Sin nombres, todas. A diferencia de una copia de seguridad, no depende del formato del fichero.
+
+```go
+f, err := os.Create("data.json")
+if err != nil {
+	return err
+}
+defer f.Close()
+err = db.Dump(f)
+```
+
+### `Load`
+
+`func Load(path string, r io.Reader) (LoadStats, error)`
+
+Carga lo que escribe `Dump`. Si `path` no existe lo crea; si existe, le añade las tablas y los registros. Todo o nada.
+
+```go
+f, err := os.Open("data.json")
+if err != nil {
+	return err
+}
+defer f.Close()
+st, err := goisam.Load("new.db", f)
+```
+
+### `LoadStats`
+
+`type LoadStats struct`
+
+Qué ha cargado `Load`: tablas y registros.
+
+```go
+st, err := goisam.Load("new.db", os.Stdin)
+if err != nil {
+	return err
+}
+fmt.Println(st.Tables, "tables,", st.Records, "records")
 ```
 
 ## Tablas con estructuras

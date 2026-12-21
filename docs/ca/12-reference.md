@@ -29,6 +29,9 @@ estructures `Client`, `Invoice` i `Line`, `shop` és una estructura amb totes le
 | [`DB.Backup`](#dbbackup) | Fa una còpia de seguretat comprimida i comprovada en una carpeta. |
 | [`BackupOptions`](#backupoptions) | Opcions de `Backup`: `Keep` és quantes còpies de la base de dades cal conservar, comptant-hi la nova; les més velles s'esborren (0 = cap). |
 | [`Restore`](#restore) | Crea una base de dades a partir d'una còpia de seguretat. |
+| [`DB.Dump`](#dbdump) | Escriu les taules en JSON, un objecte per línia, mentre la base de dades es fa servir. |
+| [`Load`](#load) | Carrega el que escriu `Dump`, en una base de dades nova o en una que ja existeix. |
+| [`LoadStats`](#loadstats) | Què ha carregat `Load`: taules i registres. |
 
 **[Taules amb estructures](#taules-amb-estructures)**
 
@@ -351,6 +354,50 @@ Crea una base de dades a partir d'una còpia de seguretat. La comprova tota i no
 
 ```go
 err := goisam.Restore("backups/data-20261231-235959Z.db.gz", "data.db")
+```
+
+### `DB.Dump`
+
+`func (db *DB) Dump(w io.Writer, tables ...string) error`
+
+Escriu les taules en JSON, un objecte per línia, mentre la base de dades es fa servir. Sense noms, totes. A diferència d'una còpia de seguretat, no depèn del format del fitxer.
+
+```go
+f, err := os.Create("data.json")
+if err != nil {
+	return err
+}
+defer f.Close()
+err = db.Dump(f)
+```
+
+### `Load`
+
+`func Load(path string, r io.Reader) (LoadStats, error)`
+
+Carrega el que escriu `Dump`. Si `path` no existeix el crea; si existeix, hi afegeix les taules i els registres. Tot o res.
+
+```go
+f, err := os.Open("data.json")
+if err != nil {
+	return err
+}
+defer f.Close()
+st, err := goisam.Load("new.db", f)
+```
+
+### `LoadStats`
+
+`type LoadStats struct`
+
+Què ha carregat `Load`: taules i registres.
+
+```go
+st, err := goisam.Load("new.db", os.Stdin)
+if err != nil {
+	return err
+}
+fmt.Println(st.Tables, "tables,", st.Records, "records")
 ```
 
 ## Taules amb estructures

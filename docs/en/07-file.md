@@ -214,6 +214,9 @@ To process the data with another program, use `dump`.
 same definition, and the records are added to it. If there is any error, it tells the line and
 loads nothing.
 
+From a program, it is `db.Dump(w)` and `goisam.Load(path, r)`: see
+[the reference](12-reference.md#dbdump).
+
 To check the file from a program there is `db.Check()`.
 
 ### Generating the structs

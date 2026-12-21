@@ -29,6 +29,9 @@ structs `Client`, `Invoice` and `Line`, `shop` is a struct with all the tables, 
 | [`DB.Backup`](#dbbackup) | Makes a compressed and checked backup in a folder. |
 | [`BackupOptions`](#backupoptions) | Options of `Backup`: `Keep` is how many backups of the database to keep, counting the new one; the oldest are deleted (0 = none). |
 | [`Restore`](#restore) | Creates a database from a backup. |
+| [`DB.Dump`](#dbdump) | Writes the tables as JSON, one object per line, while the database is in use. |
+| [`Load`](#load) | Loads what `Dump` writes, into a new database or one that exists. |
+| [`LoadStats`](#loadstats) | What `Load` has loaded: tables and records. |
 
 **[Tables with structs](#tables-with-structs)**
 
@@ -351,6 +354,50 @@ Creates a database from a backup. It checks it all and never overwrites anything
 
 ```go
 err := goisam.Restore("backups/data-20261231-235959Z.db.gz", "data.db")
+```
+
+### `DB.Dump`
+
+`func (db *DB) Dump(w io.Writer, tables ...string) error`
+
+Writes the tables as JSON, one object per line, while the database is in use. Without names, all of them. Unlike a backup, it does not depend on the format of the file.
+
+```go
+f, err := os.Create("data.json")
+if err != nil {
+	return err
+}
+defer f.Close()
+err = db.Dump(f)
+```
+
+### `Load`
+
+`func Load(path string, r io.Reader) (LoadStats, error)`
+
+Loads what `Dump` writes. If `path` does not exist it creates it; if it exists, it adds the tables and the records. Everything or nothing.
+
+```go
+f, err := os.Open("data.json")
+if err != nil {
+	return err
+}
+defer f.Close()
+st, err := goisam.Load("new.db", f)
+```
+
+### `LoadStats`
+
+`type LoadStats struct`
+
+What `Load` has loaded: tables and records.
+
+```go
+st, err := goisam.Load("new.db", os.Stdin)
+if err != nil {
+	return err
+}
+fmt.Println(st.Tables, "tables,", st.Records, "records")
 ```
 
 ## Tables with structs

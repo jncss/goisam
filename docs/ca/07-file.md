@@ -217,6 +217,9 @@ Per processar les dades amb un altre programa, feu servir `dump`.
 mateixa definició, i s'hi afegeixen els registres. Si hi ha cap error, diu a quina
 línia és i no carrega res.
 
+Des d'un programa, són `db.Dump(w)` i `goisam.Load(path, r)`: vegeu
+[la referència](12-reference.md#dbdump).
+
 Per comprovar el fitxer des d'un programa hi ha `db.Check()`.
 
 ### Generar les estructures

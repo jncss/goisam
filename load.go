@@ -1,4 +1,4 @@
-package main
+package goisam
 
 import (
 	"bufio"
@@ -14,7 +14,6 @@ import (
 	"slices"
 	"unicode/utf8"
 
-	"github.com/jncss/goisam"
 	"github.com/jncss/goisam/internal/pager"
 )
 
@@ -22,33 +21,55 @@ import (
 // when the file is new: the new pages are in memory until the commit.
 var loadBatch = 16 << 20
 
-// load loads what dump writes. If the file does not exist, it creates it; as it
-// then makes several transactions, it fills it under another name and only
-// renames it when it is complete. If it already exists, it does everything in a
-// single one: either everything gets in or nothing does.
-func load(path string, in io.Reader, out io.Writer) (err error) {
+// LoadStats tells what Load has loaded.
+type LoadStats struct {
+	Tables  int // how many headers of tables it read, counting repeated ones
+	Records int
+}
+
+// Load loads what Dump writes into the database path. A line can also be written
+// by hand: the fields of a record in any order, without the nullable ones and
+// without the serial, which then takes the next value.
+//
+// If the file does not exist, Load creates it: it fills it under the name
+// path+".tmp", in several transactions, and only renames it when it is complete.
+// If it already exists, it creates the tables that are missing and adds the
+// records to those that are there, which must have the same definition; then
+// everything goes in a single transaction. Either everything is loaded or
+// nothing is, and the error tells the line.
+func Load(path string, r io.Reader) (LoadStats, error) {
+	st, err := load(path, r)
+	if err != nil {
+		return LoadStats{}, fmt.Errorf("goisam: loading %s: %w", path, err)
+	}
+	return st, nil
+}
+
+func load(path string, in io.Reader) (st LoadStats, err error) {
 	l := &loader{in: bufio.NewReader(in), limit: math.MaxInt}
 	target := path
 	_, err = os.Stat(path)
 	isNew := errors.Is(err, os.ErrNotExist)
 	if err != nil && !isNew {
-		return err
+		return st, err
 	}
 	if isNew {
 		target += ".tmp"
 		l.limit = loadBatch
 		if _, err := os.Lstat(target); err == nil {
-			return fmt.Errorf("%s already exists: another load is running, or one was left halfway", target)
+			return st, fmt.Errorf("%s already exists: another load is running, or one was left halfway", target)
 		}
 	}
-	var db *goisam.DB
+	var db *DB
 	if isNew {
-		db, err = goisam.Open(target, nil)
+		db, err = Open(target, nil)
 	} else {
-		db, err = open(target, false)
+		// If some program uses it in shared mode, it is opened the same way.
+		_, e := os.Stat(path + pager.ReadersSuffix)
+		db, err = Open(target, &Options{MustExist: true, Shared: e == nil})
 	}
 	if err != nil {
-		return err
+		return st, err
 	}
 	for err == nil && !l.eof {
 		err = db.Update(l.batch)
@@ -70,10 +91,9 @@ func load(path string, in io.Reader, out io.Writer) (err error) {
 		}
 	}
 	if err != nil {
-		return err
+		return st, err
 	}
-	fmt.Fprintf(out, "ok: %s, %s\n", plural(l.tables, "table", "tables"), plural(l.rows, "record", "records"))
-	return nil
+	return LoadStats{l.tables, l.rows}, nil
 }
 
 type loader struct {
@@ -83,18 +103,18 @@ type loader struct {
 	line  int
 
 	name   string // current table
-	fields []goisam.Field
+	fields []Field
 
 	// refs are the tables with references, which are set at the end: the table they
 	// refer to, or the record, can come later.
-	refs map[string][]goisam.Field
+	refs map[string][]Field
 
 	tables, rows int
 }
 
 // batch reads lines until there are none left or the limit is passed.
-func (l *loader) batch(tx *goisam.Tx) error {
-	var t *goisam.Table
+func (l *loader) batch(tx *Tx) error {
+	var t *Table
 	if l.name != "" {
 		var err error
 		if t, err = tx.Table(l.name); err != nil {
@@ -124,7 +144,7 @@ func (l *loader) batch(tx *goisam.Tx) error {
 
 // addRefs sets the references, and checks that all the records comply with
 // them.
-func (l *loader) addRefs(tx *goisam.Tx) error {
+func (l *loader) addRefs(tx *Tx) error {
 	for _, name := range slices.Sorted(maps.Keys(l.refs)) {
 		t, err := tx.Table(name)
 		if err != nil {
@@ -140,7 +160,7 @@ func (l *loader) addRefs(tx *goisam.Tx) error {
 }
 
 // load processes a line and returns the table where the next records go.
-func (l *loader) load(tx *goisam.Tx, t *goisam.Table, line []byte) (*goisam.Table, error) {
+func (l *loader) load(tx *Tx, t *Table, line []byte) (*Table, error) {
 	obj, err := parseObject(line)
 	if err != nil {
 		return nil, err
@@ -184,7 +204,7 @@ func isHeader(obj map[string]json.RawMessage) bool {
 
 // startTable creates the table or, if it is already there, checks that it is
 // the same.
-func (l *loader) startTable(tx *goisam.Tx, line []byte) (*goisam.Table, error) {
+func (l *loader) startTable(tx *Tx, line []byte) (*Table, error) {
 	var h jsonHeader
 	dec := json.NewDecoder(bytes.NewReader(line))
 	dec.DisallowUnknownFields()
@@ -197,7 +217,7 @@ func (l *loader) startTable(tx *goisam.Tx, line []byte) (*goisam.Table, error) {
 		return nil, err
 	}
 	t, err := tx.Table(d.Name)
-	if errors.Is(err, goisam.ErrNoTable) {
+	if errors.Is(err, ErrNoTable) {
 		t, err = tx.CreateTable(withoutRefs(d))
 	} else if err == nil {
 		err = l.adopt(t, d)
@@ -208,9 +228,9 @@ func (l *loader) startTable(tx *goisam.Tx, line []byte) (*goisam.Table, error) {
 	for _, f := range d.Fields {
 		if f.Ref != "" && l.refs[d.Name] == nil {
 			if l.refs == nil {
-				l.refs = map[string][]goisam.Field{}
+				l.refs = map[string][]Field{}
 			}
-			l.refs[d.Name] = slices.DeleteFunc(slices.Clone(d.Fields), func(f goisam.Field) bool { return f.Ref == "" })
+			l.refs[d.Name] = slices.DeleteFunc(slices.Clone(d.Fields), func(f Field) bool { return f.Ref == "" })
 		}
 	}
 	if h.LastSerial != 0 {
@@ -223,7 +243,7 @@ func (l *loader) startTable(tx *goisam.Tx, line []byte) (*goisam.Table, error) {
 	return t, nil
 }
 
-func withoutRefs(d goisam.Def) goisam.Def {
+func withoutRefs(d Def) Def {
 	d.Fields = slices.Clone(d.Fields)
 	for i := range d.Fields {
 		d.Fields[i].Ref, d.Fields[i].Cascade = "", false
@@ -233,7 +253,7 @@ func withoutRefs(d goisam.Def) goisam.Def {
 
 // adopt checks that a table that already exists is like d, and removes its
 // references until the end.
-func (l *loader) adopt(t *goisam.Table, d goisam.Def) error {
+func (l *loader) adopt(t *Table, d Def) error {
 	old, err := t.Def()
 	if err != nil {
 		return err
@@ -263,17 +283,17 @@ func (l *loader) adopt(t *goisam.Table, d goisam.Def) error {
 	return nil
 }
 
-func (h *jsonHeader) def() (goisam.Def, error) {
-	keys := func(in []jsonKey) (out []goisam.KeyField) {
+func (h *jsonHeader) def() (Def, error) {
+	keys := func(in []jsonKey) (out []KeyField) {
 		for _, k := range in {
-			out = append(out, goisam.KeyField{Name: k.Field, Desc: k.Desc, Text: k.Text})
+			out = append(out, KeyField{Name: k.Field, Desc: k.Desc, Text: k.Text})
 		}
 		return out
 	}
-	d := goisam.Def{Name: h.Table, Key: keys(h.Definition.Key)}
+	d := Def{Name: h.Table, Key: keys(h.Definition.Key)}
 	for _, c := range h.Definition.Fields {
-		f := goisam.Field{Name: c.Name, Nullable: c.Nullable, Serial: c.Serial, Ref: c.Ref, Cascade: c.Cascade}
-		i := slices.IndexFunc(kinds, func(k goisam.Kind) bool { return k.String() == c.Type })
+		f := Field{Name: c.Name, Nullable: c.Nullable, Serial: c.Serial, Ref: c.Ref, Cascade: c.Cascade}
+		i := slices.IndexFunc(kinds, func(k Kind) bool { return k.String() == c.Type })
 		if i < 0 {
 			return d, fmt.Errorf("field %q: unknown type %q", c.Name, c.Type)
 		}
@@ -290,12 +310,12 @@ func (h *jsonHeader) def() (goisam.Def, error) {
 		d.Fields = append(d.Fields, f)
 	}
 	for _, ix := range h.Definition.Indexes {
-		d.Indexes = append(d.Indexes, goisam.Index{Name: ix.Name, Fields: keys(ix.Fields), Unique: ix.Unique})
+		d.Indexes = append(d.Indexes, Index{Name: ix.Name, Fields: keys(ix.Fields), Unique: ix.Unique})
 	}
 	return d, nil
 }
 
-var kinds = []goisam.Kind{goisam.Int64, goisam.Uint64, goisam.Float64, goisam.String, goisam.Bytes, goisam.Bool}
+var kinds = []Kind{Int64, Uint64, Float64, String, Bytes, Bool}
 
 // parseObject reads a single object. Unlike json.Unmarshal, it rejects repeated
 // keys and text that is not UTF-8, which would silently lose data.
@@ -333,7 +353,7 @@ func parseObject(b []byte) (map[string]json.RawMessage, error) {
 }
 
 // parseValue is the inverse of jsonValue.
-func parseValue(k goisam.Kind, raw json.RawMessage) (any, error) {
+func parseValue(k Kind, raw json.RawMessage) (any, error) {
 	if string(raw) == "null" {
 		return nil, nil
 	}
@@ -341,25 +361,25 @@ func parseValue(k goisam.Kind, raw json.RawMessage) (any, error) {
 	var s string
 	isString := json.Unmarshal(raw, &s) == nil
 	switch k {
-	case goisam.Int64:
+	case Int64:
 		var v int64
 		if json.Unmarshal(raw, &v) != nil {
 			return bad()
 		}
 		return v, nil
-	case goisam.Uint64:
+	case Uint64:
 		var v uint64
 		if json.Unmarshal(raw, &v) != nil {
 			return bad()
 		}
 		return v, nil
-	case goisam.Bool:
+	case Bool:
 		var v bool
 		if json.Unmarshal(raw, &v) != nil {
 			return bad()
 		}
 		return v, nil
-	case goisam.Float64:
+	case Float64:
 		switch {
 		case isString && s == "NaN":
 			return math.NaN(), nil
@@ -373,7 +393,7 @@ func parseValue(k goisam.Kind, raw json.RawMessage) (any, error) {
 			return bad()
 		}
 		return v, nil
-	case goisam.Bytes:
+	case Bytes:
 		if !isString {
 			return bad()
 		}
@@ -382,7 +402,7 @@ func parseValue(k goisam.Kind, raw json.RawMessage) (any, error) {
 			return nil, fmt.Errorf("invalid base64: %w", err)
 		}
 		return v, nil
-	case goisam.String:
+	case String:
 		if isString {
 			return s, nil
 		}
@@ -390,7 +410,7 @@ func parseValue(k goisam.Kind, raw json.RawMessage) (any, error) {
 		if err != nil || len(obj) != 1 || obj["base64"] == nil {
 			return bad()
 		}
-		v, err := parseValue(goisam.Bytes, obj["base64"])
+		v, err := parseValue(Bytes, obj["base64"])
 		if b, ok := v.([]byte); ok {
 			return string(b), nil
 		}

@@ -217,6 +217,9 @@ Para procesar los datos con otro programa, usa `dump`.
 misma definición, y se le añaden los registros. Si hay algún error, dice en qué
 línea está y no carga nada.
 
+Desde un programa, son `db.Dump(w)` y `goisam.Load(path, r)`: ver
+[la referencia](12-reference.md#dbdump).
+
 Para comprobar el fichero desde un programa está `db.Check()`.
 
 ### Generar las estructuras

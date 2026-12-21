@@ -1,43 +1,56 @@
-package main
+package goisam
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"math"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/jncss/goisam"
 )
 
-func must(t *testing.T, err error) {
+func dumpOf(t *testing.T, path string, tables ...string) string {
 	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
+	db, err := Open(path, &Options{MustExist: true, ReadOnly: true})
+	must(t, err)
+	defer db.Close()
+	var b strings.Builder
+	must(t, db.Dump(&b, tables...))
+	return b.String()
 }
 
-func dumpOf(t *testing.T, path string) string {
-	t.Helper()
-	code, out, errOut := exec("dump", path)
-	if code != 0 {
-		t.Fatal(errOut)
+// loadErr loads in into path, and tells what the error says.
+func loadErr(in, path string) string {
+	if _, err := Load(path, strings.NewReader(in)); err != nil {
+		return err.Error()
 	}
-	return out
+	return ""
 }
 
+// mustLoad loads in, or the file of args[1], into args[0] and checks the file.
 func mustLoad(t *testing.T, in string, args ...string) string {
 	t.Helper()
-	code, out, errOut := execIn(in, append([]string{"load"}, args...)...)
-	if code != 0 || errOut != "" {
-		t.Fatalf("load: %d %s", code, errOut)
+	r := io.Reader(strings.NewReader(in))
+	if len(args) == 2 {
+		f, err := os.Open(args[1])
+		must(t, err)
+		defer f.Close()
+		r = f
 	}
-	if code, _, errOut := exec("check", args[0]); code != 0 {
-		t.Fatalf("check: %s", errOut)
+	st, err := Load(args[0], r)
+	if err != nil {
+		t.Fatalf("load: %v", err)
 	}
-	return out
+	db, err := Open(args[0], &Options{MustExist: true, ReadOnly: true})
+	must(t, err)
+	defer db.Close()
+	if err := db.Check(); err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	return fmt.Sprintf("ok: %d tables, %d records\n", st.Tables, st.Records)
 }
 
 func noFile(t *testing.T, path string) {
@@ -49,7 +62,7 @@ func noFile(t *testing.T, path string) {
 	}
 }
 
-func randValue(rng *rand.Rand, f goisam.Field) any {
+func randValue(rng *rand.Rand, f Field) any {
 	if f.Nullable && rng.Intn(4) == 0 {
 		return nil
 	}
@@ -60,15 +73,15 @@ func randValue(rng *rand.Rand, f goisam.Field) any {
 	rng.Read(b)
 	pick := rng.Intn(8)
 	switch f.Kind {
-	case goisam.Int64:
+	case Int64:
 		return []int64{0, -1, math.MaxInt64, math.MinInt64, 1<<53 + 1, 7, 8, int64(rng.Uint64())}[pick]
-	case goisam.Uint64:
+	case Uint64:
 		return []uint64{0, 1, math.MaxUint64, 1<<63 + 1, 5, 6, 7, rng.Uint64()}[pick]
-	case goisam.Float64:
+	case Float64:
 		return []float64{0, math.Copysign(0, -1), math.NaN(), math.Inf(1), math.Inf(-1), math.MaxFloat64, math.SmallestNonzeroFloat64, rng.NormFloat64()}[pick]
-	case goisam.Bool:
+	case Bool:
 		return pick < 4
-	case goisam.Bytes:
+	case Bytes:
 		return b
 	}
 	return []string{"", "null", "NaN", "<a>\n\"\\\u2028\x00", "\ufffd", "çé🙂", `{"base64":"eA=="}`, string(b)}[pick]
@@ -81,25 +94,25 @@ func TestDumpLoadRoundTrip(t *testing.T) {
 		rng := rand.New(rand.NewSource(seed))
 		loadBatch = []int{1, 3000, 16 << 20}[seed%3]
 		src := filepath.Join(t.TempDir(), "a.db")
-		db, err := goisam.Open(src, &goisam.Options{NoSync: true})
+		db, err := Open(src, &Options{NoSync: true})
 		must(t, err)
 		names := []string{"table", "definition", "\"<ñ>\n", "fields"}
 		for n, name := range names {
-			d := goisam.Def{
+			d := Def{
 				Name:   name,
-				Fields: []goisam.Field{{Name: "id", Kind: goisam.Int64, Serial: true}},
-				Key:    []goisam.KeyField{{Name: "id", Desc: rng.Intn(2) == 0}},
+				Fields: []Field{{Name: "id", Kind: Int64, Serial: true}},
+				Key:    []KeyField{{Name: "id", Desc: rng.Intn(2) == 0}},
 			}
 			for i, k := range kinds {
 				// Fields with the same names as those of the header.
-				f := goisam.Field{Name: append(names[:3:3], "k3", "k4", "k5")[i], Kind: k, Nullable: rng.Intn(2) == 0}
+				f := Field{Name: append(names[:3:3], "k3", "k4", "k5")[i], Kind: k, Nullable: rng.Intn(2) == 0}
 				if rng.Intn(2) == 0 {
 					f.Default = randValue(rng, f)
 				}
 				d.Fields = append(d.Fields, f)
 			}
-			d.Indexes = []goisam.Index{{Name: "i", Fields: []goisam.KeyField{{Name: "k5", Desc: true}, {Name: "table"}}}}
-			must(t, db.Update(func(tx *goisam.Tx) error {
+			d.Indexes = []Index{{Name: "i", Fields: []KeyField{{Name: "k5", Desc: true}, {Name: "table"}}}}
+			must(t, db.Update(func(tx *Tx) error {
 				tb, err := tx.CreateTable(d)
 				if err != nil {
 					return err
@@ -209,9 +222,8 @@ func TestLoadErrors(t *testing.T) {
 	for _, c := range cases {
 		path := filepath.Join(t.TempDir(), "n.db")
 		for _, p := range []string{path, existing} {
-			code, out, errOut := execIn(c.in, "load", p)
-			if code != 1 || out != "" || !strings.Contains(errOut, c.want) {
-				t.Errorf("%.80q: %d %q %q, want %q", c.in[max(0, len(c.in)-80):], code, out, errOut, c.want)
+			if got := loadErr(c.in, p); !strings.Contains(got, c.want) || c.want == "" {
+				t.Errorf("%.80q: %q, want %q", c.in[max(0, len(c.in)-80):], got, c.want)
 			}
 		}
 		noFile(t, path)
@@ -224,21 +236,17 @@ func TestLoadErrors(t *testing.T) {
 func TestLoadFiles(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "n.db")
-	if code, _, _ := exec("load", path, filepath.Join(dir, "no")); code != 1 {
-		t.Fatal(code)
-	}
-	noFile(t, path)
 	must(t, os.WriteFile(path+".tmp", []byte("mine"), 0o600))
-	if code, _, errOut := execIn(header, "load", path); code != 1 || !strings.Contains(errOut, "already exists") {
-		t.Fatal(code, errOut)
+	if got := loadErr(header, path); !strings.Contains(got, "already exists") {
+		t.Fatal(got)
 	}
 	if b, _ := os.ReadFile(path + ".tmp"); string(b) != "mine" {
 		t.Fatalf("%q", b)
 	}
 	must(t, os.Remove(path+".tmp"))
 	must(t, os.WriteFile(path, []byte("not goisam"), 0o600))
-	if code, _, errOut := execIn(header, "load", path); code != 1 || !strings.Contains(errOut, "corrupt") {
-		t.Fatal(code, errOut)
+	if got := loadErr(header, path); !strings.Contains(got, "corrupt") {
+		t.Fatal(got)
 	}
 	if b, _ := os.ReadFile(path); string(b) != "not goisam" {
 		t.Fatalf("%q", b)
@@ -268,15 +276,15 @@ func TestLoadRefs(t *testing.T) {
 		ID string `goisam:"id,key"`
 	}
 	type tree struct {
-		goisam.Tables[tree]
-		Nodes *goisam.Store[Node] `goisam:"nodes"`
-		Zones *goisam.Store[Zone] `goisam:"zones"`
+		Tables[tree]
+		Nodes *Store[Node] `goisam:"nodes"`
+		Zones *Store[Zone] `goisam:"zones"`
 	}
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "a.db"), filepath.Join(dir, "b.db")
-	db, err := goisam.Open(src, nil)
+	db, err := Open(src, nil)
 	must(t, err)
-	a, err := goisam.OpenAll[tree](db)
+	a, err := OpenAll[tree](db)
 	must(t, err)
 	must(t, a.Zones.Insert(&Zone{"n"}))
 	two := int64(2)
@@ -299,8 +307,8 @@ func TestLoadRefs(t *testing.T) {
 	more := header + "\n" + `{"id":8,"parent":9,"z":"s"}` + "\n" + header + "\n" + `{"id":9,"z":"s"}` + "\n"
 	zones := want[strings.Index(want, `{"table":"zones"`):]
 	zones, _, _ = strings.Cut(zones, "\n")
-	if code, _, errOut := execIn(more, "load", dst); code == 0 || !strings.Contains(errOut, "does not exist") {
-		t.Fatal(errOut)
+	if got := loadErr(more, dst); !strings.Contains(got, "does not exist") {
+		t.Fatal(got)
 	}
 	if got := dumpOf(t, dst); got != want {
 		t.Fatal("it was left half done")
@@ -310,9 +318,9 @@ func TestLoadRefs(t *testing.T) {
 		t.Fatal(got)
 	}
 	// A single table cannot be loaded without the other one.
-	_, nodes, _ := exec("dump", src, "nodes")
+	nodes := dumpOf(t, src, "nodes")
 	other := filepath.Join(dir, "c.db")
-	if code, _, _ := execIn(nodes, "load", other); code == 0 {
+	if loadErr(nodes, other) == "" {
 		t.Fatal("table zones is missing")
 	}
 	noFile(t, other)

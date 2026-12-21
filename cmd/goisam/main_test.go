@@ -372,3 +372,71 @@ func TestClear(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The tests of the loading itself are those of goisam.Load.
+func TestLoad(t *testing.T) {
+	src := makeFile(t)
+	_, want, _ := exec("dump", src)
+	dir := t.TempDir()
+	input := filepath.Join(dir, "d.json")
+	must(t, os.WriteFile(input, []byte(want), 0o600))
+
+	dst := filepath.Join(dir, "a.db")
+	if code, out, errOut := exec("load", dst, input); code != 0 || out != "ok: 2 tables, 3 records\n" || errOut != "" {
+		t.Fatal(code, out, errOut)
+	}
+	if _, got, _ := exec("dump", dst); got != want {
+		t.Fatalf("%s\n---\n%s", got, want)
+	}
+	dst = filepath.Join(dir, "b.db")
+	if code, out, _ := execIn(want, "load", dst); code != 0 || out != "ok: 2 tables, 3 records\n" {
+		t.Fatal(code, out)
+	}
+	if code, _, errOut := execIn(`{"name":"a"}`, "load", dst); code != 1 || !strings.HasPrefix(errOut, "goisam: loading ") || strings.Contains(errOut, "goisam: goisam:") {
+		t.Fatal(code, errOut)
+	}
+	dst = filepath.Join(dir, "c.db")
+	if code, _, _ := exec("load", dst, filepath.Join(dir, "no")); code != 1 {
+		t.Fatal(code)
+	}
+	if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+}
+
+func dumpOf(t *testing.T, path string) string {
+	t.Helper()
+	code, out, errOut := exec("dump", path)
+	if code != 0 {
+		t.Fatal(errOut)
+	}
+	return out
+}
+
+func mustLoad(t *testing.T, in string, args ...string) string {
+	t.Helper()
+	code, out, errOut := execIn(in, append([]string{"load"}, args...)...)
+	if code != 0 || errOut != "" {
+		t.Fatalf("load: %d %s", code, errOut)
+	}
+	if code, _, errOut := exec("check", args[0]); code != 0 {
+		t.Fatalf("check: %s", errOut)
+	}
+	return out
+}
+
+func noFile(t *testing.T, path string) {
+	t.Helper()
+	for _, p := range []string{path, path + ".tmp"} {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s: it must not be there (%v)", p, err)
+		}
+	}
+}
