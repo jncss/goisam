@@ -75,7 +75,7 @@ view the data, to check, export, import, compact and back up files, to drop and 
 go install github.com/jncss/goisam/cmd/goisam@latest
 ```
 
-**Version 0.9.** The API is the one planned for 1.0, but until then it and the file format
+**Version 0.10.** The API is the one planned for 1.0, but until then it and the file format
 can still change, if using it shows a problem. Each change is explained in the
 [releases](https://github.com/jncss/goisam/releases).
 
