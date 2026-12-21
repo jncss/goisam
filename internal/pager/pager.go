@@ -24,6 +24,10 @@
 //	64  flPages   u64   pages of the free list, likewise
 //	72  crc32c    u32   of bytes [0,72)
 //
+// The magic, the version, the page size and the checksum must stay where they
+// are in every future version: that is how a program recognises a file that is
+// newer than itself (ErrVersion) and does not take it for a damaged one.
+//
 // All other pages start with PageHeader bytes reserved for the pager:
 //
 //	0  crc32c  u32   of the page ID (u64) followed by bytes [4, pageSize)
@@ -110,6 +114,7 @@ var (
 	ErrClosed      = errors.New("goisam: closed")
 	ErrLocked      = errors.New("goisam: file open by another process")
 	ErrCorrupt     = errors.New("goisam: corrupt file")
+	ErrVersion     = errors.New("goisam: the file has another version of the format")
 	ErrInvalidPage = errors.New("goisam: invalid page identifier")
 	ErrDoubleFree  = errors.New("goisam: page freed twice")
 	ErrTxDone      = errors.New("goisam: transaction already finished")
@@ -203,6 +208,8 @@ func (m Meta) marshal(page []byte) {
 	le.PutUint32(page[72:], crc32.Checksum(page[:72], crcTable))
 }
 
+// parseMeta returns ErrVersion, with only the PageSize, if the page is intact but
+// of another version of the format.
 func parseMeta(b []byte) (Meta, error) {
 	le := binary.LittleEndian
 	if len(b) < metaSize {
@@ -211,11 +218,16 @@ func parseMeta(b []byte) (Meta, error) {
 	if !bytes.Equal(b[:8], magic[:]) {
 		return Meta{}, errors.New("wrong magic")
 	}
-	if v := le.Uint32(b[8:]); v != version {
-		return Meta{}, fmt.Errorf("version %d not supported", v)
-	}
+	v := le.Uint32(b[8:])
 	if le.Uint32(b[72:]) != crc32.Checksum(b[:72], crcTable) {
-		return Meta{}, errors.New("wrong meta page checksum")
+		return Meta{}, fmt.Errorf("wrong meta page checksum, version %d", v)
+	}
+	if v != version {
+		advice := "it needs a newer goisam"
+		if v < version {
+			advice = "export it with goisam dump from the program that made it"
+		}
+		return Meta{PageSize: le.Uint32(b[12:])}, fmt.Errorf("%w: %d, and this program reads %d: %s", ErrVersion, v, version, advice)
 	}
 	m := Meta{
 		PageSize: le.Uint32(b[12:]),
@@ -250,9 +262,13 @@ func readMetaAt(f io.ReaderAt, off int64) (Meta, error) {
 
 // loadMeta picks the valid meta page with the highest txid. If the one in page
 // 0 is unreadable, the page size is found by trying page 1 at every possible
-// offset.
+// offset. If either is of another version, it returns ErrVersion even if the
+// other one is good: that one would be an old state.
 func loadMeta(f *os.File) (Meta, error) {
 	m0, err0 := readMetaAt(f, 0)
+	if errors.Is(err0, ErrVersion) {
+		return Meta{}, err0
+	}
 	var m1 Meta
 	err1 := errors.New("not found")
 	if err0 == nil {
@@ -262,11 +278,14 @@ func loadMeta(f *os.File) (Meta, error) {
 		}
 	} else {
 		for ps := MinPageSize; ps <= MaxPageSize; ps <<= 1 {
-			if m, err := readMetaAt(f, int64(ps)); err == nil && int(m.PageSize) == ps {
-				m1, err1 = m, nil
+			if m, err := readMetaAt(f, int64(ps)); (err == nil || errors.Is(err, ErrVersion)) && int(m.PageSize) == ps {
+				m1, err1 = m, err
 				break
 			}
 		}
+	}
+	if errors.Is(err1, ErrVersion) {
+		return Meta{}, err1
 	}
 	switch {
 	case err0 == nil && err1 == nil:

@@ -388,9 +388,7 @@ ja no compta.
 
 ## Què es pot esperar del format
 
-- **Pot canviar fins a la versió 1.0.** Un fitxer amb un altre número de versió no es pot obrir: cal
-  exportar-lo amb el `goisam dump` del programa antic i carregar-lo amb el `goisam load` del
-  nou.
+- **Pot canviar fins a la versió 1.0**, però després no: vegeu [més avall](#versions-del-format).
 - **És igual en tots els sistemes**: es pot copiar un fitxer de Linux a Windows, o d'una màquina de 64
   bits a una de 32.
 - **No està xifrat.** Com es veu a l'exemple, els textos es poden llegir tal com són.
@@ -398,5 +396,24 @@ ja no compta.
   Una còpia feta amb `goisam compact` no té els registres esborrats.
 - **No escriviu al fitxer amb un altre programa.** Per llegir-lo, ha d'estar tancat, o ha de ser una
   còpia feta amb `goisam compact`. Una còpia de seguretat és aquest mateix fitxer comprimit amb gzip.
+
+### Versions del format
+
+El número de les pàgines meta és la versió del format, i no té res a veure amb la de goisam:
+la 0.9.0 escriu la versió 3.
+
+- **A partir de goisam 1.0, qualsevol 1.x obrirà els fitxers de la 1.0 i de les 1.x anteriors.**
+  Un goisam més antic potser no podrà obrir els d'un de més nou.
+- **Obrir un fitxer no el converteix mai** a una altra versió, i així els programes que ja el
+  feien servir ho poden continuar fent.
+- Si goisam no coneix la versió d'un fitxer, `Open` dona `ErrVersion` i no el toca. Si el número
+  és més alt que el seu, cal actualitzar goisam.
+- Fins a la 1.0 el format pot canviar sense que el goisam nou llegeixi l'antic. Llavors les dades
+  es treuen amb l'eina de la versió antiga, i es posen amb la nova:
+
+```
+old-goisam dump data.db > data.json
+goisam load new.db data.json
+```
 
 Següent: [Referència](12-reference.md).

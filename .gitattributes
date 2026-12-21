@@ -1,0 +1,2 @@
+# The files made by old versions must not change by a single byte.
+testdata/v* binary

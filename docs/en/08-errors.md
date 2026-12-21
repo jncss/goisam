@@ -95,6 +95,7 @@ page. Searching for a longer string is not an error: it is just not found.
 |---|---|---|
 | `ErrFailed` | The disk failed right at the commit | Close and open again |
 | `ErrCorrupt` | The file is damaged | Restore a backup |
+| `ErrVersion` | The file is fine, but it has [another version of the format](11-file-format.md#versions-of-the-format) | Update goisam, or `dump` and `load` |
 | `ErrTxBroken` | An operation failed halfway within a transaction | The transaction is discarded automatically |
 
 When the disk fails in the middle of a commit, there is no way to know whether the changes were

@@ -388,9 +388,7 @@ no cuenta.
 
 ## Qué se puede esperar del formato
 
-- **Puede cambiar hasta la versión 1.0.** Un fichero con otro número de versión no se puede abrir: hay
-  que exportarlo con el `goisam dump` del programa antiguo y cargarlo con el `goisam load` del
-  nuevo.
+- **Puede cambiar hasta la versión 1.0**, pero después no: mira [más abajo](#versiones-del-formato).
 - **Es igual en todos los sistemas**: se puede copiar un fichero de Linux a Windows, o de una máquina de
   64 bits a una de 32.
 - **No está cifrado.** Como se ve en el ejemplo, los textos se pueden leer tal como son.
@@ -398,5 +396,24 @@ no cuenta.
   Una copia hecha con `goisam compact` no tiene los registros borrados.
 - **No escribas en el fichero con otro programa.** Para leerlo, tiene que estar cerrado, o tiene que ser
   una copia hecha con `goisam compact`. Una copia de seguridad es este mismo fichero comprimido con gzip.
+
+### Versiones del formato
+
+El número de las páginas meta es la versión del formato, y no tiene nada que ver con la de goisam:
+la 0.9.0 escribe la versión 3.
+
+- **A partir de goisam 1.0, cualquier 1.x abrirá los ficheros de la 1.0 y de las 1.x anteriores.**
+  Un goisam más antiguo quizá no podrá abrir los de uno más nuevo.
+- **Abrir un fichero nunca lo convierte** a otra versión, y así los programas que ya lo usaban
+  pueden seguir haciéndolo.
+- Si goisam no conoce la versión de un fichero, `Open` da `ErrVersion` y no lo toca. Si el número
+  es más alto que el suyo, hay que actualizar goisam.
+- Hasta la 1.0 el formato puede cambiar sin que el goisam nuevo lea el antiguo. Entonces los datos
+  se sacan con la herramienta de la versión antigua, y se meten con la nueva:
+
+```
+old-goisam dump data.db > data.json
+goisam load new.db data.json
+```
 
 Siguiente: [Referencia](12-reference.md).

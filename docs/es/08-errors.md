@@ -96,6 +96,7 @@ el límite es un cuarto de página. Buscar un texto más largo no es ningún err
 |---|---|---|
 | `ErrFailed` | El disco ha fallado justo al confirmar | Cerrar y volver a abrir |
 | `ErrCorrupt` | El fichero está dañado | Restaurar una copia |
+| `ErrVersion` | El fichero está bien, pero tiene [otra versión del formato](11-file-format.md#versiones-del-formato) | Actualizar goisam, o `dump` y `load` |
 | `ErrTxBroken` | Una operación ha fallado a medias dentro de una transacción | La transacción se descarta sola |
 
 Cuando el disco falla en plena confirmación, no se puede saber si los cambios se han

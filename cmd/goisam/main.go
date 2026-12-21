@@ -25,6 +25,7 @@ import (
 	"math"
 	"os"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/jncss/goisam"
@@ -190,7 +191,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 // explain writes the error and returns the exit code.
 func explain(stderr io.Writer, err error) int {
-	fmt.Fprintln(stderr, "goisam:", err)
+	fmt.Fprintln(stderr, "goisam:", strings.TrimPrefix(err.Error(), "goisam: "))
 	if errors.Is(err, goisam.ErrLocked) {
 		fmt.Fprintln(stderr, "To do this while the program is running, it must open the file with Options.Shared. For backups, it can also call DB.Backup itself.")
 	}

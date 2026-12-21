@@ -121,6 +121,10 @@ var (
 
 	// ErrCorrupt means that the file is damaged, whichever layer detected it.
 	ErrCorrupt = errors.New("goisam: corrupt file")
+
+	// ErrVersion means that the file is not damaged, but was made by a goisam with
+	// another version of the file format, which this one cannot read.
+	ErrVersion = pager.ErrVersion
 )
 
 // Fold simplifies a string as indexes with the text option do: in lower case
@@ -201,7 +205,9 @@ type DB struct {
 	updater atomic.Uint64
 }
 
-// Open opens the file, or creates it if it does not exist.
+// Open opens the file, or creates it if it does not exist. If the file has a
+// version of the format that this goisam cannot read, it returns ErrVersion and
+// does not touch it.
 func Open(path string, opts *Options) (*DB, error) {
 	var o Options
 	if opts != nil {

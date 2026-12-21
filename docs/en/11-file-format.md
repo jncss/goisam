@@ -388,9 +388,7 @@ that it no longer counts.
 
 ## What to expect from the format
 
-- **It may change until version 1.0.** A file with another version number cannot be opened: it has
-  to be exported with `goisam dump` from the old program and loaded with `goisam load` from the new
-  one.
+- **It may change until version 1.0**, but not after: see [below](#versions-of-the-format).
 - **It is the same on all systems**: a file can be copied from Linux to Windows or from a 64-bit
   machine to a 32-bit one.
 - **It is not encrypted.** As the example shows, the texts can be read as they are.
@@ -398,5 +396,24 @@ that it no longer counts.
   made with `goisam compact` does not have the deleted records.
 - **Do not write to the file with another program.** For reading it, it has to be closed, or a copy
   made with `goisam compact`. A backup is this same file compressed with gzip.
+
+### Versions of the format
+
+The number in the meta pages is the version of the format, and has nothing to do with that of
+goisam: 0.9.0 writes version 3.
+
+- **From goisam 1.0 on, every 1.x will open the files of 1.0 and of the 1.x before it.** An
+  older goisam may not be able to open those of a newer one.
+- **Opening a file never converts it** to another version, so the programs that already used it
+  can go on doing so.
+- If goisam does not know the version of a file, `Open` gives `ErrVersion` and does not touch it.
+  If the number is higher than its own, goisam has to be updated.
+- Until 1.0 the format can change without the new goisam reading the old one. Then the data is
+  taken out with the tool of the old version, and put in with the new one:
+
+```
+old-goisam dump data.db > data.json
+goisam load new.db data.json
+```
 
 Next: [Reference](12-reference.md).

@@ -139,6 +139,13 @@ The design is in the comment of [pager/shared.go](internal/pager/shared.go). Wha
 - Each method opens its own transaction, unless the `Store` comes from `With(tx)`.
 - `OpenAll[T]` ([tables.go](tables.go)) synchronizes all the tables in a single transaction. With `Tables[T]` embedded, `Update`/`View` give a **copy** of `T` with its `Store`s bound; within a transaction they carry on in it (they open no nested one: an error of an inner function undoes nothing by itself).
 
+## Changing the file format
+
+- From 1.0 on, every 1.x opens the files of the previous ones from 1.0. Opening never converts a file: a conversion makes a copy (a `goisam upgrade old.db new.db`, when there is a version 4; not before).
+- **Anything that an older goisam would misread or ignore needs a new `version`** in [pager.go](internal/pager/pager.go), even if this one could read both. That includes a new field in the JSON of the catalog, which `json.Unmarshal` skips silently: an old program would write indexes without the new option.
+- In every version, the magic, the version, the page size and the checksum of the meta page stay in their place, so that an old program gives `ErrVersion` and not `ErrCorrupt`. It gives it even if the other meta page is good, because that one would be an old state.
+- `testdata/v0.9.0.*` were made by the published 0.9.0 ([testdata/format.go](testdata/format.go)). `TestOldFile` and `TestOldFiles` read them, write on them and check them. **They are never made again**: each new version of the format adds its own.
+
 ## Contract of the public API
 
 - The root package only adds `DB` and `Tx`; `Table`, `Cursor`, `Def`... are aliases of the types of `internal/table`; all the layers are in `internal/`, so only `goisam` is API. A new error that the user has to check must be re-exported in `goisam.go`. The messages of all the layers begin with `goisam:`, because the user only sees `goisam`.
