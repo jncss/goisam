@@ -24,7 +24,7 @@ estructures `Client`, `Invoice` i `Line`, `shop` és una estructura amb totes le
 | [`Tx.Context`](#txcontext) | El context d'`UpdateContext` o `ViewContext`, o `context.Background()`. |
 | [`DB.Close`](#dbclose) | Tanca el fitxer. |
 | [`DB.Check`](#dbcheck) | Llegeix tot el fitxer i el comprova: sumes de control, estructura i índexs. |
-| [`DB.Stats`](#dbstats) | Comptadors interns: pàgines, espai lliure, memòria cau... |
+| [`DB.Stats`](#dbstats) | Comptadors interns: pàgines, espai lliure, memòria cau, versió del format... |
 | [`DB.CopyTo`](#dbcopyto) | Copia la base de dades a un fitxer nou i compacte, mentre es fa servir. |
 | [`DB.Backup`](#dbbackup) | Fa una còpia de seguretat comprimida i comprovada en una carpeta. |
 | [`BackupOptions`](#backupoptions) | Opcions de `Backup`: `Keep` és quantes còpies de la base de dades cal conservar, comptant-hi la nova; les més velles s'esborren (0 = cap). |
@@ -302,7 +302,7 @@ if err := db.Check(); errors.Is(err, goisam.ErrCorrupt) {
 
 `func (db *DB) Stats() Stats`
 
-Comptadors interns: pàgines, espai lliure, memòria cau...
+Comptadors interns: pàgines, espai lliure, memòria cau, versió del format...
 
 ```go
 s := db.Stats()

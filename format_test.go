@@ -62,6 +62,9 @@ func TestOldFile(t *testing.T) {
 	db, err = Open(path, nil)
 	must(t, err)
 	defer db.Close()
+	if f := db.Stats().Format; f != 3 {
+		t.Fatal("format", f)
+	}
 	if db.Stats().FreelistPages == 0 {
 		t.Fatal("the file should have a free list")
 	}

@@ -137,7 +137,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 |---|---|
 | `goisam show data.db` | Ensenya les taules: camps, índexs i quants registres |
 | `goisam show data.db clients` | Ensenya els registres d'una taula, en columnes |
-| `goisam check data.db` | Comprova tot el fitxer |
+| `goisam check data.db` | Comprova tot el fitxer, i diu la versió del seu format |
 | `goisam dump data.db` | Escriu totes les taules en JSON, un registre per línia |
 | `goisam dump data.db clients` | Només una taula |
 | `goisam load new.db data.json` | Carrega el que ha escrit `dump` |

@@ -329,8 +329,8 @@ func check(db *goisam.DB, out io.Writer) error {
 			return err
 		}
 		st := db.Stats()
-		fmt.Fprintf(out, "ok: %s, %d pages of %d bytes (%d free)\n",
-			plural(len(names), "table", "tables"), st.NumPages, st.PageSize, st.FreePages+st.PendingPages)
+		fmt.Fprintf(out, "ok: %s, %d pages of %d bytes (%d free), format %d\n",
+			plural(len(names), "table", "tables"), st.NumPages, st.PageSize, st.FreePages+st.PendingPages, st.Format)
 		return nil
 	})
 }

@@ -137,7 +137,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 |---|---|
 | `goisam show data.db` | Enseña las tablas: campos, índices y cuántos registros |
 | `goisam show data.db clients` | Enseña los registros de una tabla, en columnas |
-| `goisam check data.db` | Comprueba todo el fichero |
+| `goisam check data.db` | Comprueba todo el fichero, y dice la versión de su formato |
 | `goisam dump data.db` | Escribe todas las tablas en JSON, un registro por línea |
 | `goisam dump data.db clients` | Solo una tabla |
 | `goisam load new.db data.json` | Carga lo que ha escrito `dump` |

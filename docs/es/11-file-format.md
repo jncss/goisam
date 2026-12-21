@@ -400,7 +400,7 @@ no cuenta.
 ### Versiones del formato
 
 El número de las páginas meta es la versión del formato, y no tiene nada que ver con la de goisam:
-la 0.9.0 escribe la versión 3.
+la 0.9.0 escribe la versión 3. `goisam check` la muestra, y `db.Stats().Format` la da.
 
 - **A partir de goisam 1.0, cualquier 1.x abrirá los ficheros de la 1.0 y de las 1.x anteriores.**
   Un goisam más antiguo quizá no podrá abrir los de uno más nuevo.

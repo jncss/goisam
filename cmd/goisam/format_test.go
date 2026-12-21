@@ -24,8 +24,8 @@ func TestOldFiles(t *testing.T) {
 			must(t, err)
 			db := filepath.Join(dir, "data.db")
 			must(t, os.WriteFile(db, data, 0o600))
-			if code, _, errOut := exec("check", db); code != 0 {
-				t.Fatal(errOut)
+			if code, out, errOut := exec("check", db); code != 0 || !strings.HasSuffix(out, ", format 3\n") {
+				t.Fatal(out, errOut)
 			}
 			want := dumpOf(t, db)
 

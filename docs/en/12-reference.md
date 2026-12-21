@@ -24,7 +24,7 @@ structs `Client`, `Invoice` and `Line`, `shop` is a struct with all the tables, 
 | [`Tx.Context`](#txcontext) | The context of `UpdateContext` or `ViewContext`, or `context.Background()`. |
 | [`DB.Close`](#dbclose) | Closes the file. |
 | [`DB.Check`](#dbcheck) | Reads the whole file and checks it: checksums, structure and indexes. |
-| [`DB.Stats`](#dbstats) | Internal counters: pages, free space, cache... |
+| [`DB.Stats`](#dbstats) | Internal counters: pages, free space, cache, version of the format... |
 | [`DB.CopyTo`](#dbcopyto) | Copies the database to a new compact file, while it is in use. |
 | [`DB.Backup`](#dbbackup) | Makes a compressed and checked backup in a folder. |
 | [`BackupOptions`](#backupoptions) | Options of `Backup`: `Keep` is how many backups of the database to keep, counting the new one; the oldest are deleted (0 = none). |
@@ -302,7 +302,7 @@ if err := db.Check(); errors.Is(err, goisam.ErrCorrupt) {
 
 `func (db *DB) Stats() Stats`
 
-Internal counters: pages, free space, cache...
+Internal counters: pages, free space, cache, version of the format...
 
 ```go
 s := db.Stats()

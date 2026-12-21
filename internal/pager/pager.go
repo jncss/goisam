@@ -569,6 +569,7 @@ func (p *Pager) Close() error {
 
 // Stats is a snapshot of internal counters, useful for tests and tools.
 type Stats struct {
+	Format        int // version of the file format
 	PageSize      int
 	TxID          uint64
 	NumPages      uint64
@@ -600,6 +601,7 @@ func (p *Pager) Stats() Stats {
 	m, c := p.meta, p.counts
 	p.mu.Unlock()
 	return Stats{
+		Format:        version,
 		PageSize:      p.pageSize,
 		TxID:          m.TxID,
 		NumPages:      uint64(m.NumPages),

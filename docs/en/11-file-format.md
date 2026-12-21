@@ -400,7 +400,7 @@ that it no longer counts.
 ### Versions of the format
 
 The number in the meta pages is the version of the format, and has nothing to do with that of
-goisam: 0.9.0 writes version 3.
+goisam: 0.9.0 writes version 3. `goisam check` shows it, and `db.Stats().Format` gives it.
 
 - **From goisam 1.0 on, every 1.x will open the files of 1.0 and of the 1.x before it.** An
   older goisam may not be able to open those of a newer one.
