@@ -108,7 +108,7 @@ la mida d'abans i podeu continuar. Esborrar registres també necessita una mica 
 perquè no es modifica mai res al mateix lloc fins que el canvi és confirmat.
 
 Cada pàgina del fitxer porta un codi de comprovació. Si el disc retorna dades
-equivocades, tindreu `ErrCorrupt` en lloc de dades falses. Per recuperar el que es
-pugui d'un fitxer malmès, proveu `goisam dump` taula per taula.
+equivocades, tindreu `ErrCorrupt` en lloc de dades falses. Si no hi ha cap còpia,
+[`goisam recover`](07-file.md#recuperar-un-fitxer-malmès) salva el que es pot llegir d'un fitxer malmès.
 
 Següent: [Receptes](09-recipes.md).

@@ -108,7 +108,7 @@ al tamaño de antes y puedes continuar. Borrar registros también necesita un po
 porque nunca se modifica nada en el mismo sitio hasta que el cambio está confirmado.
 
 Cada página del fichero lleva un código de comprobación. Si el disco devuelve datos
-equivocados, tendrás `ErrCorrupt` en lugar de datos falsos. Para recuperar lo que se
-pueda de un fichero dañado, prueba `goisam dump` tabla por tabla.
+equivocados, tendrás `ErrCorrupt` en lugar de datos falsos. Si no hay ninguna copia,
+[`goisam recover`](07-file.md#recuperar-un-fichero-dañado) salva lo que se puede leer de un fichero dañado.
 
 Siguiente: [Recetas](09-recipes.md).

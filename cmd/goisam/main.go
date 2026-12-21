@@ -8,6 +8,7 @@
 //	goisam compact file new         copies the file to a new one without free space
 //	goisam backup file folder [n]   makes a compressed backup of it in the folder
 //	goisam restore backup new       makes a file from a backup
+//	goisam recover file new         saves what it can of a damaged file
 //	goisam drop file table...       drops tables with all their records
 //	goisam rename file table new    changes the name of a table
 //	goisam clear file table...      deletes all the records of tables
@@ -42,6 +43,7 @@ const usage = `Usage:
   goisam backup file folder [n]
                                 makes a compressed backup of it in the folder
   goisam restore backup new     makes a file from a backup
+  goisam recover file new       saves what it can of a damaged file
   goisam drop file table...     drops tables with all their records
   goisam rename file table new  changes the name of a table
   goisam clear file table...    deletes all the records of tables
@@ -76,6 +78,12 @@ With n, it keeps the n newest copies of this file and deletes the others. If a
 program has the file open, it only works if it opened it in shared mode.
 
 restore checks the new file, which must not exist, and does not touch the backup.
+
+recover is for when a file is damaged and there is no good backup. It does not touch
+it: it writes to a new file all the records that can be read, and tells which ones
+are missing. What cannot be read is looked for as it was before the last change. If a
+record that others refer to is lost, the reference is removed from the table. No
+program can have the file open.
 
 drop drops all the tables given or none. It fails if a table that stays refers to
 one of them. There is no undo: make a backup first. The file does not shrink; the
@@ -170,6 +178,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return explain(stderr, err)
 		}
 		fmt.Fprintln(stdout, "ok:", args[2])
+		return 0
+	case len(args) == 3 && args[0] == "recover":
+		err := recoverFile(args[1], args[2], out)
+		if e := out.Flush(); err == nil {
+			err = e
+		}
+		if err != nil {
+			return explain(stderr, err)
+		}
 		return 0
 	default:
 		fmt.Fprint(stderr, usage)

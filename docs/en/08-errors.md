@@ -107,6 +107,7 @@ its previous size and you can go on. Deleting records also needs some space, bec
 modified in place until the change is committed.
 
 Each page of the file carries a check code. If the disk returns wrong data, you will get `ErrCorrupt`
-instead of false data. To recover what you can from a damaged file, try `goisam dump` table by table.
+instead of false data. If there is no backup, [`goisam recover`](07-file.md#recovering-a-damaged-file) saves what can be
+read of a damaged file.
 
 Next: [Recipes](09-recipes.md).

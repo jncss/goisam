@@ -121,6 +121,35 @@ nombre del fichero antiguo.
 Para consultar una copia sin volver a ella, restáurala con otro nombre. Como es gzip,
 también se puede descomprimir con `gunzip`.
 
+### Recuperar un fichero dañado
+
+Si hay una copia de seguridad reciente, casi siempre es mejor restaurarla. `recover` es para cuando no
+hay ninguna, o para salvar lo que se añadió después:
+
+```
+$ goisam recover data.db new.db
+clients: 1498 records saved
+  2 records are missing:
+    id=41
+    id=42
+invoices: 9120 records saved
+1 page cannot be read: 377
+incomplete: new.db has all that could be saved
+```
+
+- No toca el fichero dañado: escribe uno nuevo, con los índices nuevos, y lo comprueba. Guarda el viejo
+  de todos modos. Ningún programa puede tenerlo abierto.
+- Solo se pierden los registros que estaban en las páginas que no se pueden leer. Si la tabla tiene
+  índices, dicen cuáles son; si no tiene, dice entre qué claves podría haber más.
+- Lo que no se puede leer se busca tal como era antes del último cambio del fichero, y lo dice: esos
+  registros pueden no estar al día.
+- Si se pierde un registro al que se refieren otros, estos se conservan y se quita el `ref` de la
+  tabla. Con `OpenStore` o `OpenAll` habrá que arreglarlo antes, porque lo volverían a poner y darían
+  `ErrNoRef`.
+- Si se daña un valor grande, se pierde todo el registro. Si lo que se daña es la definición de una
+  tabla, se puede perder toda la tabla.
+- Con las dos páginas meta dañadas, al principio del fichero, no se puede recuperar nada.
+
 ## Espacio
 
 El fichero no encoge cuando borras registros: el espacio se reutiliza. Para
@@ -148,6 +177,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam struct data.db` | Escribe las [estructuras de Go](#generar-las-estructuras) de las tablas |
 | `goisam backup data.db backups 30` | Hace una [copia de seguridad](#copias-de-seguridad) y conserva las 30 más nuevas |
 | `goisam restore backups/data-….db.gz new.db` | [Recupera la base de datos](#restaurar) de una copia |
+| `goisam recover data.db new.db` | [Salva lo que puede](#recuperar-un-fichero-dañado) de un fichero dañado |
 
 ### Ver los datos
 

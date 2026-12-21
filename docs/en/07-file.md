@@ -118,6 +118,35 @@ whole backup and never overwrites anything: that is why the old file has to be r
 To query a backup without going back to it, restore it with another name. As it is gzip, `gunzip`
 can decompress it too.
 
+### Recovering a damaged file
+
+If there is a recent backup, restoring it is almost always better. `recover` is for when there is
+none, or to save what was added after it:
+
+```
+$ goisam recover data.db new.db
+clients: 1498 records saved
+  2 records are missing:
+    id=41
+    id=42
+invoices: 9120 records saved
+1 page cannot be read: 377
+incomplete: new.db has all that could be saved
+```
+
+- It does not touch the damaged file: it writes a new one, with new indexes, and checks it. Keep
+  the old one anyway. No program can have it open.
+- Only the records that were in the pages that cannot be read are lost. If the table has indexes, they
+  tell which ones; if not, it says between which keys there could be more.
+- What cannot be read is looked for as it was before the last change to the file, and it says so: those
+  records can be out of date.
+- If a record that others refer to is lost, those are kept and the `ref` is removed from the table.
+  With `OpenStore` or `OpenAll` it will have to be fixed first, because they would set it again and give
+  `ErrNoRef`.
+- If a large value is damaged, the whole record is lost. If what is damaged is the definition of a
+  table, the whole table can be.
+- With both meta pages damaged, at the beginning of the file, nothing can be recovered.
+
 ## Space
 
 The file does not shrink when you delete records: the space is reused. To recover it, make a
@@ -145,6 +174,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam struct data.db` | Writes the [Go structs](#generating-the-structs) of the tables |
 | `goisam backup data.db backups 30` | Makes a [backup](#backups) and keeps the 30 newest ones |
 | `goisam restore backups/data-….db.gz new.db` | [Gets the database back](#restoring) from a backup |
+| `goisam recover data.db new.db` | [Saves what it can](#recovering-a-damaged-file) of a damaged file |
 
 ### Looking at the data
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jncss/goisam/internal/pager"
+	"github.com/jncss/goisam/internal/table"
 )
 
 type fzCity struct {
@@ -154,6 +155,7 @@ func fixChecksum(id pager.PageID, p []byte) {
 // exercise does with a file all that a program could do, and ignores the
 // errors: only panics and hangs matter.
 func exercise(t *testing.T, path string) {
+	salvage(t, path)
 	db, err := Open(path, &Options{MustExist: true, NoSync: true, CachePages: 16})
 	if err != nil {
 		return
@@ -269,5 +271,33 @@ func TestFuzzBase(t *testing.T) {
 	p, err := people.Get(int64(14))
 	if err != nil || len(p.Photo) < fuzzPageSize {
 		t.Fatal(len(p.Photo), err)
+	}
+}
+
+// salvage saves what it can of a file, as goisam recover does. If it finishes,
+// the new file must be correct.
+func salvage(t *testing.T, path string) {
+	src, err := pager.OpenSalvage(path)
+	if err != nil {
+		return
+	}
+	defer src.Close()
+	to := path + ".saved"
+	dst, err := pager.Create(to, &pager.Options{PageSize: src.States()[0].PageSize(), NoSync: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = table.Salvage(src, dst)
+	dst.Close()
+	if err != nil {
+		t.Fatalf("a damaged page must not stop it: %v", err)
+	}
+	db, err := Open(to, &Options{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Check(); err != nil {
+		t.Fatal(err)
 	}
 }

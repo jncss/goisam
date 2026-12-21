@@ -121,6 +121,35 @@ fitxer antic.
 Per consultar una còpia sense tornar-hi, restaureu-la amb un altre nom. Com que és gzip,
 també es pot descomprimir amb `gunzip`.
 
+### Recuperar un fitxer malmès
+
+Si hi ha una còpia de seguretat recent, gairebé sempre és millor restaurar-la. `recover` és per a quan
+no n'hi ha cap, o per salvar el que s'hi va afegir després:
+
+```
+$ goisam recover data.db new.db
+clients: 1498 records saved
+  2 records are missing:
+    id=41
+    id=42
+invoices: 9120 records saved
+1 page cannot be read: 377
+incomplete: new.db has all that could be saved
+```
+
+- No toca el fitxer malmès: n'escriu un de nou, amb els índexs nous, i el comprova. Guardeu el vell
+  igualment. Cap programa no el pot tenir obert.
+- Només es perden els registres que eren a les pàgines que no es poden llegir. Si la taula té índexs,
+  diuen quins són; si no en té, diu entre quines claus n'hi podria haver més.
+- El que no es pot llegir es busca tal com era abans de l'últim canvi del fitxer, i ho diu: aquests
+  registres poden no estar al dia.
+- Si es perd un registre al qual se'n refereixen d'altres, aquests es conserven i es treu el `ref` de la
+  taula. Amb `OpenStore` o `OpenAll` caldrà arreglar-ho abans, perquè el tornarien a posar i donarien
+  `ErrNoRef`.
+- Si es fa malbé un valor gran, es perd tot el registre. Si el que es fa malbé és la definició d'una
+  taula, es pot perdre tota la taula.
+- Amb les dues pàgines meta malmeses, al començament del fitxer, no es pot recuperar res.
+
 ## Espai
 
 El fitxer no s'encongeix quan esborreu registres: l'espai es reutilitza. Per
@@ -148,6 +177,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam struct data.db` | Escriu les [estructures de Go](#generar-les-estructures) de les taules |
 | `goisam backup data.db backups 30` | En fa una [còpia de seguretat](#còpies-de-seguretat) i conserva les 30 més noves |
 | `goisam restore backups/data-….db.gz new.db` | [Recupera la base de dades](#restaurar) d'una còpia |
+| `goisam recover data.db new.db` | [Salva el que pot](#recuperar-un-fitxer-malmès) d'un fitxer malmès |
 
 ### Veure les dades
 
