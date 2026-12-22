@@ -121,3 +121,43 @@ func TestCreateKeepsOptions(t *testing.T) {
 		t.Error("the file was left behind")
 	}
 }
+
+// Publish never replaces what another program has just put at path, with links
+// or without them.
+func TestPublish(t *testing.T) {
+	defer func() { publishFile = publish }()
+	for _, links := range []bool{true, false} {
+		if !links {
+			publishFile = func(a, b string) error { return &os.LinkError{Op: "link", Old: a, New: b, Err: errors.ErrUnsupported} }
+		}
+		path := tmpPath(t)
+		tmp := path + ".tmp"
+		if err := os.WriteFile(tmp, []byte("new"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("theirs"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := Publish(tmp, path); !errors.Is(err, os.ErrExist) {
+			t.Fatal(links, err)
+		}
+		if b, _ := os.ReadFile(path); string(b) != "theirs" {
+			t.Fatalf("links %v: %q", links, b)
+		}
+		if _, err := os.Stat(tmp); err != nil {
+			t.Fatal(links, "tmp must still be there:", err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := Publish(tmp, path); err != nil {
+			t.Fatal(links, err)
+		}
+		if b, _ := os.ReadFile(path); string(b) != "new" {
+			t.Fatalf("links %v: %q", links, b)
+		}
+		if _, err := os.Stat(tmp); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(links, "tmp is left:", err)
+		}
+	}
+}

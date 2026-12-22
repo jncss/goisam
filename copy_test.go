@@ -116,3 +116,34 @@ func TestCopyToFromDamagedFile(t *testing.T) {
 		t.Fatalf("only %d copies failed", failed)
 	}
 }
+
+// If another program creates the destination while the copy is made, the copy
+// fails and what the other program wrote stays.
+func TestCopyToDoesNotReplace(t *testing.T) {
+	db, _ := newDB(t)
+	must(t, insert(db, "Anna"))
+	dst := filepath.Join(t.TempDir(), "copy.db")
+	err := db.copyTo(dst, func(tmp string) error {
+		other, err := Open(dst, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := OpenStore[struct {
+			ID int64 `goisam:"id,key"`
+		}](other, "theirs"); err != nil {
+			return err
+		}
+		return other.Close()
+	})
+	wantErr(t, err, os.ErrExist)
+	if _, err := os.Stat(dst + ".tmp"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the temporary file is left:", err)
+	}
+	other, err := Open(dst, &Options{MustExist: true})
+	must(t, err)
+	defer other.Close()
+	must(t, other.View(func(tx *Tx) error {
+		_, err := tx.Table("theirs")
+		return err
+	}))
+}

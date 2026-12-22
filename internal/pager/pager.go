@@ -380,6 +380,24 @@ func newPager(f *os.File, o Options, m Meta, fileSize int64) *Pager {
 // publishFile is publish; the tests replace it to try systems without links.
 var publishFile = publish
 
+// Publish gives the finished file tmp the name path, and fails (os.ErrExist) if
+// path already exists: unlike os.Rename, it never replaces a file that another
+// program has just created there. On file systems without links, like FAT, it
+// checks that path does not exist and renames, without that guarantee. If it
+// fails, tmp is still there.
+func Publish(tmp, path string) error {
+	err := publishFile(tmp, path)
+	if err == nil || errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if _, e := os.Lstat(path); e == nil {
+		return &os.LinkError{Op: "rename", Old: tmp, New: path, Err: os.ErrExist}
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	return os.Rename(tmp, path)
+}
+
 // Create creates a new file. It fails (os.ErrExist) if it already exists.
 //
 // It fills it under another name and only gives it the final one when it is

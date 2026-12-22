@@ -71,7 +71,7 @@ func recoverFile(path, to string, out io.Writer) (err error) {
 	if _, err := os.Lstat(to); err == nil {
 		return fmt.Errorf("%s already exists", to)
 	}
-	if err := os.Rename(tmp, to); err != nil {
+	if err := pager.Publish(tmp, to); err != nil { // it could have appeared meanwhile
 		return err
 	}
 	pager.SyncDir(to)

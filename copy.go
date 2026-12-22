@@ -59,7 +59,7 @@ func (db *DB) copyTo(path string, check func(tmp string) error) (err error) {
 		err = os.Chmod(tmp, mode) // at the end: they can be read-only
 	}
 	if err == nil {
-		err = os.Rename(tmp, path)
+		err = pager.Publish(tmp, path) // another program could have created path meanwhile
 	}
 	if err != nil {
 		os.Remove(tmp)

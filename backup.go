@@ -237,10 +237,7 @@ func restore(backup, path string) error {
 	}
 	err = checkCopy(tmp)
 	if err == nil {
-		err = absent(path) // another one could have finished meanwhile
-	}
-	if err == nil {
-		err = os.Rename(tmp, path)
+		err = pager.Publish(tmp, path) // something could have appeared at path meanwhile
 	}
 	if err != nil {
 		os.Remove(tmp)
