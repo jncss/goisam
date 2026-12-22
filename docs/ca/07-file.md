@@ -67,7 +67,9 @@ continuen des de l'últim commit.
 - Funciona a Linux, macOS, Windows i BSD. A la resta de sistemes, `Open` dona `ErrNoShared`.
 - Tots els processos han de ser a la mateixa màquina. No serveix en discos de xarxa.
 - Apareix un fitxer `data.db-readers`. No l'esborreu mentre algun procés tingui la
-  base de dades oberta.
+  base de dades oberta. Si s'esborra, o es canvia el nom de la base de dades, mentre s'usa,
+  `Open` dona `ErrLocked` fins que tots els processos la tanquin. Un enllaç simbòlic a la base
+  de dades funciona; un enllaç dur, no.
 - Cada transacció costa uns microsegons més.
 
 ## Còpies de seguretat

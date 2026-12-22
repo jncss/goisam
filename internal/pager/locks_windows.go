@@ -21,6 +21,7 @@ const lockShift = 1 << 61
 // Linux.
 type locks struct {
 	f, data *os.File
+	marked  bool // it has openLock
 }
 
 func openLocks(path string, mode os.FileMode, data *os.File) (*locks, error) {
@@ -28,7 +29,7 @@ func openLocks(path string, mode os.FileMode, data *os.File) (*locks, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &locks{f, data}, nil
+	return &locks{f: f, data: data}, nil
 }
 
 func (l *locks) close() { l.f.Close() }
@@ -73,4 +74,36 @@ func (l *locks) lockedByOther(off int64) (bool, error) {
 		l.unlock(off)
 	}
 	return !ok, err
+}
+
+// markOpen takes a shared lock of openLock in the data file, and tells whether
+// another handle has it too. Windows can only find that out by trying to lock it
+// exclusively, which this handle must do before it has its own; gateLock keeps
+// another one from doing the same in between, and from believing it is alone.
+func (l *locks) markOpen() (bool, error) {
+	if err := l.lock(gateLock); err != nil {
+		return false, err
+	}
+	defer l.unlock(gateLock)
+	alone, err := l.tryLock(openLock)
+	if err != nil {
+		return false, err
+	}
+	if alone {
+		l.unlock(openLock)
+	}
+	ok, _, err := procLockFileEx.Call(l.data.Fd(), lockfileFailImmediately, 0, 1, 0,
+		uintptr(unsafe.Pointer(overlapped(openLock))))
+	if ok == 0 {
+		return false, os.NewSyscallError("LockFileEx", err)
+	}
+	l.marked = true
+	return !alone, nil
+}
+
+func (l *locks) unmarkOpen() {
+	if l.marked {
+		l.unlock(openLock)
+		l.marked = false
+	}
 }

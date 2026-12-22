@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -42,6 +43,13 @@ import (
 //     them in the data file, which is opened and closed elsewhere. With the tag
 //     goisam_posix, Linux uses them too, to test them.
 //
+// All of this only works if every process that has the file open uses the same
+// readers file. The path of the data file is resolved first, so that a symbolic
+// link leads to the same one. And each Pager marks the data file itself as open
+// (markOpen): whoever opens it and finds it open by others, but nobody alive in
+// its readers file, is using another one (the file was renamed, or its readers
+// file deleted, while in use) and gets ErrLocked. A hard link is not detected.
+//
 // A new reader reads the meta and registers, and a writer looks at who is
 // registered, both while holding the lock of the table. So either the writer
 // sees the reader, or the reader comes later and reads the current meta, of
@@ -76,6 +84,9 @@ func openShared(path string, mode os.FileMode, data *os.File) (*shared, error) {
 	if err := sharedSupported(); err != nil {
 		return nil, err
 	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
 	l, err := openLocks(path+ReadersSuffix, mode, data)
 	if err != nil {
 		return nil, err
@@ -107,17 +118,50 @@ func (s *shared) takeSlot() error {
 			return err
 		}
 		if ok {
-			// The slot may belong to a dead process.
-			s.value = 1
-			return s.set(0)
+			break
 		}
 	}
+	err := s.checkOthers()
+	if err == nil {
+		// The slot may belong to a dead process.
+		s.value = 1
+		err = s.set(0)
+	}
+	if err != nil {
+		s.l.unmarkOpen()
+		s.l.unlock(s.slot)
+	}
+	return err
+}
+
+// checkOthers marks the data file as open and fails if somebody else has it
+// open but is not in this readers file. The table must be locked, so that the
+// others of this readers file have their slot already.
+func (s *shared) checkOthers() error {
+	others, err := s.l.markOpen()
+	if err != nil || !others {
+		return err
+	}
+	st, err := s.f.Stat()
+	if err != nil {
+		return err
+	}
+	for off := int64(8); off+8 <= st.Size(); off += 8 {
+		if off == s.slot {
+			continue
+		}
+		if alive, err := s.l.lockedByOther(off); alive || err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("%w: another process has it open with another readers file than %s (was the file renamed, or its readers file deleted, while in use?)", ErrLocked, s.f.Name())
 }
 
 // close releases the slot. Closing the file would be enough, but Windows does
 // not say when it releases the locks then.
 func (s *shared) close() {
 	s.l.unlock(s.slot)
+	s.l.unmarkOpen()
 	s.l.close()
 }
 
@@ -316,6 +360,8 @@ func (s *shared) unlockWrite() { s.l.unlock(writeLock) }
 const (
 	queueLock = 1<<62 + iota
 	writeLock
+	openLock // of the data file, everywhere: a shared one while it is open (markOpen)
+	gateLock // only on Windows, while markOpen looks at openLock
 )
 
 // poll tries to lock until deadline (zero = no limit) or until ctx ends. The

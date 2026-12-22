@@ -17,3 +17,5 @@ func (l *locks) lock(off int64) error                  { return ErrNoShared }
 func (l *locks) tryLock(off int64) (bool, error)       { return false, ErrNoShared }
 func (l *locks) unlock(off int64)                      {}
 func (l *locks) lockedByOther(off int64) (bool, error) { return false, ErrNoShared }
+func (l *locks) markOpen() (bool, error)               { return false, ErrNoShared }
+func (l *locks) unmarkOpen()                           {}

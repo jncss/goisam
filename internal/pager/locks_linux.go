@@ -24,6 +24,7 @@ func sharedSupported() error { return nil }
 // data file.
 type locks struct {
 	f, data *os.File
+	marked  bool // it has openLock
 }
 
 func openLocks(path string, mode os.FileMode, data *os.File) (*locks, error) {
@@ -31,7 +32,7 @@ func openLocks(path string, mode os.FileMode, data *os.File) (*locks, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &locks{f, data}, nil
+	return &locks{f: f, data: data}, nil
 }
 
 func (l *locks) close() { l.f.Close() }
@@ -73,4 +74,23 @@ func (l *locks) unlock(off int64) { l.fcntl(fOFDSetlk, syscall.F_UNLCK, off) }
 func (l *locks) lockedByOther(off int64) (bool, error) {
 	lk, err := l.fcntl(fOFDGetlk, syscall.F_WRLCK, off)
 	return lk.Type != syscall.F_UNLCK, err
+}
+
+// markOpen takes a shared lock of openLock in the data file, and tells whether
+// another Open has it too. It is a read lock, because the data file can be open
+// only for reading, and F_OFD_GETLK does not see those of this same Open.
+func (l *locks) markOpen() (bool, error) {
+	if _, err := l.fcntl(fOFDSetlk, syscall.F_RDLCK, openLock); err != nil {
+		return false, err
+	}
+	l.marked = true
+	lk, err := l.fcntl(fOFDGetlk, syscall.F_WRLCK, openLock)
+	return lk.Type != syscall.F_UNLCK, err
+}
+
+func (l *locks) unmarkOpen() {
+	if l.marked {
+		l.unlock(openLock)
+		l.marked = false
+	}
 }

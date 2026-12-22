@@ -411,3 +411,63 @@ func TestSharedWriterContext(t *testing.T) {
 	tx.Rollback()
 	replaceRoot(t, b, 1) // it has left no lock
 }
+
+// Through a symbolic link it is the same readers file. Under another name that
+// is not a link (the file renamed while open), or after deleting the readers
+// file, it cannot be opened: the others would not see its readers.
+func TestSharedOtherNames(t *testing.T) {
+	path := tmpPath(t)
+	dir := filepath.Dir(path)
+	a := mustCreate(t, path, sharedOpts(512))
+	defer a.Close()
+	replaceRoot(t, a, 1)
+
+	link := filepath.Join(dir, "link.db")
+	if err := os.Symlink(path, link); err != nil {
+		t.Log("without symbolic links:", err)
+	} else {
+		o := sharedOpts(0)
+		o.ReadOnly = true // the data file can only be read
+		b := mustOpen(t, link, o)
+		if _, err := os.Lstat(link + ReadersSuffix); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("another readers file:", err)
+		}
+		r, err := b.BeginRead()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range 50 {
+			replaceRoot(t, a, byte(i))
+		}
+		if n := a.Stats().PendingPages; n < 50 {
+			t.Fatalf("the reader through the link only retains %d pages", n)
+		}
+		if err := errors.Join(r.Close(), b.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	moved := filepath.Join(dir, "moved.db")
+	if err := os.Rename(path, moved); err != nil {
+		t.Log("an open file cannot be renamed:", err) // Windows
+	} else {
+		if _, err := Open(moved, sharedOpts(0)); !errors.Is(err, ErrLocked) {
+			t.Fatalf("renamed while open: %v", err)
+		}
+		if err := os.Rename(moved, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(path + ReadersSuffix); err != nil {
+		t.Log("an open readers file cannot be deleted:", err) // Windows
+	} else if _, err := Open(path, sharedOpts(0)); !errors.Is(err, ErrLocked) {
+		t.Fatalf("readers file deleted while open: %v", err)
+	}
+
+	// The one that was open goes on, and once it is closed the file opens again.
+	replaceRoot(t, a, 2)
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mustOpen(t, path, sharedOpts(0)).Close()
+}

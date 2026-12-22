@@ -66,6 +66,8 @@ the last commit.
 - It works on Linux, macOS, Windows and BSD. On other systems, `Open` gives `ErrNoShared`.
 - All the processes must be on the same machine. It does not work on network drives.
 - A file `data.db-readers` shows up. Do not delete it while any process has the database open.
+  If it is deleted, or the database is renamed, while in use, `Open` gives `ErrLocked` until all
+  the processes close it. A symbolic link to the database works; a hard link does not.
 - Each transaction costs a few more microseconds.
 
 ## Backups
