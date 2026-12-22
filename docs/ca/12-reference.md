@@ -360,7 +360,7 @@ err := goisam.Restore("backups/data-20261231-235959Z.db.gz", "data.db")
 
 `func (db *DB) Dump(w io.Writer, tables ...string) error`
 
-Escriu les taules en JSON, un objecte per línia, mentre la base de dades es fa servir. Sense noms, totes. A diferència d'una còpia de seguretat, no depèn del format del fitxer.
+Escriu les taules en JSON, un objecte per línia, mentre la base de dades es fa servir. Sense noms, totes. L'última línia diu quantes taules i registres hi ha, perquè `Load` s'adoni si s'ha tallat. A diferència d'una còpia de seguretat, no depèn del format del fitxer.
 
 ```go
 f, err := os.Create("data.json")
@@ -375,7 +375,7 @@ err = db.Dump(f)
 
 `func Load(path string, r io.Reader) (LoadStats, error)`
 
-Carrega el que escriu `Dump`. Si `path` no existeix el crea; si existeix, hi afegeix les taules i els registres. Tot o res.
+Carrega el que escriu `Dump`. Si `path` no existeix el crea; si existeix, hi afegeix les taules i els registres. Tot o res. Un dump tallat no es carrega.
 
 ```go
 f, err := os.Open("data.json")

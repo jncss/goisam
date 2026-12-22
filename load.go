@@ -32,11 +32,12 @@ type LoadStats struct {
 // without the serial, which then takes the next value.
 //
 // If the file does not exist, Load creates it: it fills it under the name
-// path+".tmp", in several transactions, and only renames it when it is complete.
-// If it already exists, it creates the tables that are missing and adds the
-// records to those that are there, which must have the same definition; then
-// everything goes in a single transaction. Either everything is loaded or
-// nothing is, and the error tells the line.
+// path+".load", in several transactions, and when it is complete it makes path
+// with CopyTo, compact. If it already exists, it creates the tables that are
+// missing and adds the records to those that are there, which must have the same
+// definition; then everything goes in a single transaction. Either everything is
+// loaded or nothing is, and the error tells the line. A dump that has been cut,
+// whose line {"end": ...} is missing or does not match, does not load.
 func Load(path string, r io.Reader) (LoadStats, error) {
 	st, err := load(path, r)
 	if err != nil {
@@ -54,7 +55,7 @@ func load(path string, in io.Reader) (st LoadStats, err error) {
 		return st, err
 	}
 	if isNew {
-		target += ".tmp"
+		target += ".load"
 		l.limit = loadBatch
 		if _, err := os.Lstat(target); err == nil {
 			return st, fmt.Errorf("%s already exists: another load is running, or one was left halfway", target)
@@ -82,18 +83,28 @@ func load(path string, in io.Reader) (st LoadStats, err error) {
 	}
 	if isNew {
 		if err == nil {
-			err = os.Rename(target, path)
+			err = compactTo(target, path)
 		}
-		if err != nil {
-			os.Remove(target)
-		} else {
-			pager.SyncDir(path)
-		}
+		os.Remove(target)
 	}
 	if err != nil {
 		return st, err
 	}
 	return LoadStats{l.tables, l.rows}, nil
+}
+
+// compactTo copies the file that has just been loaded to path, with full pages:
+// loading in the order of the key leaves them half empty.
+func compactTo(loaded, path string) error {
+	db, err := Open(loaded, &Options{MustExist: true, NoSync: true})
+	if err != nil {
+		return err
+	}
+	err = db.CopyTo(path)
+	if e := db.Close(); err == nil {
+		err = e
+	}
+	return err
 }
 
 type loader struct {
@@ -110,7 +121,25 @@ type loader struct {
 	refs map[string][]Field
 
 	tables, rows int
+
+	// inDump is whether a line {"dump": ...} has come without its {"end": ...};
+	// dumpTables and dumpRows are what has come since.
+	inDump               bool
+	dumpTables, dumpRows int
 }
+
+// The format of the lines that Dump writes at the start and at the end.
+const dumpFormat = 1
+
+type (
+	dumpStart struct {
+		Format int `json:"format"`
+	}
+	dumpEnd struct {
+		Tables  int `json:"tables"`
+		Records int `json:"records"`
+	}
+)
 
 // batch reads lines until there are none left or the limit is passed.
 func (l *loader) batch(tx *Tx) error {
@@ -136,6 +165,9 @@ func (l *loader) batch(tx *Tx) error {
 			}
 		}
 		if l.eof {
+			if l.inDump {
+				return fmt.Errorf(`line %d: the dump is incomplete: the line {"end": ...} is missing`, l.line)
+			}
 			return l.addRefs(tx)
 		}
 	}
@@ -165,7 +197,11 @@ func (l *loader) load(tx *Tx, t *Table, line []byte) (*Table, error) {
 	if err != nil {
 		return nil, err
 	}
+	if name, ok := isMark(obj); ok {
+		return nil, l.mark(name, obj[name])
+	}
 	if isHeader(obj) {
+		l.dumpTables++
 		return l.startTable(tx, line)
 	}
 	if t == nil {
@@ -189,7 +225,57 @@ func (l *loader) load(tx *Tx, t *Table, line []byte) (*Table, error) {
 		return nil, fmt.Errorf("table %q has no field %q", l.name, name)
 	}
 	l.rows++
+	l.dumpRows++
 	return t, t.Insert(row...)
+}
+
+// isMark tells whether a line is the start or the end of a dump. A record
+// cannot look like one: the value of a field is never an object, except
+// {"base64": ...}.
+func isMark(obj map[string]json.RawMessage) (string, bool) {
+	for name, raw := range obj {
+		if len(obj) != 1 || (name != "dump" && name != "end") || len(raw) == 0 || raw[0] != '{' {
+			return "", false
+		}
+		v, err := parseObject(raw)
+		return name, err == nil && v["base64"] == nil
+	}
+	return "", false
+}
+
+// mark processes the line {"dump": ...} or {"end": ...}: the end of a dump
+// tells how many tables and records it has, so that one that has been cut is
+// noticed.
+func (l *loader) mark(name string, raw json.RawMessage) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if name == "dump" {
+		var v dumpStart
+		if err := dec.Decode(&v); err != nil {
+			return err
+		}
+		if v.Format != dumpFormat {
+			return fmt.Errorf("format %d of dump: it was made by a newer goisam", v.Format)
+		}
+		if l.inDump {
+			return errors.New(`the dump before is incomplete: the line {"end": ...} is missing`)
+		}
+		l.inDump, l.dumpTables, l.dumpRows = true, 0, 0
+	} else {
+		var v dumpEnd
+		if err := dec.Decode(&v); err != nil {
+			return err
+		}
+		if !l.inDump {
+			return errors.New(`the line {"end": ...} has no {"dump": ...} before`)
+		}
+		if v.Tables != l.dumpTables || v.Records != l.dumpRows {
+			return fmt.Errorf("the dump is incomplete: it has %d tables and %d records, and %d and %d have come", v.Tables, v.Records, l.dumpTables, l.dumpRows)
+		}
+		l.inDump = false
+	}
+	l.name = "" // a record needs a header first
+	return nil
 }
 
 // isHeader tells the header apart from a record with fields of the same names:

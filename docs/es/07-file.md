@@ -217,6 +217,11 @@ Para procesar los datos con otro programa, usa `dump`.
 misma definición, y se le añaden los registros. Si hay algún error, dice en qué
 línea está y no carga nada.
 
+`dump` empieza con una línea `{"dump":{"format":1}}` y acaba con otra que dice cuántas tablas
+y registros tiene, `{"end":{"tables":2,"records":358}}`. Si un fichero se ha cortado, `load` se da
+cuenta y no carga nada. Sin estas líneas, como en un fichero escrito a mano o por goisam 0.12 o
+anterior, carga todo lo que hay. Un fichero nuevo queda compacto, como el de `compact`.
+
 Desde un programa, son `db.Dump(w)` y `goisam.Load(path, r)`: ver
 [la referencia](12-reference.md#dbdump).
 

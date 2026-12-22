@@ -214,6 +214,11 @@ To process the data with another program, use `dump`.
 same definition, and the records are added to it. If there is any error, it tells the line and
 loads nothing.
 
+`dump` begins with a line `{"dump":{"format":1}}` and ends with another that says how many tables
+and records it has, `{"end":{"tables":2,"records":358}}`. If a file has been cut, `load` notices
+and loads nothing. Without these lines, as in a file written by hand or by goisam 0.12 or
+earlier, it loads all there is. A new file comes out compact, like that of `compact`.
+
 From a program, it is `db.Dump(w)` and `goisam.Load(path, r)`: see
 [the reference](12-reference.md#dbdump).
 

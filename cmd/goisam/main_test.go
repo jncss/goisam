@@ -70,10 +70,11 @@ func TestDump(t *testing.T) {
 {"z":1,"a":{"base64":"/w=="},"f":"NaN","b":""}
 `
 	empty := `{"table":"empty","definition":{"fields":[{"name":"k","type":"bool"}],"key":[{"field":"k"}]}}` + "\n"
-	if code, out, errOut := exec("dump", path); code != 0 || out != empty+tableT || errOut != "" {
+	start := `{"dump":{"format":1}}` + "\n"
+	if code, out, errOut := exec("dump", path); code != 0 || out != start+empty+tableT+`{"end":{"tables":2,"records":3}}`+"\n" || errOut != "" {
 		t.Fatalf("%d\n%s\n%s", code, out, errOut)
 	}
-	if code, out, _ := exec("dump", path, "t"); code != 0 || out != tableT {
+	if code, out, _ := exec("dump", path, "t"); code != 0 || out != start+tableT+`{"end":{"tables":1,"records":3}}`+"\n" {
 		t.Fatalf("%d\n%s", code, out)
 	}
 	if code, out, errOut := exec("dump", path, "nothing"); code != 1 || out != "" || !strings.Contains(errOut, "does not exist") {
@@ -310,7 +311,7 @@ func TestRename(t *testing.T) {
 	if code != 0 || out != "renamed: t to u\n" || errOut != "" {
 		t.Fatalf("%d %q %q", code, out, errOut)
 	}
-	if code, out, _ := exec("dump", path, "u"); code != 0 || !strings.HasPrefix(out, `{"table":"u",`) || strings.Count(out, "\n") != 4 {
+	if code, out, _ := exec("dump", path, "u"); code != 0 || !strings.Contains(out, "\n"+`{"table":"u",`) || strings.Count(out, "\n") != 6 {
 		t.Fatal(code, out)
 	}
 	for _, args := range [][]string{{"t", "v"}, {"u", "empty"}, {"u", ""}} {
@@ -365,7 +366,7 @@ func TestClear(t *testing.T) {
 	if want := "cleared: children (1 record)\ncleared: t (3 records)\ncleared: parents (2 records)\n"; code != 0 || errOut != "" || out != want {
 		t.Fatalf("%d %q %q", code, out, errOut)
 	}
-	if code, out, _ := exec("dump", path, "t"); code != 0 || strings.Count(out, "\n") != 1 {
+	if code, out, _ := exec("dump", path, "t"); code != 0 || strings.Count(out, "\n") != 3 {
 		t.Fatal(code, out)
 	}
 	if code, _, _ := exec("check", path); code != 0 {
@@ -434,7 +435,7 @@ func mustLoad(t *testing.T, in string, args ...string) string {
 
 func noFile(t *testing.T, path string) {
 	t.Helper()
-	for _, p := range []string{path, path + ".tmp"} {
+	for _, p := range []string{path, path + ".tmp", path + ".load"} {
 		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%s: it must not be there (%v)", p, err)
 		}

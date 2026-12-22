@@ -217,6 +217,11 @@ Per processar les dades amb un altre programa, feu servir `dump`.
 mateixa definició, i s'hi afegeixen els registres. Si hi ha cap error, diu a quina
 línia és i no carrega res.
 
+`dump` comença amb una línia `{"dump":{"format":1}}` i acaba amb una altra que diu quantes taules
+i registres té, `{"end":{"tables":2,"records":358}}`. Si un fitxer s'ha tallat, `load` se n'adona
+i no carrega res. Sense aquestes línies, com en un fitxer escrit a mà o per goisam 0.12 o
+anterior, carrega tot el que hi ha. Un fitxer nou queda compacte, com el de `compact`.
+
 Des d'un programa, són `db.Dump(w)` i `goisam.Load(path, r)`: vegeu
 [la referència](12-reference.md#dbdump).
 

@@ -56,7 +56,7 @@ func mustLoad(t *testing.T, in string, args ...string) string {
 
 func noFile(t *testing.T, path string) {
 	t.Helper()
-	for _, p := range []string{path, path + ".tmp"} {
+	for _, p := range []string{path, path + ".tmp", path + ".load"} {
 		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%s: it must not be there (%v)", p, err)
 		}
@@ -162,7 +162,7 @@ func TestLoadByHand(t *testing.T) {
 {"id":11,"name":"Carla","age":null}
 `
 	got := dumpOf(t, path)
-	if _, rows, _ := strings.Cut(got, "\n"); rows != want {
+	if lines := strings.SplitAfterN(got, "\n", 3); lines[2] != want+`{"end":{"tables":1,"records":3}}`+"\n" {
 		t.Fatal(got)
 	}
 	// It is added to the table that is already there, and another one is created.
@@ -237,14 +237,17 @@ func TestLoadErrors(t *testing.T) {
 func TestLoadFiles(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "n.db")
-	must(t, os.WriteFile(path+".tmp", []byte("mine"), 0o600))
-	if got := loadErr(header, path); !strings.Contains(got, "already exists") {
-		t.Fatal(got)
+	for _, other := range []string{path + ".load", path + ".tmp"} { // that of Load, that of CopyTo
+		must(t, os.WriteFile(other, []byte("mine"), 0o600))
+		if got := loadErr(header, path); !strings.Contains(got, "already exists") && !strings.Contains(got, "halfway") {
+			t.Fatal(got)
+		}
+		if b, _ := os.ReadFile(other); string(b) != "mine" {
+			t.Fatalf("%q", b)
+		}
+		must(t, os.Remove(other))
+		noFile(t, path)
 	}
-	if b, _ := os.ReadFile(path + ".tmp"); string(b) != "mine" {
-		t.Fatalf("%q", b)
-	}
-	must(t, os.Remove(path+".tmp"))
 	must(t, os.WriteFile(path, []byte("not goisam"), 0o600))
 	if got := loadErr(header, path); !strings.Contains(got, "corrupt") {
 		t.Fatal(got)
@@ -261,7 +264,7 @@ func TestLoadRowThatLooksLikeAHeader(t *testing.T) {
 {"table":"t","definition":{"base64":"/w=="}}
 `
 	mustLoad(t, in, path)
-	if got := dumpOf(t, path); got != in {
+	if got := dumpOf(t, path); got != `{"dump":{"format":1}}`+"\n"+in+`{"end":{"tables":1,"records":1}}`+"\n" {
 		t.Fatal(got)
 	}
 }
@@ -304,7 +307,7 @@ func TestLoadRefs(t *testing.T) {
 		t.Fatalf("%s\n%s", got, want)
 	}
 	// To a file that already has the tables, also if they come up twice.
-	header, _, _ := strings.Cut(want, "\n")
+	header := strings.SplitN(want, "\n", 3)[1]
 	more := header + "\n" + `{"id":8,"parent":9,"z":"s"}` + "\n" + header + "\n" + `{"id":9,"z":"s"}` + "\n"
 	zones := want[strings.Index(want, `{"table":"zones"`):]
 	zones, _, _ = strings.Cut(zones, "\n")
@@ -315,7 +318,7 @@ func TestLoadRefs(t *testing.T) {
 		t.Fatal("it was left half done")
 	}
 	mustLoad(t, more+zones+"\n"+`{"id":"s"}`, dst)
-	if got := dumpOf(t, dst); strings.Count(got, `"ref"`) != 2 || strings.Count(got, "\n") != 8 {
+	if got := dumpOf(t, dst); strings.Count(got, `"ref"`) != 2 || strings.Count(got, "\n") != 10 {
 		t.Fatal(got)
 	}
 	// A single table cannot be loaded without the other one.
@@ -403,4 +406,111 @@ func FuzzLoad(f *testing.F) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// A dump cut at any line, or with the counts changed, does not load.
+func TestLoadCutDump(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "a.db")
+	must(t, os.WriteFile(src, fuzzBase(t), 0o600))
+	full := dumpOf(t, src)
+	lines := strings.SplitAfter(full, "\n")
+	lines = lines[:len(lines)-1] // after the last "\n"
+	if !strings.HasPrefix(lines[len(lines)-1], `{"end":{"tables":`) {
+		t.Fatal(lines[len(lines)-1])
+	}
+	dir := t.TempDir()
+	for n := 1; n < len(lines); n++ {
+		in := strings.Join(lines[:n], "")
+		path := filepath.Join(dir, fmt.Sprint(n, ".db"))
+		if got := loadErr(in, path); !strings.Contains(got, "incomplete") && !strings.Contains(got, "no tables") {
+			t.Fatalf("%d lines: %q", n, got)
+		}
+		noFile(t, path)
+		// Also cut in the middle of the last line.
+		if got := loadErr(in[:len(in)-2], path); got == "" {
+			t.Fatalf("%d lines and a half: it loaded", n)
+		}
+		noFile(t, path)
+	}
+	last := lines[len(lines)-1]
+	for _, bad := range []string{
+		strings.Replace(last, `"records":`, `"records":1`, 1),
+		strings.Replace(last, `"tables":`, `"tables":1`, 1),
+	} {
+		if got := loadErr(strings.Join(lines[:len(lines)-1], "")+bad, filepath.Join(dir, "x.db")); !strings.Contains(got, "incomplete") {
+			t.Fatal(got)
+		}
+	}
+	// Two dumps one after the other load as one.
+	path := filepath.Join(dir, "two.db")
+	b := filepath.Join(t.TempDir(), "b.db")
+	mustLoad(t, `{"dump":{"format":1}}`+"\n"+header+"\n"+`{"name":"Anna"}`+"\n"+`{"end":{"tables":1,"records":1}}`, b)
+	st, err := Load(path, strings.NewReader(full+dumpOf(t, b)))
+	if err != nil || st.Records != strings.Count(full, "\n")-strings.Count(full, `{"table":`)-2+1 {
+		t.Fatal(st, err)
+	}
+}
+
+func TestLoadMarks(t *testing.T) {
+	start, end := `{"dump":{"format":1}}`, `{"end":{"tables":1,"records":1}}`
+	body := header + "\n" + `{"name":"Anna"}` + "\n"
+	for _, c := range []struct{ in, want string }{
+		{end, "has no"},
+		{body + end, "has no"},
+		{start + "\n" + start + "\n" + body + end, "line 2: the dump before is incomplete"},
+		{start + "\n" + body + start + "\n" + body + end, "line 4: the dump before is incomplete"},
+		{start + "\n" + body, "line 4: the dump is incomplete"},
+		{`{"dump":{"format":2}}` + "\n" + body + end, "newer goisam"},
+		{`{"dump":{"format":1,"x":1}}` + "\n" + body + end, "unknown field"},
+		{start + "\n" + body + `{"end":{"tables":1,"records":1,"x":1}}`, "unknown field"},
+		{start + "\n" + body + end + "\n" + `{"name":"Biel"}`, "must come before the first record"},
+	} {
+		path := filepath.Join(t.TempDir(), "x.db")
+		if got := loadErr(c.in, path); !strings.Contains(got, c.want) {
+			t.Errorf("%q: %q, want %q", c.in, got, c.want)
+		}
+		noFile(t, path)
+	}
+	// Records of tables with one field called dump or end are not marks.
+	in := `{"table":"end","definition":{"fields":[{"name":"end","type":"string"}],"key":[{"field":"end"}]}}
+{"end":{"base64":"/w=="}}
+{"end":"x"}
+{"table":"dump","definition":{"fields":[{"name":"dump","type":"bytes"}],"key":[{"field":"dump"}]}}
+{"dump":"AQI="}
+`
+	path := filepath.Join(t.TempDir(), "x.db")
+	if out := mustLoad(t, in, path); out != "ok: 2 tables, 3 records\n" {
+		t.Fatal(out)
+	}
+	again := filepath.Join(t.TempDir(), "y.db")
+	want := dumpOf(t, path)
+	mustLoad(t, want, again)
+	if got := dumpOf(t, again); got != want {
+		t.Fatal(got)
+	}
+}
+
+// A new file comes out compact: loading in the order of the key leaves the
+// pages half full.
+func TestLoadCompacts(t *testing.T) {
+	dir := t.TempDir()
+	var in strings.Builder
+	in.WriteString(header + "\n")
+	for i := range 20000 {
+		fmt.Fprintf(&in, `{"name":"name %08d","age":%d}`+"\n", i, i)
+	}
+	path := filepath.Join(dir, "a.db")
+	mustLoad(t, in.String(), path)
+	db, err := Open(path, &Options{MustExist: true})
+	must(t, err)
+	loaded := db.Stats().NumPages
+	compact := filepath.Join(dir, "c.db")
+	must(t, db.CopyTo(compact))
+	must(t, db.Close())
+	c, err := Open(compact, &Options{MustExist: true, ReadOnly: true})
+	must(t, err)
+	defer c.Close()
+	if want := c.Stats().NumPages; loaded != want {
+		t.Fatalf("%d pages, compact %d", loaded, want)
+	}
 }
