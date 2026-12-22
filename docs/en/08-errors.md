@@ -74,7 +74,8 @@ They come up right away, the first time that code runs:
 | `ErrReadOnly` | Trying to write within a `View`, or with a file opened with `ReadOnly` |
 | `ErrTxDone`, `ErrClosed` | Using a finished transaction or a closed database |
 | `ErrNoShared` | `Options.Shared` is not available on this system |
-| `ErrNoTable`, `ErrTableExists`, `ErrIndexExists`, `ErrNoSerial` | Only with [tables without structs](10-dynamic-tables.md) |
+| `ErrNoTable` | The table does not exist: `OpenStore` or `OpenAll` with [`MustExist`](07-file.md#mustexist), or `tx.Table` |
+| `ErrTableExists`, `ErrIndexExists`, `ErrNoSerial` | Only with [tables without structs](10-dynamic-tables.md) |
 
 ## Limits
 

@@ -27,7 +27,7 @@
 // A Tx, its tables and its cursors are only valid within the function that
 // receives them and from a single goroutine. Calling Update or Close from
 // within an Update cannot work, because they would wait for themselves: they
-// return ErrBusy.
+// return ErrNeedWith.
 //
 // # Several processes
 //
@@ -44,6 +44,9 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -153,8 +156,15 @@ type Options struct {
 	// is committed (0 = as many as make 64 MB, negative = no limit).
 	TxPages int
 
-	FileMode  os.FileMode // permissions when creating the file (0600 by default)
-	MustExist bool        // do not create the file if it does not exist
+	FileMode os.FileMode // permissions when creating the file (0600 by default)
+
+	// MustExist does not create the file if it does not exist, nor the tables:
+	// if one is missing, OpenStore and OpenAll return ErrNoTable and change
+	// nothing. The tables that are there are adapted to their structs as always.
+	// It is to be sure that a file is what is expected. A program that will need
+	// new tables some day has to open the file without it to create them.
+	// CreateTable and Load do create tables.
+	MustExist bool
 
 	// NoSync does not wait for the data to reach the disk. It is much faster, but
 	// if the machine goes down data can be lost or the file damaged.
@@ -194,10 +204,11 @@ func (o *Options) pager() *pager.Options {
 
 // DB is an open file. Several goroutines can use it at once.
 type DB struct {
-	p        *pager.Pager
-	path     string // as it was given to Open; in memory, memoryName
-	readOnly bool
-	defs     table.Cache
+	p         *pager.Pager
+	path      string // as it was given to Open; in memory, memoryName
+	readOnly  bool
+	mustExist bool // the tables are not created either
+	defs      table.Cache
 
 	// updater is the goroutine that is within an Update, or 0. It is only used to
 	// report right away an error that would otherwise have to be waited for or
@@ -226,7 +237,7 @@ func Open(path string, opts *Options) (*DB, error) {
 		}
 		return nil, err
 	}
-	return &DB{p: p, path: path, readOnly: o.ReadOnly}, nil
+	return &DB{p: p, path: path, readOnly: o.ReadOnly, mustExist: o.MustExist}, nil
 }
 
 // memoryName is the name that the backups of a database in memory start with.
@@ -360,6 +371,28 @@ func (db *DB) syncTables(f func(tx *Tx) error) error {
 		err = fmt.Errorf("%w: the file is open with ReadOnly, and the tables do not match the structs: %w", ErrSchema, err)
 	}
 	return err
+}
+
+// mustHave returns ErrNoTable, with their names, if any of the tables is missing
+// and the file was opened with MustExist.
+func (tx *Tx) mustHave(models ...*model) error {
+	if !tx.db.mustExist {
+		return nil
+	}
+	have, err := tx.Tables()
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, m := range models {
+		if !slices.Contains(have, m.def.Name) {
+			missing = append(missing, strconv.Quote(m.def.Name))
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("%w: %s (with MustExist it is not created)", ErrNoTable, strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // viewStore is View for a Store without a transaction. Within an Update it is

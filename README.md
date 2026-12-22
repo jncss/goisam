@@ -52,6 +52,19 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
 - **[In memory](docs/en/07-file.md#in-memory)** too, without a file, for tests and temporary data.
 - **Backups**, compressed and checked, while the database is in use.
 
+## When to choose something else
+
+- **You need SQL**, or programs in other languages have to open the file: use SQLite, which also
+  works [without cgo](https://pkg.go.dev/modernc.org/sqlite).
+- **Many small writes per second.** Each transaction waits for the disk, and only one writes at a
+  time: about 150 per second on our machine, where SQLite does two or three times as many. Grouped,
+  100 records in each one, they are 12,000 records per second. Here are
+  [all the figures](compare/README.md).
+- **Several machines** have to use the same data. goisam has no server and no replication, and does
+  not work on network drives: use PostgreSQL, for example.
+- **The file has to be encrypted.** goisam does not do it: encrypt the disk, or the fields from
+  your program.
+
 ## Documentation
 
 **[The guide](docs/en/README.md)** explains everything with examples. To get started:
@@ -69,7 +82,9 @@ and invoices.
 go get github.com/jncss/goisam
 ```
 
-Go 1.23 or later is required. There is also a [tool](docs/en/07-file.md#the-goisam-tool) to
+Go 1.26 or later is required: goisam supports the last two versions of Go, as Go itself does.
+
+There is also a [tool](docs/en/07-file.md#the-goisam-tool) to
 view the data, to check, export, import, compact, back up, recover and upgrade files, to drop and rename tables, and to write their Go structs:
 
 ```

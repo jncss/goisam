@@ -211,7 +211,7 @@ How to open the file: cache, permissions, `Shared` for several processes, `ReadO
 
 ```go
 db, err := goisam.Open("data.db", &goisam.Options{
-	MustExist:   true,        // do not create it
+	MustExist:   true,        // create neither the file nor the tables
 	Shared:      true,        // other processes can open it too
 	BusyTimeout: time.Minute, // how long Update waits for its turn
 })
@@ -467,7 +467,7 @@ Explained in [Structs and tags](02-structs.md) and [Transactions](05-transaction
 
 `func OpenStore[T any](db *DB, name string) (*Store[T], error)`
 
-Opens a table to keep `T` structs, and creates it or adapts it to `T`. The tags are in [Structs and tags](02-structs.md).
+Opens a table to keep `T` structs, and creates it or adapts it to `T`. With [`MustExist`](07-file.md#mustexist) it does not create it: `ErrNoTable`. The tags are in [Structs and tags](02-structs.md).
 
 ```go
 clients, err := goisam.OpenStore[Client](db, "clients")
@@ -480,7 +480,7 @@ if err != nil {
 
 `func OpenAll[T any](db *DB) (*T, error)`
 
-Opens all the tables of a struct that embeds `Tables`, in a single transaction.
+Opens all the tables of a struct that embeds `Tables`, in a single transaction. With [`MustExist`](07-file.md#mustexist), if any is missing, `ErrNoTable`.
 
 ```go
 type Shop struct {

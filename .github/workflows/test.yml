@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        go: ["1.23", stable]
+        go: [oldstable, stable] # the two that Go supports; go.mod asks for the first one
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

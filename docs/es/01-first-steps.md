@@ -4,7 +4,7 @@
 
 ## Instalarlo
 
-Hace falta Go 1.23 o posterior.
+Hace falta Go 1.26 o posterior.
 
 ```
 go get github.com/jncss/goisam

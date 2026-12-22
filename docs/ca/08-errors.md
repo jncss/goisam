@@ -75,7 +75,8 @@ Surten de seguida, la primera vegada que s'executa aquell codi:
 | `ErrReadOnly` | S'intenta escriure dins d'un `View`, o amb un fitxer obert amb `ReadOnly` |
 | `ErrTxDone`, `ErrClosed` | Es fa servir una transacció acabada o una base de dades tancada |
 | `ErrNoShared` | `Options.Shared` no és en aquest sistema |
-| `ErrNoTable`, `ErrTableExists`, `ErrIndexExists`, `ErrNoSerial` | Només amb [taules sense estructures](10-dynamic-tables.md) |
+| `ErrNoTable` | La taula no existeix: `OpenStore` o `OpenAll` amb [`MustExist`](07-file.md#mustexist), o `tx.Table` |
+| `ErrTableExists`, `ErrIndexExists`, `ErrNoSerial` | Només amb [taules sense estructures](10-dynamic-tables.md) |
 
 ## Límits
 

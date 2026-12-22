@@ -10,8 +10,7 @@ go run . -dir $HOME             # 200,000 records, the median of three rounds
 go run . -dir $HOME -n 2000000 -rounds 1
 ```
 
-`-dir` must be on the disk to measure: `/tmp` is usually memory. It needs a C compiler and a more
-recent Go than goisam does.
+`-dir` must be on the disk to measure: `/tmp` is usually memory. It needs a C compiler.
 
 ## Results
 

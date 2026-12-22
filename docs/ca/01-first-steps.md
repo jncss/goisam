@@ -4,7 +4,7 @@
 
 ## Instal·lar-lo
 
-Cal Go 1.23 o posterior.
+Cal Go 1.26 o posterior.
 
 ```
 go get github.com/jncss/goisam

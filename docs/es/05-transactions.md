@@ -93,7 +93,7 @@ err = shop.Update(func(s *Shop) error {
 ```
 
 - `OpenAll` crea o adapta todas las tablas en una sola transacción: si una no encaja,
-  no toca ninguna.
+  no toca ninguna. Con [`MustExist`](07-file.md#mustexist) no las crea.
 - `shop.View` hace lo mismo para leer.
 - `shop.Update` es la transacción, y `s.Clients.Update(&anna)` sustituye un registro, como
   hace `clients.Update` fuera: comparten el nombre pero no el trabajo.
