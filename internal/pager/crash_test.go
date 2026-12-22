@@ -373,6 +373,13 @@ func (s *crashSim) commit(i int) {
 	}
 }
 
+// found are seeds that found a bug, by shared.
+var found = map[bool][]int64{
+	// A torn meta page of a commit that failed, and a new commit with the same
+	// txid, also torn, made up a valid meta that was of neither (secureMeta).
+	false: {116668},
+}
+
 func TestPowerLoss(t *testing.T) {
 	for _, shared := range []bool{false, true} {
 		if shared && sharedSupported() != nil {
@@ -382,6 +389,10 @@ func TestPowerLoss(t *testing.T) {
 			seeds, cuts := int64(40), 0
 			if s := os.Getenv("GOISAM_STRESS"); s != "" {
 				seeds = 1 << 40
+			}
+			// Cases that have failed: they always run.
+			for _, seed := range found[shared] {
+				t.Run(fmt.Sprint(seed), func(t *testing.T) { cuts += runPowerLoss(t, seed, shared) })
 			}
 			limit, _ := time.ParseDuration(os.Getenv("GOISAM_STRESS"))
 			start := time.Now()

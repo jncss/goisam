@@ -6,7 +6,7 @@
 //
 // # File format
 //
-//	page 0, 1     meta pages (they alternate: txid%2)
+//	page 0, 1     meta pages (they alternate: txid%2; both can hold the same one)
 //	page >= 2     data pages (interpreted by the layer above, the B+tree) or
 //	              free list pages (managed by this package)
 //
@@ -805,9 +805,21 @@ func (p *Pager) sync() error {
 // considers the page clean and does not write it again. That is why it is
 // rewritten anyway. The data does not need it, because the meta is only written
 // when the data is already on disk.
+//
+// If the other meta page has no valid meta, it may have pieces of a commit
+// m.TxID+1 that a power cut left halfway. The next commit has the same txid and
+// writes there: if it were cut too, its pieces and the old ones could make up a
+// meta with a good checksum that is of neither, and that points to pages of
+// both. A copy of m wipes them out first.
 func (p *Pager) secureMeta(m Meta) error {
 	if err := p.writeMeta(m); err != nil {
 		return err
+	}
+	other := 1 - m.TxID%2
+	if o, err := readMetaAt(p.d, int64(other)*int64(p.pageSize)); err != nil || o.TxID > m.TxID {
+		if err := p.writeMetaAt(m, other); err != nil {
+			return err
+		}
 	}
 	if err := p.sync(); err != nil {
 		return err
@@ -816,10 +828,13 @@ func (p *Pager) secureMeta(m Meta) error {
 	return nil
 }
 
-func (p *Pager) writeMeta(m Meta) error {
+func (p *Pager) writeMeta(m Meta) error { return p.writeMetaAt(m, m.TxID%2) }
+
+// writeMetaAt writes m in meta page slot, which is normally m.TxID%2.
+func (p *Pager) writeMetaAt(m Meta, slot uint64) error {
 	b := make([]byte, p.pageSize)
 	m.marshal(b)
-	if _, err := p.d.WriteAt(b, int64(m.TxID%2)*int64(p.pageSize)); err != nil {
+	if _, err := p.d.WriteAt(b, int64(slot)*int64(p.pageSize)); err != nil {
 		// It may have reached the disk whole. Going on from the previous one would
 		// reuse pages that this one needs.
 		return p.fail(fmt.Errorf("goisam: writing the meta page: %w", err))
