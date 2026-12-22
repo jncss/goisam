@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func dumpOf(t *testing.T, path string, tables ...string) string {
@@ -324,4 +325,82 @@ func TestLoadRefs(t *testing.T) {
 		t.Fatal("table zones is missing")
 	}
 	noFile(t, other)
+}
+
+// FuzzLoad loads any text. It must give an error and never panic or hang; if it
+// loads, the file must be correct, and dumping and loading it again must give the
+// same. In a file that exists, an error must leave it as it was.
+//
+//	go test -run xxx -fuzz FuzzLoad -fuzztime 5m
+func FuzzLoad(f *testing.F) {
+	dir := f.TempDir()
+	base := filepath.Join(dir, "base.db")
+	if err := os.WriteFile(base, fuzzBase(f), 0o600); err != nil {
+		f.Fatal(err)
+	}
+	db, err := Open(base, &Options{MustExist: true, ReadOnly: true})
+	if err != nil {
+		f.Fatal(err)
+	}
+	var all strings.Builder
+	if err := db.Dump(&all); err != nil {
+		f.Fatal(err)
+	}
+	db.Close()
+	before := all.String()
+	f.Add(before)
+	for _, line := range strings.SplitAfter(before, "\n") {
+		f.Add(line)
+	}
+	f.Add(header + "\n" + `{"name":"Anna"}` + "\n" + `{"age":3,"name":"Biel","id":10}`)
+	f.Add(`{"table":"t","definition":{"fields":[{"name":"a","type":"float64","default":"NaN"},{"name":"b","type":"string","nullable":true,"ref":"t"}],"key":[{"field":"a","desc":true}],"indexes":[{"name":"b","fields":[{"field":"b","text":true}],"unique":true}]},"last_serial":2}` + "\n" + `{"a":"-Inf","b":{"base64":"/w=="}}`)
+
+	f.Fuzz(func(t *testing.T, in string) {
+		if len(in) > 1<<16 {
+			return
+		}
+		hang := time.AfterFunc(20*time.Second, func() { panic("it does not finish") })
+		defer hang.Stop()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "new.db")
+		if _, err := Load(path, strings.NewReader(in)); err != nil {
+			noFile(t, path)
+		} else {
+			once := dumpOf(t, path)
+			if out := dumpOf(t, path); out != once {
+				t.Fatal("two dumps are not the same")
+			}
+			db, err := Open(path, &Options{MustExist: true, ReadOnly: true})
+			must(t, err)
+			err = db.Check()
+			db.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			again := filepath.Join(dir, "again.db")
+			if _, err := Load(again, strings.NewReader(once)); err != nil {
+				t.Fatalf("what Load made cannot be loaded again: %v\n%.2000s", err, once)
+			}
+			if got := dumpOf(t, again); got != once {
+				t.Fatalf("it is not the same:\n%.2000s\n---\n%.2000s", once, got)
+			}
+		}
+
+		// In a file that exists: everything or nothing.
+		existing := filepath.Join(dir, "existing.db")
+		b, err := os.ReadFile(base)
+		must(t, err)
+		must(t, os.WriteFile(existing, b, 0o600))
+		if _, err := Load(existing, strings.NewReader(in)); err != nil {
+			if got := dumpOf(t, existing); got != before {
+				t.Fatalf("a failed load changed the file: %v", err)
+			}
+		}
+		db, err := Open(existing, &Options{MustExist: true, ReadOnly: true})
+		must(t, err)
+		defer db.Close()
+		if err := db.Check(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
