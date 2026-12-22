@@ -203,6 +203,7 @@ adapta, en una sola transacción. Si algo falla, la tabla queda como estaba.
 | Añadir, cambiar o quitar un `ref` | Se comprueba que todos los registros lo cumplan; si no, `ErrNoRef` |
 | Quitar un campo | Los datos **se conservan** en la tabla, y vuelven si lo pones otra vez. Si era `unique` o `ref`, [hazlo en dos pasos](#quitar-un-campo-unique-o-ref) |
 | Cambiar el nombre en el tag | Con [`was`](#cambiar-el-nombre-de-un-campo), los datos se conservan. Sin él, es como quitar uno y añadir otro: el nuevo sale vacío |
+| Cambiar el tamaño de un número (`int64` a `int8`) | La tabla se abre y no cambia nada en ella. [Los valores no se comprueban](#cambiar-el-tamaño-de-un-número) |
 | Cambiar el tipo, si es puntero, la clave primaria o `serial` | `ErrSchema` |
 
 Como los campos que faltan se conservan, un programa antiguo y uno nuevo pueden
@@ -268,6 +269,18 @@ tendrían todos en él el mismo valor vacío, y el segundo daría `ErrDuplicate`
 
 Si ya lo has quitado, ponlo otra vez sin la opción, abre la tabla y vuelve a quitarlo. Con un
 puntero no hay ningún problema: el valor es `nil`.
+
+### Cambiar el tamaño de un número
+
+La tabla solo guarda si un número es entero, entero sin signo o con decimales, no su tamaño. Por
+eso puedes cambiar un `int8` por un `int64` sin hacer nada más. Al revés también, pero `OpenStore`
+no lee todos los registros para ver si caben: es al leer uno que no cabe cuando sale `ErrSchema`.
+El registro no se pierde: vuelve al tipo más grande y se podrá leer otra vez. Un `float32`,
+además, redondea los valores que lee.
+
+Un `time.Time` se guarda como un entero, los microsegundos desde 1970. Si cambias un `int64` que
+tenía segundos por un `time.Time`, no hay ningún error, pero las fechas salen mal: pasa los datos
+a un campo nuevo.
 
 ### Pasar datos a un campo nuevo
 

@@ -133,7 +133,7 @@ func CountBy[T any, K comparable](q Query[T], key func(*T) K) ([]KeyCount[K], er
 
 // visit calls f with each record of the query, until it returns an error.
 func (q Query[T]) visit(f func(*T) error) error {
-	for rec, err := range q.All() {
+	for rec, err := range q.all() {
 		if err == nil {
 			err = f(&rec)
 		}

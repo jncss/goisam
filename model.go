@@ -369,6 +369,7 @@ func (f *modelField) decode(dst reflect.Value, v any) error {
 		}
 	case float64:
 		if ok = dst.CanFloat(); ok {
+			fits = !dst.OverflowFloat(x)
 			dst.SetFloat(x)
 		}
 	case string:

@@ -2,6 +2,7 @@ package goisam
 
 import (
 	"errors"
+	"iter"
 	"path/filepath"
 	"testing"
 	"time"
@@ -101,5 +102,58 @@ func TestGoroutineID(t *testing.T) {
 func BenchmarkGoroutineID(b *testing.B) {
 	for range b.N {
 		goroutineID()
+	}
+}
+
+// iter.Pull walks the iterator from another goroutine: it must be noticed there
+// too that With is missing.
+func TestPullInsideUpdate(t *testing.T) {
+	s := joinShop(t)
+	db := s.Clients.db
+	first := func(seq iter.Seq2[any, error]) error {
+		next, stop := iter.Pull2(seq)
+		defer stop()
+		_, err, _ := next()
+		return err
+	}
+	all := func(tx *Tx) map[string]iter.Seq2[any, error] {
+		clients, invoices := s.Clients, s.Invoices
+		if tx != nil {
+			clients, invoices = clients.With(tx), invoices.With(tx)
+		}
+		return map[string]iter.Seq2[any, error]{
+			"All":      anySeq(clients.All()),
+			"OrderBy":  anySeq(clients.OrderBy(Asc(func(c *jClient) string { return c.Name })).All()),
+			"Keys":     anySeq(clients.By("").Keys()),
+			"Join":     anySeq(Join(invoices.By(""), "client", clients)),
+			"JoinMany": anySeq(JoinMany(clients.By(""), invoices, "client")),
+		}
+	}
+	var kept map[string]iter.Seq2[any, error]
+	must(t, db.Update(func(tx *Tx) error {
+		kept = all(nil)
+		for name, seq := range kept {
+			if err := first(seq); !errors.Is(err, ErrNeedWith) {
+				t.Errorf("%s without With: %v, want ErrNeedWith", name, err)
+			}
+		}
+		for name, seq := range all(tx) {
+			if err := first(seq); err != nil {
+				t.Errorf("%s with With: %v", name, err)
+			}
+		}
+		return nil
+	}))
+	// Once the Update has finished, they can be used.
+	for name, seq := range kept {
+		if err := first(seq); err != nil {
+			t.Errorf("%s after the Update: %v", name, err)
+		}
+	}
+}
+
+func anySeq[T any](seq iter.Seq2[T, error]) iter.Seq2[any, error] {
+	return func(yield func(any, error) bool) {
+		seq(func(v T, err error) bool { return yield(v, err) })
 	}
 }

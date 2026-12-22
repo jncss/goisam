@@ -90,6 +90,10 @@ func validate(rec any) error {
 // dropped. Fields of the table that are not in T are kept; to change the name
 // of one without losing its data, use was. Changing the primary
 // key, the type of a field or whether it is a pointer gives ErrSchema.
+//
+// The table does not keep the size of the numbers: changing an int64 to an int8
+// is accepted without looking at the records, and it is reading one whose value
+// does not fit that gives ErrSchema.
 func OpenStore[T any](db *DB, name string) (*Store[T], error) {
 	m, err := newModel(name, reflect.TypeFor[T]())
 	if err != nil {
@@ -826,6 +830,23 @@ func (q Query[T]) sorted() ([]*T, error) {
 // last iteration. Outside a transaction, the walk sees the data as it was at
 // the start, and the Store can be modified inside the loop.
 func (q Query[T]) All() iter.Seq2[T, error] {
+	seq := q.all()
+	if q.s.tx != nil {
+		return seq
+	}
+	update := q.s.db.updateHere()
+	return func(yield func(T, error) bool) {
+		if q.s.db.stillIn(update) {
+			var zero T
+			yield(zero, ErrNeedWith)
+			return
+		}
+		seq(yield)
+	}
+}
+
+// all is All for whoever walks it right away, in the same goroutine.
+func (q Query[T]) all() iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		var err error
 		if len(q.order) == 0 {
@@ -860,7 +881,15 @@ func (q Query[T]) All() iter.Seq2[T, error] {
 // It follows the limits, Reverse, Limit and AfterRecord. As Where and OrderBy
 // need the records, with them it returns an error.
 func (q Query[T]) Keys() iter.Seq2[[]any, error] {
+	var update uint64
+	if q.s.tx == nil {
+		update = q.s.db.updateHere()
+	}
 	return func(yield func([]any, error) bool) {
+		if q.s.db.stillIn(update) {
+			yield(nil, ErrNeedWith)
+			return
+		}
 		if len(q.where) > 0 || len(q.order) > 0 {
 			yield(nil, errors.New("goisam: Keys cannot be used with Where or OrderBy, which need the records"))
 			return
@@ -890,7 +919,7 @@ func (q Query[T]) Keys() iter.Seq2[[]any, error] {
 // Slice returns all the records of the query.
 func (q Query[T]) Slice() ([]T, error) {
 	var out []T
-	for rec, err := range q.All() {
+	for rec, err := range q.all() {
 		if err != nil {
 			return nil, err
 		}
@@ -904,7 +933,7 @@ func (q Query[T]) First() (T, error) {
 	if q.limit != 0 {
 		q.limit = 1 // with OrderBy, so that the others need not be kept
 	}
-	for rec, err := range q.All() {
+	for rec, err := range q.all() {
 		return rec, err
 	}
 	var zero T

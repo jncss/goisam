@@ -340,6 +340,19 @@ func (db *DB) insideUpdate() bool {
 	return id != 0 && id == goroutineID()
 }
 
+// updateHere returns the number of this goroutine if it is within an Update, or
+// 0. An iterator keeps it when it is made: iter.Pull walks it from another
+// goroutine, where insideUpdate would notice nothing.
+func (db *DB) updateHere() uint64 {
+	if db.insideUpdate() {
+		return db.updater.Load()
+	}
+	return 0
+}
+
+// stillIn tells whether the Update that updateHere returned is still open.
+func (db *DB) stillIn(update uint64) bool { return update != 0 && db.updater.Load() == update }
+
 // goroutineID returns the number of the goroutine, or 0 if it cannot find it.
 // Go gives no official way to get it: it comes from the header "goroutine N
 // [running]:".

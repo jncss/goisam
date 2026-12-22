@@ -203,6 +203,7 @@ in a single transaction. If anything fails, the table stays as it was.
 | Adding, changing or removing a `ref` | All the records are checked; if any does not comply, `ErrNoRef` |
 | Removing a field | The data **is kept** in the table, and comes back if you add the field again. If it was `unique` or `ref`, [do it in two steps](#removing-a-unique-or-ref-field) |
 | Changing the name in the tag | With [`was`](#renaming-a-field), the data is kept. Without it, it is like removing one and adding another: the new one is empty |
+| Changing the size of a number (`int64` to `int8`) | The table opens and nothing in it changes. [The values are not checked](#changing-the-size-of-a-number) |
 | Changing the type, whether it is a pointer, the primary key or `serial` | `ErrSchema` |
 
 As missing fields are kept, an old program and a new one can work with the same file
@@ -268,6 +269,18 @@ same empty value there, and the second one would give `ErrDuplicate`; or `ErrNoR
 
 If you have already removed it, put it back without the option, open the table and remove it
 again. With a pointer it is not a problem: the value is `nil`.
+
+### Changing the size of a number
+
+The table only keeps whether a number is an integer, an unsigned integer or a float, not its
+size. That is why you can change an `int8` to an `int64` without doing anything. The other way
+round too, but `OpenStore` does not read all the records to see whether they fit: it is reading
+one that does not that gives `ErrSchema`. The record is not lost: go back to the larger type and
+it can be read again. A `float32` also rounds the values it reads.
+
+A `time.Time` is kept as an integer, the microseconds since 1970. If you change an `int64` that
+held seconds to `time.Time`, there is no error, but the dates come out wrong: move the data to a
+new field.
 
 ### Moving data to a new field
 

@@ -899,3 +899,49 @@ func TestStoreFieldsMove(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+// The table does not keep the size of the numbers: a smaller one is accepted,
+// and only reading a value that does not fit is an error. Nothing is lost.
+func TestSmallerNumber(t *testing.T) {
+	type large struct {
+		ID int64   `goisam:"id,key"`
+		N  int64   `goisam:"n"`
+		U  uint64  `goisam:"u"`
+		F  float64 `goisam:"f"`
+	}
+	type small struct {
+		ID int64   `goisam:"id,key"`
+		N  int8    `goisam:"n"`
+		U  uint8   `goisam:"u"`
+		F  float32 `goisam:"f"`
+	}
+	db, err := Open(filepath.Join(t.TempDir(), "n.db"), &Options{NoSync: true})
+	must(t, err)
+	defer db.Close()
+	l := store[large](t, db, "numbers")
+	recs := []*large{{1, -128, 255, 0.5}, {2, 128, 0, 0}, {3, 0, 256, 0}, {4, 0, 0, 1e300}, {5, 0, 0, math.Inf(1)}}
+	must(t, l.Insert(recs...))
+
+	s := store[small](t, db, "numbers")
+	got, err := s.Get(1)
+	if must(t, err); got != (small{1, -128, 255, 0.5}) {
+		t.Errorf("read %+v", got)
+	}
+	for id := 2; id <= 4; id++ {
+		_, err := s.Get(id)
+		wantErr(t, err, ErrSchema)
+		wantErr(t, s.Modify(func(*small) {}, id), ErrSchema)
+	}
+	got, err = s.Get(5) // infinity does fit
+	if must(t, err); !math.IsInf(float64(got.F), 1) {
+		t.Errorf("read %+v", got)
+	}
+
+	l = store[large](t, db, "numbers")
+	for _, want := range recs {
+		got, err := l.Get(want.ID)
+		if must(t, err); got != *want {
+			t.Errorf("read %+v, want %+v", got, *want)
+		}
+	}
+}

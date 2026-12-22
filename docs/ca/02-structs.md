@@ -203,6 +203,7 @@ una sola transacció. Si alguna cosa falla, la taula queda com estava.
 | Afegir, canviar o treure un `ref` | Es comprova que tots els registres el compleixin; si no, `ErrNoRef` |
 | Treure un camp | Les dades **es conserven** a la taula, i tornen si el torneu a posar. Si era `unique` o `ref`, [feu-ho en dos passos](#treure-un-camp-unique-o-ref) |
 | Canviar el nom al tag | Amb [`was`](#canviar-el-nom-dun-camp), les dades es conserven. Sense, és com treure'n un i afegir-ne un altre: el nou surt buit |
+| Canviar la mida d'un nombre (`int64` a `int8`) | La taula s'obre i no hi canvia res. [Els valors no es comproven](#canviar-la-mida-dun-nombre) |
 | Canviar el tipus, si és punter, la clau primària o `serial` | `ErrSchema` |
 
 Com que els camps que falten es conserven, un programa antic i un de nou poden
@@ -268,6 +269,18 @@ tindrien tots el mateix valor buit, i el segon donaria `ErrDuplicate`; o `ErrNoR
 
 Si ja l'heu tret, torneu-lo a posar sense l'opció, obriu la taula i traieu-lo un altre cop. Amb
 un punter no hi ha cap problema: el valor és `nil`.
+
+### Canviar la mida d'un nombre
+
+La taula només guarda si un nombre és enter, enter sense signe o amb decimals, no la seva mida.
+Per això podeu canviar un `int8` per un `int64` sense fer res més. A l'inrevés també, però
+`OpenStore` no llegeix tots els registres per veure si hi caben: és en llegir-ne un que no hi cap
+que surt `ErrSchema`. El registre no es perd: torneu al tipus més gran i es podrà tornar a llegir.
+Un `float32`, a més, arrodoneix els valors que llegeix.
+
+Un `time.Time` es guarda com un enter, els microsegons des del 1970. Si canvieu un `int64` que
+tenia segons per un `time.Time`, no hi ha cap error, però les dates surten malament: passeu les
+dades a un camp nou.
 
 ### Passar dades a un camp nou
 

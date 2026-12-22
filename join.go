@@ -92,6 +92,10 @@ func JoinMany[L, R any](q Query[L], from *Store[R], ref string) iter.Seq2[Pair[L
 // join walks the query and adds to each record what find gives for it. prepare
 // receives the two tables already bound to the same transaction.
 func join[L, R, V any](q Query[L], s *Store[R], prepare func(Query[L], *Store[R]) (func(*L) (V, error), error)) iter.Seq2[Pair[L, V], error] {
+	var update uint64
+	if q.s.tx == nil && s.tx == nil {
+		update = q.s.db.updateHere()
+	}
 	return func(yield func(Pair[L, V], error) bool) {
 		walk := func(tx *Tx) error {
 			q := q
@@ -100,7 +104,7 @@ func join[L, R, V any](q Query[L], s *Store[R], prepare func(Query[L], *Store[R]
 			if err != nil {
 				return err
 			}
-			for rec, err := range q.All() {
+			for rec, err := range q.all() {
 				if err != nil {
 					return err
 				}
@@ -126,6 +130,8 @@ func join[L, R, V any](q Query[L], s *Store[R], prepare func(Query[L], *Store[R]
 			err = fmt.Errorf("%w: tables %q and %q are in different transactions", ErrNeedWith, q.s.m.def.Name, s.m.def.Name)
 		case tx != nil:
 			err = walk(tx)
+		case q.s.db.stillIn(update):
+			err = ErrNeedWith
 		default:
 			err = q.s.db.viewStore(walk)
 		}

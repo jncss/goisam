@@ -42,7 +42,7 @@ func (q Query[T]) Explain() (Plan, error) {
 	p := Plan{Table: q.s.m.def.Name, Index: q.index, Sorted: len(q.order) > 0}
 	q.read = &p.Read
 	start := time.Now()
-	for _, err := range q.All() {
+	for _, err := range q.all() {
 		if err != nil {
 			return Plan{}, err
 		}
