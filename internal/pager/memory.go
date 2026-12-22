@@ -1,6 +1,8 @@
 package pager
 
 import (
+	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +15,7 @@ import (
 func NewMemory(opts *Options) (*Pager, error) {
 	o := opts.resolve()
 	if o.Shared || o.ReadOnly || o.ReadOld {
-		return nil, errors.New("goisam: a database in memory cannot be opened with Shared or ReadOnly")
+		return nil, errMemoryOptions
 	}
 	if err := o.check(); err != nil {
 		return nil, err
@@ -30,6 +32,61 @@ func NewMemory(opts *Options) (*Pager, error) {
 	p.mem, p.mode = d, o.FileMode
 	return p, nil
 }
+
+// ReadMemory is NewMemory with the content of a file, which it reads whole from
+// r. With ReadOld it also takes a file of the previous version of the format, and
+// then the Pager can only be read (see Old).
+func ReadMemory(r io.Reader, opts *Options) (*Pager, error) {
+	o := opts.resolve()
+	if o.Shared || o.ReadOnly {
+		return nil, errMemoryOptions
+	}
+	if err := o.check(); err != nil {
+		return nil, err
+	}
+	// Until the meta is read the size of the pages is not known: page 1 can start
+	// at any of them.
+	const head = MaxPageSize + metaSize
+	b := bufio.NewReaderSize(r, head)
+	start, err := b.Peek(head)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	m, err := loadMeta(bytes.NewReader(start), o.ReadOld)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.writable(); err != nil {
+		return nil, err
+	}
+	d := &memDisk{pageSize: int(m.PageSize)}
+	for len(d.pages) < int(m.NumPages) {
+		page := make([]byte, d.pageSize)
+		n, err := io.ReadFull(b, page)
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			return nil, m.fits(int64(len(d.pages))*int64(d.pageSize) + int64(n))
+		}
+		if err != nil {
+			return nil, err
+		}
+		d.pages = append(d.pages, page)
+	}
+	// What is left is of no use, but reading it can tell that r is damaged.
+	if _, err := io.Copy(io.Discard, b); err != nil {
+		return nil, err
+	}
+	p := newPager(nil, d, o, m, int64(len(d.pages))*int64(d.pageSize))
+	p.mem, p.mode, p.readOnly = d, o.FileMode, p.old
+	if err := p.start(); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// Old tells whether the file is of the previous version of the format.
+func (p *Pager) Old() bool { return p.old }
+
+var errMemoryOptions = errors.New("goisam: a database in memory cannot be opened with Shared or ReadOnly")
 
 // memDisk is a disk in memory. It is kept in separate pages: growing copies
 // none, and shrinking lets go of them.

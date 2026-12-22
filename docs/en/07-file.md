@@ -70,6 +70,25 @@ defer db.Close() // all the data is lost here
 - To keep it, `CopyTo`, `Backup` and `Dump` save it to a file, as with any other.
 - `Shared`, `ReadOnly` and `MustExist` need a file: with them it returns an error.
 
+It can also start with data. `RestoreMemory` opens a backup, without writing anything to the disk
+or changing the backup. It is for looking at it, or for trying something with real data:
+
+```go
+db, err := goisam.RestoreMemory("backups/data-20261231-235959Z.db.gz", nil)
+```
+
+And `db.Load` loads what [`dump`](#the-goisam-tool) has written, into this database or into any
+other that is open:
+
+```go
+f, err := os.Open("data.json")
+if err != nil {
+	return err
+}
+defer f.Close()
+_, err = db.Load(f)
+```
+
 ## Several processes
 
 Normally, if another process has the file open, `Open` gives `ErrLocked`. For several
@@ -137,7 +156,8 @@ goisam restore backups/data-20261231-235959Z.db.gz data.db
 From a program, with the database closed, it is `goisam.Restore(backup, "data.db")`. It checks the
 whole backup and never overwrites anything: that is why the old file has to be renamed first.
 
-To query a backup without going back to it, restore it with another name. As it is gzip, `gunzip`
+To query a backup without going back to it, open it [in memory](#in-memory) with
+`goisam.RestoreMemory`, or restore it with another name. As it is gzip, `gunzip`
 can decompress it too.
 
 ### Recovering a damaged file
@@ -242,7 +262,8 @@ and records it has, `{"end":{"tables":2,"records":358}}`. If a file has been cut
 and loads nothing. Without these lines, as in a file written by hand or by goisam 0.12 or
 earlier, it loads all there is. A new file comes out compact, like that of `compact`.
 
-From a program, it is `db.Dump(w)` and `goisam.Load(path, r)`: see
+From a program, it is `db.Dump(w)` and `goisam.Load(path, r)`, or `db.Load(r)` if the database is
+already open: see
 [the reference](12-reference.md#dbdump).
 
 To check the file from a program there is `db.Check()`.

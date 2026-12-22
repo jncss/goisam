@@ -239,10 +239,24 @@ const memoryName = "memory.db"
 //
 //	db, err := goisam.OpenMemory(nil)
 //
-// CopyTo, Backup and Dump save it to a file, with the permissions of
+// To start with some data, use RestoreMemory with a backup, or DB.Load with a
+// dump. CopyTo, Backup and Dump save it to a file, with the permissions of
 // Options.FileMode. Shared, ReadOnly and MustExist need a file, and with them it
 // returns an error. NoSync changes nothing.
 func OpenMemory(opts *Options) (*DB, error) {
+	po, err := memoryOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	p, err := pager.NewMemory(po)
+	if err != nil {
+		return nil, err
+	}
+	return &DB{p: p, path: memoryName}, nil
+}
+
+// memoryOptions translates the options of a database in memory.
+func memoryOptions(opts *Options) (*pager.Options, error) {
 	var o Options
 	if opts != nil {
 		o = *opts
@@ -250,11 +264,7 @@ func OpenMemory(opts *Options) (*DB, error) {
 	if o.MustExist {
 		return nil, errors.New("goisam: a database in memory cannot be opened with MustExist")
 	}
-	p, err := pager.NewMemory(o.pager())
-	if err != nil {
-		return nil, err
-	}
-	return &DB{p: p, path: memoryName}, nil
+	return o.pager(), nil
 }
 
 // Close closes the file. It waits for the current Update to finish; if that

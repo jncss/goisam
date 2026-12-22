@@ -71,6 +71,25 @@ defer db.Close() // aquí se pierden todos los datos
 - Para conservarla, `CopyTo`, `Backup` y `Dump` la guardan en un fichero, como cualquier otra.
 - `Shared`, `ReadOnly` y `MustExist` necesitan un fichero: con ellos devuelve un error.
 
+También puede empezar con datos. `RestoreMemory` abre una copia de seguridad sin escribir nada en
+el disco ni cambiar la copia. Sirve para consultarla, o para probar algo con datos reales:
+
+```go
+db, err := goisam.RestoreMemory("backups/data-20261231-235959Z.db.gz", nil)
+```
+
+Y `db.Load` carga lo que ha escrito [`dump`](#la-herramienta-goisam), en esta base de datos o en
+cualquier otra que esté abierta:
+
+```go
+f, err := os.Open("data.json")
+if err != nil {
+	return err
+}
+defer f.Close()
+_, err = db.Load(f)
+```
+
 ## Varios procesos
 
 Normalmente, si otro proceso tiene el fichero abierto, `Open` da `ErrLocked`. Para que
@@ -140,7 +159,8 @@ Desde un programa, con la base de datos cerrada, es `goisam.Restore(backup, "dat
 Comprueba toda la copia y no sobrescribe nunca nada: por eso hay que cambiar antes el
 nombre del fichero antiguo.
 
-Para consultar una copia sin volver a ella, restáurala con otro nombre. Como es gzip,
+Para consultar una copia sin volver a ella, ábrela [en memoria](#en-memoria) con
+`goisam.RestoreMemory`, o restáurala con otro nombre. Como es gzip,
 también se puede descomprimir con `gunzip`.
 
 ### Recuperar un fichero dañado
@@ -245,7 +265,8 @@ y registros tiene, `{"end":{"tables":2,"records":358}}`. Si un fichero se ha cor
 cuenta y no carga nada. Sin estas líneas, como en un fichero escrito a mano o por goisam 0.12 o
 anterior, carga todo lo que hay. Un fichero nuevo queda compacto, como el de `compact`.
 
-Desde un programa, son `db.Dump(w)` y `goisam.Load(path, r)`: ver
+Desde un programa, son `db.Dump(w)` y `goisam.Load(path, r)`, o `db.Load(r)` si la base de datos
+ya está abierta: ver
 [la referencia](12-reference.md#dbdump).
 
 Para comprobar el fichero desde un programa está `db.Check()`.

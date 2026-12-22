@@ -30,8 +30,10 @@ estructures `Client`, `Invoice` i `Line`, `shop` és una estructura amb totes le
 | [`DB.Backup`](#dbbackup) | Fa una còpia de seguretat comprimida i comprovada en una carpeta. |
 | [`BackupOptions`](#backupoptions) | Opcions de `Backup`: `Keep` és quantes còpies de la base de dades cal conservar, comptant-hi la nova; les més velles s'esborren (0 = cap). |
 | [`Restore`](#restore) | Crea una base de dades a partir d'una còpia de seguretat. |
+| [`RestoreMemory`](#restorememory) | Obre una còpia de seguretat en memòria, sense escriure cap fitxer. |
 | [`DB.Dump`](#dbdump) | Escriu les taules en JSON, un objecte per línia, mentre la base de dades es fa servir. |
 | [`Load`](#load) | Carrega el que escriu `Dump`, en una base de dades nova o en una que ja existeix. |
+| [`DB.Load`](#dbload) | Carrega el que escriu `Dump` en aquesta base de dades, mentre es fa servir. |
 | [`LoadStats`](#loadstats) | Què ha carregat `Load`: taules i registres. |
 
 **[Taules amb estructures](#taules-amb-estructures)**
@@ -372,6 +374,20 @@ Crea una base de dades a partir d'una còpia de seguretat. La comprova tota i no
 err := goisam.Restore("backups/data-20261231-235959Z.db.gz", "data.db")
 ```
 
+### `RestoreMemory`
+
+`func RestoreMemory(backup string, opts *Options) (*DB, error)`
+
+Obre una còpia de seguretat en memòria, sense escriure cap fitxer. Accepta i comprova el mateix que `Restore`. El que s'hi canvia es perd amb `Close`, i la còpia queda com estava. Vegeu [En memòria](07-file.md#en-memòria).
+
+```go
+db, err := goisam.RestoreMemory("backups/data-20261231-235959Z.db.gz", nil)
+if err != nil {
+	return err
+}
+defer db.Close() // la còpia no es modifica
+```
+
 ### `Upgrade`
 
 `func Upgrade(from, to string) error`
@@ -412,6 +428,21 @@ if err != nil {
 }
 defer f.Close()
 st, err := goisam.Load("new.db", f)
+```
+
+### `DB.Load`
+
+`func (db *DB) Load(r io.Reader) (LoadStats, error)`
+
+Carrega el que escriu `Dump` en aquesta base de dades, mentre es fa servir. Hi afegeix les taules i els registres, tot o res. Ningú més pot escriure fins que acaba. Si la vostra estructura no és exactament la del dump, carregueu primer i crideu `OpenStore` després.
+
+```go
+f, err := os.Open("data.json")
+if err != nil {
+	return err
+}
+defer f.Close()
+st, err := db.Load(f)
 ```
 
 ### `LoadStats`

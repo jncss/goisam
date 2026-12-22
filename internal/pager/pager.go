@@ -265,6 +265,23 @@ func (f Features) unknown() Features {
 	return Features{f.Compat &^ known.Compat, f.ROCompat &^ known.ROCompat, f.Incompat &^ known.Incompat}
 }
 
+// writable returns ErrVersion if this goisam can read the file but not write to
+// it.
+func (m Meta) writable() error {
+	if u := m.features.unknown(); u.ROCompat != 0 {
+		return &versionError{m.format, fmt.Sprintf("the file uses features of a newer goisam (%#x): it can only be opened with ReadOnly", u.ROCompat)}
+	}
+	return nil
+}
+
+// fits returns ErrCorrupt if a file of size bytes lacks pages of m.
+func (m Meta) fits(size int64) error {
+	if need := int64(m.NumPages) * int64(m.PageSize); size < need {
+		return fmt.Errorf("%w: the file is %d bytes long and needs %d", ErrCorrupt, size, need)
+	}
+	return nil
+}
+
 // versionError is ErrVersion, saying why.
 type versionError struct {
 	v   uint32 // the version of the file
@@ -378,7 +395,7 @@ func readMetaAt(f io.ReaderAt, off int64) (Meta, error) {
 // other one is good: that one would be an old state.
 //
 // With allowOld, a file of oldVersion is read as if it were of this one.
-func loadMeta(f *os.File, allowOld bool) (Meta, error) {
+func loadMeta(f io.ReaderAt, allowOld bool) (Meta, error) {
 	readMetaAt := func(f io.ReaderAt, off int64) (Meta, error) {
 		m, err := readMetaAt(f, off)
 		if allowOld && IsOld(err) {
@@ -624,15 +641,15 @@ func Open(path string, opts *Options) (*Pager, error) {
 	if err != nil {
 		return fail(err)
 	}
-	if u := m.features.unknown(); u.ROCompat != 0 && !o.ReadOnly {
-		return fail(&versionError{m.format, fmt.Sprintf("the file uses features of a newer goisam (%#x): it can only be opened with ReadOnly", u.ROCompat)})
+	if err := m.writable(); err != nil && !o.ReadOnly {
+		return fail(err)
 	}
 	st, err := f.Stat()
 	if err != nil {
 		return fail(err)
 	}
-	if need := int64(m.NumPages) * int64(m.PageSize); st.Size() < need {
-		return fail(fmt.Errorf("%w: the file is %d bytes long and needs %d", ErrCorrupt, st.Size(), need))
+	if err := m.fits(st.Size()); err != nil {
+		return fail(err)
 	}
 	p := newPager(f, f, o, m, st.Size())
 	p.counts = m.counts
@@ -644,16 +661,24 @@ func Open(path string, opts *Options) (*Pager, error) {
 		}
 		return p, nil
 	}
+	if err := p.start(); err != nil {
+		return fail(err)
+	}
+	return p, nil
+}
+
+// start reads the free list of a file that belongs to this Pager alone.
+func (p *Pager) start() error {
 	if p.old {
 		// Its free list is of another format, and nothing reads it: it is only
 		// read to be converted.
-		return p, nil
+		return nil
 	}
 	if err := p.loadFreelist(); err != nil {
-		return fail(err)
+		return err
 	}
 	p.counts = p.count()
-	return p, nil
+	return nil
 }
 
 // lockWriter waits to be the only writer, for at most BusyTimeout.

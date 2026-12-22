@@ -71,6 +71,25 @@ defer db.Close() // aquí es perden totes les dades
 - Per conservar-la, `CopyTo`, `Backup` i `Dump` la desen en un fitxer, com qualsevol altra.
 - `Shared`, `ReadOnly` i `MustExist` necessiten un fitxer: amb ells retorna un error.
 
+També pot començar amb dades. `RestoreMemory` obre una còpia de seguretat sense escriure res al
+disc ni canviar la còpia. Serveix per consultar-la, o per provar alguna cosa amb dades reals:
+
+```go
+db, err := goisam.RestoreMemory("backups/data-20261231-235959Z.db.gz", nil)
+```
+
+I `db.Load` carrega el que ha escrit [`dump`](#leina-goisam), en aquesta base de dades o en
+qualsevol altra que estigui oberta:
+
+```go
+f, err := os.Open("data.json")
+if err != nil {
+	return err
+}
+defer f.Close()
+_, err = db.Load(f)
+```
+
 ## Diversos processos
 
 Normalment, si un altre procés té el fitxer obert, `Open` dona `ErrLocked`. Perquè
@@ -140,7 +159,8 @@ Des d'un programa, amb la base de dades tancada, és `goisam.Restore(backup, "da
 Comprova tota la còpia i no sobreescriu mai res: per això cal canviar abans el nom del
 fitxer antic.
 
-Per consultar una còpia sense tornar-hi, restaureu-la amb un altre nom. Com que és gzip,
+Per consultar una còpia sense tornar-hi, obriu-la [en memòria](#en-memòria) amb
+`goisam.RestoreMemory`, o restaureu-la amb un altre nom. Com que és gzip,
 també es pot descomprimir amb `gunzip`.
 
 ### Recuperar un fitxer malmès
@@ -245,7 +265,8 @@ i registres té, `{"end":{"tables":2,"records":358}}`. Si un fitxer s'ha tallat,
 i no carrega res. Sense aquestes línies, com en un fitxer escrit a mà o per goisam 0.12 o
 anterior, carrega tot el que hi ha. Un fitxer nou queda compacte, com el de `compact`.
 
-Des d'un programa, són `db.Dump(w)` i `goisam.Load(path, r)`: vegeu
+Des d'un programa, són `db.Dump(w)` i `goisam.Load(path, r)`, o `db.Load(r)` si la base de dades
+ja és oberta: vegeu
 [la referència](12-reference.md#dbdump).
 
 Per comprovar el fitxer des d'un programa hi ha `db.Check()`.
