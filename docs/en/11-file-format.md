@@ -63,8 +63,10 @@ offset 0       4096    8192    12288   16384   20480   24576   28672
 
 All numbers are **little-endian**, except in [keys](#keys). A page number takes 8 bytes, and 0
 means “none”. All pages except the meta ones begin with a CRC-32C checksum (4 bytes) of the page
-number, as a `u64`, followed by the rest of the page. If the disk returns something else,
-reading it gives `ErrCorrupt`.
+number, as a `u64`, followed by the rest of the page, and byte 4 says what kind of page it is.
+They end with the number of the transaction that wrote them (`u64`). If the disk returns something
+else, or a page says that it was written after the transaction that reads it, reading it gives
+`ErrCorrupt`. In the files of version 3, the pages did not have the transaction at the end.
 
 ### Meta pages
 
@@ -119,13 +121,18 @@ no reader left from before that transaction. That is why a very long `View` make
 | Byte | Field | Type | What it is |
 |---|---|---|---|
 | 0 | checksum | `u32` | |
-| 4 | runs | `u32` | How many runs there are on this page |
+| 4 | kind | `u8` | 4 = free list |
+| 5 | | 3 bytes | Reserved |
 | 8 | next | `u64` | Next page of the list |
-| 16 | runs | | One after another |
+| 16 | groups | `u32` | How many groups there are on this page |
+| 20 | | 4 bytes | Reserved |
+| 24 | groups | | One after another |
 
-Each run has the number of the transaction that freed the pages (`u64`), how many there are
-(`u64`) and their numbers (`u64` each). Transaction 0 means that they no longer have to wait for
-anybody.
+Each group has the number of the transaction that freed the pages (`u64`), the bytes that follow
+(`u32`), and the pages as ranges of consecutive pages: for each one, how many pages there are
+between the end of the previous one and its start, and how many it has, both as `uvarint`. Thus
+the thousands of pages that a big delete frees, which are usually consecutive, take a few bytes.
+Transaction 0 means that they no longer have to wait for anybody.
 
 ## The trees
 
@@ -146,10 +153,10 @@ know which one is next to it: otherwise, copying one would force copying them al
 ### Leaves and interior pages
 
 ```text
-0        16                                                    4096
-+--------+-------+-------+-----  -----+--------+--------+--------+
-| header | slot0 | slot1 | -->    <-- | cell 1 |  hole  | cell 0 |
-+--------+-------+-------+-----  -----+--------+--------+--------+
+0        16                                                    4088 4096
++--------+-------+-------+-----  -----+--------+------+--------+----+
+| header | slot0 | slot1 | -->    <-- | cell 1 | hole | cell 0 | tx |
++--------+-------+-------+-----  -----+--------+------+--------+----+
 ```
 
 | Byte | Field | Type | What it is |
@@ -161,6 +168,7 @@ know which one is next to it: otherwise, copying one would force copying them al
 | 8 | start | `u32` | Where the first byte of the cells is |
 | 12 | in use | `u32` | Bytes of the cells, without the holes |
 | 16 | slots | `u16` each | Where each cell is, in key order |
+| 4088 | transaction | `u64` | The one that wrote the page. The cells end before it |
 
 The cells are written from the end of the page towards the start, and the slots the other way
 round. To sort them only the slots are moved. A deleted cell leaves a hole, which is recovered
@@ -187,7 +195,7 @@ place of the value there are its total length (`u32`) and the first page (`u64`)
 | 4 | kind | `u8` | 3 = overflow |
 | 5 | | 3 bytes | Reserved |
 | 8 | next | `u64` | Next page of the same value |
-| 16 | data | | Up to the end of the page |
+| 16 | data | | Up to the transaction, at the end of the page |
 
 ## The catalog
 
@@ -351,8 +359,8 @@ meta
 00000070  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
 00000080  00 00 00 00 00 00 00 00  00 00 00 00 67 eb c8 03  |............g...|
 table, header and slots
-00000000  83 4a 21 b5 01 00 02 00  b4 0f 00 00 4c 00 00 00  |.J!.........L...|
-00000010  d7 0f b4 0f                                       |....|
+00000000  d8 08 7f 90 01 00 02 00  ac 0f 00 00 4c 00 00 00  |............L...|
+00000010  cf 0f ac 0f                                       |....|
 table, record 2
 00000000  08 00 17 00 80 00 00 00  00 00 00 02 01 00 04 02  |................|
 00000010  00 00 00 00 00 00 00 04  00 00 00 04 00 00 00 42  |...............B|
@@ -367,8 +375,8 @@ transaction 2, the root of the catalog on page 5, the free list on page 6, and 7
 took two transactions: creating the table and inserting. After the first checksum, the features
 are all zero, and the last 4 bytes are their checksum.
 
-**Page 3** is a leaf (`01`) with two cells, which start at `0fb4`. The slots say that the first one,
-Àngels, is at `0fd7`, and the second one, Biel, at `0fb4`.
+**Page 3** is a leaf (`01`) with two cells, which start at `0fac`. The slots say that the first one,
+Àngels, is at `0fcf`, and the second one, Biel, at `0fac`.
 
 The cell of **record 2** has a key of 8 bytes and a value of 23. They are:
 

@@ -17,6 +17,11 @@
 //	16 slots      u16 * count   offset of each cell, in key order
 //	   ... free space ...
 //	   cells, which grow from the end of the page towards the start
+//	   the txid of the pager (PageTrailer bytes), which the tree does not see
+//
+// The page is the buffer that the pager gives, which ends before the txid: all
+// the sizes are taken from its length. In a file of the format before, the
+// buffer is the whole page.
 //
 // Leaf cell: klen u16, vlen u16, key, value Interior cell: child u64, klen u16,
 // separator key

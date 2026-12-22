@@ -26,7 +26,8 @@ func TestLongReaderGrowsLinearly(t *testing.T) {
 	first = bytes.Clone(first)
 	firstRoot := root
 
-	limit := uint64(MetaPages + 2 + commits + 2*(3*commits/p.flCapacity()+2)) // 3 words per run
+	room := p.pageSize - flHeader - PageTrailer
+	limit := uint64(MetaPages + 2 + commits + 2*((chunkHeader+maxSpanSize)*commits/room+2)) // a chunk per run
 	for i := range commits {
 		prev := root
 		tx := mustBegin(t, p)

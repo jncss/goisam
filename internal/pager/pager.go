@@ -44,24 +44,38 @@
 // can only be compat if the file is still right when a program that does not
 // know it writes to it.
 //
-// All other pages start with PageHeader bytes reserved for the pager:
+// All other pages start with PageHeader bytes and end with PageTrailer bytes
+// reserved for the pager:
 //
-//	0  crc32c  u32   of the page ID (u64) followed by bytes [4, pageSize)
+//	0           crc32c  u32   of the page ID (u64) followed by bytes [4, pageSize)
+//	4           kind    u8    what the page is; the pager does not look at it
+//	...
+//	pageSize-8  txid    u64   transaction that wrote the page
 //
 // The checksum is computed when the page is written (at Commit or Spill) and
 // verified every time it is read from disk (not when it comes from the cache).
 // As it includes the ID, it also detects a page written in the place of
-// another. The layer above must not use these bytes: they are overwritten.
+// another. The txid must not be later than the snapshot that reads the page:
+// otherwise it is a page reused by a later transaction, which no meta that the
+// snapshot reaches can point to. The layer above only sees the page without
+// the trailer, and must not use the first PageHeader bytes: they are
+// overwritten. It writes the kind: 1 to 3 are those of the B+tree, and
+// KindFreelist is that of the pager.
+//
+// Version 3 had no trailer: the layer above sees all the page.
 //
 // Free list page:
 //
-//	0  crc32c  u32
-//	4  runs    u32
-//	8  next    u64   next page of the chain (0 = end)
-//	16 runs, each: txid u64, count u64, ids u64 * count
+//	0   crc32c  u32
+//	4   kind    u8    KindFreelist
+//	8   next    u64   next page of the chain (0 = end)
+//	16  chunks  u32
+//	24  chunks, each: txid u64, size u32, and size bytes of spans
 //
-// txid is the transaction that freed the pages of the run: they cannot be
-// reused while there is an earlier reader. 0 means that they already can.
+// The spans are pairs of uvarints: the gap from the end of the previous span of
+// the chunk (from 0 in the first one), and the number of consecutive pages.
+// txid is the transaction that freed them: they cannot be reused while there is
+// an earlier reader. 0 means that they already can.
 //
 // # Concurrency model
 //
@@ -88,6 +102,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -118,11 +133,19 @@ const (
 	// pager.
 	PageHeader = 4
 
+	// KindFreelist is the kind (byte 4) of the free list pages. The layer above
+	// must use others.
+	KindFreelist = 4
+
+	// PageTrailer is the number of bytes at the end of each page reserved for the
+	// pager. The layer above does not see them.
+	PageTrailer = 8
+
 	version    = 4
 	oldVersion = 3 // the one that ReadOld reads
 	metaSize   = 144
 	oldMeta    = 76 // the size of a meta page of oldVersion
-	flHeader   = 16
+	flHeader   = 24
 
 	// reusable is the txid of the pages that do not have to wait for any reader. No
 	// transaction that frees pages has it. In Pager.pending it holds the free list
@@ -394,8 +417,14 @@ func pageChecksum(id PageID, page []byte) uint32 {
 	return crc32.Update(crc32.Checksum(b[:], crcTable), crcTable, page[PageHeader:])
 }
 
-func sealPage(id PageID, page []byte) {
+// sealPage puts the txid and the checksum in a whole page.
+func sealPage(id PageID, page []byte, txid uint64) {
+	binary.LittleEndian.PutUint64(page[len(page)-PageTrailer:], txid)
 	binary.LittleEndian.PutUint32(page, pageChecksum(id, page))
+}
+
+func pageTxID(page []byte) uint64 {
+	return binary.LittleEndian.Uint64(page[len(page)-PageTrailer:])
 }
 
 func pageIntact(id PageID, page []byte) bool {
@@ -407,6 +436,7 @@ type Pager struct {
 	f        *os.File // for the locks and for closing it
 	d        disk     // the same file, for the data
 	readOnly bool
+	old      bool // a file of oldVersion: the pages have no trailer
 	pageSize int
 	noSync   bool
 	busy     time.Duration
@@ -423,11 +453,11 @@ type Pager struct {
 	writing bool // there is a writer in this process: nobody else can commit
 
 	writer   chan struct{} // capacity 1: full if there is a writer; protects the fields below
-	free     []PageID
-	pending  map[uint64][]PageID // freed by tx T, waiting for readers < T
-	flPages  []PageID            // free list chain of the current meta
-	flTxID   uint64              // meta that free, pending and flPages correspond to
-	durable  uint64              // last meta known for certain to be on disk
+	free     spans
+	pending  map[uint64]spans // freed by tx T, waiting for readers < T
+	flPages  []PageID         // free list chain of the current meta
+	flTxID   uint64           // meta that free, pending and flPages correspond to
+	durable  uint64           // last meta known for certain to be on disk
 	fileSize int64
 }
 
@@ -451,13 +481,14 @@ func newPager(f *os.File, o Options, m Meta, fileSize int64) *Pager {
 		pageSize: int(m.PageSize),
 		noSync:   o.NoSync,
 		readOnly: o.ReadOnly,
+		old:      m.format == oldVersion,
 		busy:     o.BusyTimeout,
 		writer:   make(chan struct{}, 1),
 		cache:    newCache(cachePages),
 		txPages:  txPages,
 		meta:     m,
 		readers:  make(map[uint64]int),
-		pending:  make(map[uint64][]PageID),
+		pending:  make(map[uint64]spans),
 		fileSize: fileSize,
 		flTxID:   m.TxID,
 		durable:  unknownTxID,
@@ -598,6 +629,11 @@ func Open(path string, opts *Options) (*Pager, error) {
 		}
 		return p, nil
 	}
+	if p.old {
+		// Its free list is of another format, and nothing reads it: it is only
+		// read to be converted.
+		return p, nil
+	}
 	if err := p.loadFreelist(); err != nil {
 		return fail(err)
 	}
@@ -693,9 +729,9 @@ type counts struct{ free, pending, freelist int }
 
 // count computes them. Only the holder of the write turn can do it.
 func (p *Pager) count() counts {
-	c := counts{free: len(p.free), freelist: len(p.flPages)}
-	for _, ids := range p.pending {
-		c.pending += len(ids)
+	c := counts{free: p.free.count(), freelist: len(p.flPages)}
+	for _, s := range p.pending {
+		c.pending += s.count()
 	}
 	return c
 }
@@ -721,22 +757,30 @@ func (p *Pager) Stats() Stats {
 	}
 }
 
-func (p *Pager) readPage(id, numPages PageID) ([]byte, error) {
+// readPage reads a page of a snapshot with numPages pages and transaction txid,
+// and returns it without the trailer.
+func (p *Pager) readPage(id, numPages PageID, txid uint64) ([]byte, error) {
 	if id < MetaPages || id >= numPages {
 		return nil, fmt.Errorf("%w: %d", ErrInvalidPage, id)
 	}
-	if b, ok := p.cache.get(id); ok {
-		return b, nil
+	buf, ok := p.cache.get(id)
+	if !ok {
+		buf = make([]byte, p.pageSize)
+		if _, err := p.d.ReadAt(buf, int64(id)*int64(p.pageSize)); err != nil {
+			return nil, fmt.Errorf("goisam: reading page %d: %w", id, err)
+		}
+		if !pageIntact(id, buf) {
+			return nil, fmt.Errorf("%w: wrong checksum in page %d", ErrCorrupt, id)
+		}
+		p.cache.put(id, buf)
 	}
-	buf := make([]byte, p.pageSize)
-	if _, err := p.d.ReadAt(buf, int64(id)*int64(p.pageSize)); err != nil {
-		return nil, fmt.Errorf("goisam: reading page %d: %w", id, err)
+	if p.old {
+		return buf, nil
 	}
-	if !pageIntact(id, buf) {
-		return nil, fmt.Errorf("%w: wrong checksum in page %d", ErrCorrupt, id)
+	if w := pageTxID(buf); w == 0 || w > txid {
+		return nil, fmt.Errorf("%w: page %d was written by transaction %d, and it is read from %d", ErrCorrupt, id, w, txid)
 	}
-	p.cache.put(id, buf)
-	return buf, nil
+	return buf[:len(buf)-PageTrailer], nil
 }
 
 func (p *Pager) sync() error {
@@ -828,7 +872,7 @@ func (t *ReadTx) Read(id PageID) ([]byte, error) {
 	if t.done.Load() {
 		return nil, ErrTxDone
 	}
-	return t.p.readPage(id, t.meta.NumPages)
+	return t.p.readPage(id, t.meta.NumPages, t.meta.TxID)
 }
 
 // Close releases the snapshot. It is idempotent.
@@ -903,7 +947,7 @@ func (p *Pager) BeginWriteContext(ctx context.Context) (*WriteTx, error) {
 	// whatever readers there are.
 	for txid, ids := range p.pending {
 		if txid <= minR {
-			p.free = append(p.free, ids...)
+			p.free, _ = union(p.free, ids)
 			delete(p.pending, txid)
 		}
 	}
@@ -938,7 +982,8 @@ func (t *WriteTx) SetRoot(id PageID) error {
 }
 
 // Alloc returns a new page (zeroed) that can be written until Commit. The first
-// PageHeader bytes belong to the pager.
+// PageHeader bytes belong to the pager, and so does the end of the page, which
+// the buffer leaves out.
 func (t *WriteTx) Alloc() (PageID, []byte, error) {
 	if t.done {
 		return 0, nil, ErrTxDone
@@ -950,8 +995,7 @@ func (t *WriteTx) Alloc() (PageID, []byte, error) {
 		t.reusable = t.reusable[:len(t.reusable)-1]
 		delete(t.freedSet, id)
 	case len(p.free) > 0:
-		id = p.free[len(p.free)-1]
-		p.free = p.free[:len(p.free)-1]
+		id = p.free.pop()
 		t.fromFree = append(t.fromFree, id)
 	default:
 		id = t.numPages
@@ -959,7 +1003,7 @@ func (t *WriteTx) Alloc() (PageID, []byte, error) {
 	}
 	buf := make([]byte, t.p.pageSize)
 	t.dirty[id] = buf
-	return id, buf, nil
+	return id, buf[:len(buf)-PageTrailer], nil
 }
 
 // Free marks the page as free. If it is a committed page, old readers can still
@@ -1042,7 +1086,7 @@ func (t *WriteTx) writeDirty(numPages PageID) error {
 	}
 	slices.Sort(order)
 	for _, id := range order {
-		sealPage(id, t.dirty[id])
+		sealPage(id, t.dirty[id], t.TxID())
 		if _, err := p.d.WriteAt(t.dirty[id], int64(id)*ps); err != nil {
 			return fmt.Errorf("goisam: writing page %d: %w", id, err)
 		}
@@ -1065,9 +1109,9 @@ func (t *WriteTx) Read(id PageID) ([]byte, error) {
 		return nil, ErrTxDone
 	}
 	if buf, ok := t.dirty[id]; ok {
-		return buf, nil
+		return buf[:len(buf)-PageTrailer], nil
 	}
-	return t.p.readPage(id, t.numPages)
+	return t.p.readPage(id, t.numPages, t.TxID())
 }
 
 // Rollback discards the changes.
@@ -1081,7 +1125,7 @@ func (t *WriteTx) Rollback() error {
 }
 
 func (t *WriteTx) restore() {
-	t.p.free = append(t.p.free, t.fromFree...)
+	t.p.free, _ = union(t.p.free, spansOf(t.fromFree))
 	t.p.trim(t.meta)
 }
 
@@ -1151,43 +1195,41 @@ func (t *WriteTx) commit() error {
 	ps := int64(p.pageSize)
 
 	// New state (p.* is not touched until the commit is final).
-	newFree := make([]PageID, 0, len(p.free)+len(t.reusable))
-	newFree = append(newFree, p.free...)
-	newFree = append(newFree, t.reusable...)
+	newFree, _ := union(p.free, spansOf(t.reusable)) // a copy: p.free does not change
 
-	newPending := make(map[uint64][]PageID, len(p.pending)+1)
+	newPending := make(map[uint64]spans, len(p.pending)+1)
 	for k, v := range p.pending {
 		newPending[k] = v
 	}
 	if len(t.freed) > 0 {
-		newPending[txid] = t.freed
+		newPending[txid] = spansOf(t.freed)
 	}
 	// The old chain is only needed by the previous meta, in case this commit is
 	// left halfway: no reader reads it, and the next transaction can already reuse
 	// it. If it had to wait for the readers, with a long one each commit would
 	// leave a whole chain pending and the file would grow exponentially.
 	if len(p.flPages) > 0 {
-		newPending[reusable] = p.flPages
+		newPending[reusable] = spansOf(p.flPages)
 	}
+	order := slices.Sorted(maps.Keys(newPending))
 	// Pages to store the free list. They are taken from newFree, which can only
 	// make fewer of them necessary.
 	numPages := t.numPages
 	var fl []PageID
-	var pages [][]freeRun
+	var pages []flPage
 	for {
 		runs := make([]freeRun, 0, len(newPending)+1)
 		runs = append(runs, freeRun{reusable, newFree})
-		for k, v := range newPending {
-			runs = append(runs, freeRun{k, v})
+		for _, k := range order {
+			runs = append(runs, freeRun{k, newPending[k]})
 		}
 		if pages = p.packFreelist(runs); len(pages) <= len(fl) {
 			break
 		}
 		for len(fl) < len(pages) {
 			var id PageID
-			if n := len(newFree); n > 0 {
-				id = newFree[n-1]
-				newFree = newFree[:n-1]
+			if len(newFree) > 0 {
+				id = newFree.pop()
 			} else {
 				id = numPages
 				numPages++
@@ -1199,17 +1241,19 @@ func (t *WriteTx) commit() error {
 	if err := t.writeDirty(numPages); err != nil {
 		return err
 	}
-	le := binary.LittleEndian
 	buf := make([]byte, p.pageSize)
 	for i, id := range fl {
 		clear(buf)
+		var pg flPage
 		if i < len(pages) {
-			marshalFreelist(buf, pages[i])
+			pg = pages[i]
 		}
+		var next PageID
 		if i+1 < len(fl) {
-			le.PutUint64(buf[8:], uint64(fl[i+1]))
+			next = fl[i+1]
 		}
-		sealPage(id, buf)
+		marshalFreelist(buf, pg, next)
+		sealPage(id, buf, txid)
 		if _, err := p.d.WriteAt(buf, int64(id)*ps); err != nil {
 			return fmt.Errorf("goisam: writing the free list: %w", err)
 		}
@@ -1224,9 +1268,9 @@ func (t *WriteTx) commit() error {
 	if len(fl) > 0 {
 		m.Freelist = fl[0]
 	}
-	m.counts = counts{free: len(newFree), freelist: len(fl)}
+	m.counts = counts{free: newFree.count(), freelist: len(fl)}
 	for _, v := range newPending {
-		m.counts.pending += len(v)
+		m.counts.pending += v.count()
 	}
 	if err := p.writeMeta(m); err != nil {
 		return err

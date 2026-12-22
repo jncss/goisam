@@ -711,7 +711,7 @@ func TestOverflow(t *testing.T) {
 		p, _ := newPager(t, ps)
 		tx := begin(t, p)
 		tr := Edit(tx, 0)
-		inline, page := MaxInline(ps)-1, ps-overflowHeader
+		inline, page := MaxInline(ps)-1, ps-pager.PageTrailer-overflowHeader
 		sizes := map[int]int{ // length of the value -> overflow pages
 			inline: 0, inline + 1: 1, page: 1, page + 1: 2, 3 * page: 3, 3*page + 1: 4,
 			MaxValue: (MaxValue + page - 1) / page,
@@ -1030,5 +1030,14 @@ func TestCursorReusesPath(t *testing.T) {
 	reused.Seek(key(500))
 	if r.n = 0; !reused.Seek(key(500)) || r.n != 0 {
 		t.Fatalf("searching the same key again reads %d pages", r.n)
+	}
+}
+
+// The kinds of the pages of the tree are not that of the free list.
+func TestKindsAreNotThePagers(t *testing.T) {
+	for _, k := range []byte{kindLeaf, kindInterior, kindOverflow} {
+		if k == pager.KindFreelist {
+			t.Fatalf("kind %d is that of the free list", k)
+		}
 	}
 }

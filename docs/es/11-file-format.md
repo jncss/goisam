@@ -63,8 +63,11 @@ offset 0       4096    8192    12288   16384   20480   24576   28672
 
 Todos los números son **little-endian**, excepto en las [claves](#claves). Un número de página ocupa 8
 bytes, y 0 quiere decir «ninguna». Todas las páginas menos las meta empiezan con una suma de
-comprobación CRC-32C (4 bytes) del número de página, como `u64`, seguido del resto de la página. Si el
-disco devuelve otra cosa, leerla da `ErrCorrupt`.
+comprobación CRC-32C (4 bytes) del número de página, como `u64`, seguido del resto de la página, y el
+byte 4 dice de qué tipo es la página. Acaban con el número de la transacción que las ha escrito
+(`u64`). Si el disco devuelve otra cosa, o una página dice que se ha escrito después de la
+transacción que la lee, leerla da `ErrCorrupt`. En los ficheros de la versión 3, las páginas no
+tenían la transacción al final.
 
 ### Páginas meta
 
@@ -119,13 +122,18 @@ ningún lector de antes de esa transacción. Por eso un `View` muy largo hace cr
 | Byte | Campo | Tipo | Qué es |
 |---|---|---|---|
 | 0 | comprobación | `u32` | |
-| 4 | grupos | `u32` | Cuántos grupos hay en esta página |
+| 4 | tipo | `u8` | 4 = lista de libres |
+| 5 | | 3 bytes | Reservado |
 | 8 | siguiente | `u64` | Página siguiente de la lista |
-| 16 | grupos | | Uno detrás de otro |
+| 16 | grupos | `u32` | Cuántos grupos hay en esta página |
+| 20 | | 4 bytes | Reservado |
+| 24 | grupos | | Uno detrás de otro |
 
-Cada grupo tiene el número de la transacción que liberó las páginas (`u64`), cuántas hay (`u64`) y sus
-números (`u64` cada uno). La transacción 0 quiere decir que ya no tienen que esperar a
-nadie.
+Cada grupo tiene el número de la transacción que liberó las páginas (`u64`), los bytes que vienen
+después (`u32`), y las páginas como tramos de páginas seguidas: para cada uno, cuántas páginas hay
+entre el final del anterior y su comienzo, y cuántas tiene, ambos como `uvarint`. Así los miles de
+páginas que libera un borrado grande, que suelen ser seguidas, ocupan pocos bytes. La transacción 0
+quiere decir que ya no tienen que esperar a nadie.
 
 ## Los árboles
 
@@ -146,10 +154,10 @@ hoja no sabe cuál tiene al lado: si lo supiera, copiar una obligaría a copiarl
 ### Hojas y páginas interiores
 
 ```text
-0        16                                                    4096
-+--------+-------+-------+-----  -----+--------+--------+--------+
-| header | slot0 | slot1 | -->    <-- | cell 1 |  hole  | cell 0 |
-+--------+-------+-------+-----  -----+--------+--------+--------+
+0        16                                                    4088 4096
++--------+-------+-------+-----  -----+--------+------+--------+----+
+| header | slot0 | slot1 | -->    <-- | cell 1 | hole | cell 0 | tx |
++--------+-------+-------+-----  -----+--------+------+--------+----+
 ```
 
 | Byte | Campo | Tipo | Qué es |
@@ -161,6 +169,7 @@ hoja no sabe cuál tiene al lado: si lo supiera, copiar una obligaría a copiarl
 | 8 | inicio | `u32` | Dónde está el primer byte de las celdas |
 | 12 | en uso | `u32` | Bytes de las celdas, sin los huecos |
 | 16 | posiciones | `u16` cada una | Dónde está cada celda, en el orden de las claves |
+| 4088 | transacción | `u64` | La que ha escrito la página. Las celdas acaban antes |
 
 Las celdas se escriben desde el final de la página hacia el inicio, y las posiciones al revés. Para
 ordenarlas solo se mueven las posiciones. Una celda borrada deja un hueco, que se recupera cuando hace
@@ -187,7 +196,7 @@ del valor están su longitud total (`u32`) y la primera página (`u64`).
 | 4 | tipo | `u8` | 3 = desbordamiento |
 | 5 | | 3 bytes | Reservado |
 | 8 | siguiente | `u64` | Página siguiente del mismo valor |
-| 16 | datos | | Hasta el final de la página |
+| 16 | datos | | Hasta la transacción, al final de la página |
 
 ## El catálogo
 
@@ -351,8 +360,8 @@ meta
 00000070  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
 00000080  00 00 00 00 00 00 00 00  00 00 00 00 67 eb c8 03  |............g...|
 table, header and slots
-00000000  83 4a 21 b5 01 00 02 00  b4 0f 00 00 4c 00 00 00  |.J!.........L...|
-00000010  d7 0f b4 0f                                       |....|
+00000000  d8 08 7f 90 01 00 02 00  ac 0f 00 00 4c 00 00 00  |............L...|
+00000010  cf 0f ac 0f                                       |....|
 table, record 2
 00000000  08 00 17 00 80 00 00 00  00 00 00 02 01 00 04 02  |................|
 00000010  00 00 00 00 00 00 00 04  00 00 00 04 00 00 00 42  |...............B|
@@ -367,8 +376,8 @@ transacción 2, la raíz del catálogo en la página 5, la lista de libres en la
 Han hecho falta dos transacciones: crear la tabla e insertar. Después de la primera comprobación,
 las funciones son todas cero, y los últimos 4 bytes son su comprobación.
 
-La **página 3** es una hoja (`01`) con dos celdas, que empiezan en `0fb4`. Las posiciones dicen que la
-primera, Àngels, está en `0fd7`, y la segunda, Biel, en `0fb4`.
+La **página 3** es una hoja (`01`) con dos celdas, que empiezan en `0fac`. Las posiciones dicen que la
+primera, Àngels, está en `0fcf`, y la segunda, Biel, en `0fac`.
 
 La celda del **registro 2** tiene una clave de 8 bytes y un valor de 23. Son:
 

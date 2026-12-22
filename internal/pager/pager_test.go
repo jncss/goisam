@@ -164,7 +164,7 @@ func TestCreateOpenRoundTrip(t *testing.T) {
 		t.Fatalf("pageSize = %d", p2.PageSize())
 	}
 	txid, root, b := readRoot(t, p2)
-	if txid != 1 || root != id || !sameBody(b, filled(1024, 0xAB)) {
+	if txid != 1 || root != id || !sameBody(b, filled(1024-PageTrailer, 0xAB)) {
 		t.Fatalf("txid=%d root=%d len=%d", txid, root, len(b))
 	}
 }
@@ -237,7 +237,7 @@ func TestReaderPinsPages(t *testing.T) {
 	}
 	tx.Rollback()
 
-	if b, err := r.Read(a); err != nil || !sameBody(b, filled(512, 1)) {
+	if b, err := r.Read(a); err != nil || !sameBody(b, filled(512-PageTrailer, 1)) {
 		t.Fatalf("the reader must still see the old state: %v", err)
 	}
 	r.Close()
@@ -263,7 +263,7 @@ func TestMetaFallback(t *testing.T) {
 	flipByte(t, path, 20) // meta page 0 = tx 2 (the newest)
 	p = mustOpen(t, path, nil)
 	txid, root, b := readRoot(t, p)
-	if txid != 1 || root != a || !sameBody(b, filled(1024, 1)) {
+	if txid != 1 || root != a || !sameBody(b, filled(1024-PageTrailer, 1)) {
 		t.Fatalf("wrong fallback: txid=%d root=%d", txid, root)
 	}
 	// and writing is still possible
@@ -300,11 +300,54 @@ func TestTruncatedFile(t *testing.T) {
 }
 
 func TestFreelistMultiPageSurvivesReopen(t *testing.T) {
+	const n = 3000
 	path := tmpPath(t)
-	p := mustCreate(t, path, &Options{PageSize: 512}) // 62 ids per free list page
+	p := mustCreate(t, path, &Options{PageSize: 512}) // 2 bytes per lone page: 228 per free list page
 	tx := mustBegin(t, p)
 	var ids []PageID
-	for i := 0; i < 300; i++ {
+	for i := 0; i < n; i++ {
+		ids = append(ids, mustAlloc(t, tx, 1))
+	}
+	tx.Commit()
+	tx = mustBegin(t, p)
+	var freed []PageID
+	for i, id := range ids {
+		if i%2 == 0 { // so that no two are consecutive
+			tx.Free(id)
+			freed = append(freed, id)
+		}
+	}
+	tx.Commit()
+	st := p.Stats()
+	if st.FreelistPages < 5 || st.PendingPages != n/2 {
+		t.Fatalf("%+v", st)
+	}
+	p.Close()
+
+	p = mustOpen(t, path, nil)
+	tx = mustBegin(t, p)
+	var got []PageID
+	for i := 0; i < n/2; i++ {
+		got = append(got, mustAlloc(t, tx, 2))
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, freed) {
+		t.Fatal("all the free pages should have been reused")
+	}
+	tx.Commit()
+	if after := p.Stats(); after.NumPages > st.NumPages+1 {
+		t.Fatalf("the file should not grow: before %d, after %d", st.NumPages, after.NumPages)
+	}
+}
+
+// After freeing many consecutive pages, a commit writes a free list of a page,
+// and not one of 8 bytes per page.
+func TestFreelistOfSpans(t *testing.T) {
+	const n = 20000
+	p := mustCreate(t, tmpPath(t), &Options{PageSize: 512, NoSync: true})
+	tx := mustBegin(t, p)
+	var ids []PageID
+	for i := 0; i < n; i++ {
 		ids = append(ids, mustAlloc(t, tx, 1))
 	}
 	tx.Commit()
@@ -313,25 +356,11 @@ func TestFreelistMultiPageSurvivesReopen(t *testing.T) {
 		tx.Free(id)
 	}
 	tx.Commit()
-	st := p.Stats()
-	if st.FreelistPages < 5 || st.PendingPages != 300 {
-		t.Fatalf("%+v", st)
-	}
-	p.Close()
-
-	p = mustOpen(t, path, nil)
-	tx = mustBegin(t, p)
-	var got []PageID
-	for i := 0; i < 300; i++ {
-		got = append(got, mustAlloc(t, tx, 2))
-	}
-	slices.Sort(got)
-	if !slices.Equal(got, ids) {
-		t.Fatal("all the 300 free pages should have been reused")
-	}
-	tx.Commit()
-	if after := p.Stats(); after.NumPages > st.NumPages+1 {
-		t.Fatalf("the file should not grow: before %d, after %d", st.NumPages, after.NumPages)
+	for range 3 {
+		commitOne(t, p, 3)
+		if st := p.Stats(); st.FreelistPages != 1 || st.FreePages+st.PendingPages < n-10 {
+			t.Fatalf("%+v", st)
+		}
 	}
 }
 
@@ -503,7 +532,7 @@ func runModel(t *testing.T, seed int64) {
 		defer r.Close()
 		for id, v := range live {
 			b, err := r.Read(id)
-			if err != nil || !sameBody(b, filled(512, v)) {
+			if err != nil || !sameBody(b, filled(512-PageTrailer, v)) {
 				t.Fatalf("seed %d: wrong content in page %d (%v)", seed, id, err)
 			}
 		}

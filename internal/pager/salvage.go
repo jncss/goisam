@@ -102,5 +102,16 @@ func (n *Snapshot) Read(id PageID) ([]byte, error) {
 		n.s.damaged[id] = true
 		return nil, fmt.Errorf("%w: page %d: %w", ErrCorrupt, id, err)
 	}
-	return buf, nil
+	if n.m.format == oldVersion {
+		return buf, nil
+	}
+	if w := pageTxID(buf); w == 0 || w > n.m.TxID {
+		// In the state before the last commit, it is a page that a later one has
+		// reused: it is not damaged, but it is not of this state.
+		if n == n.s.states[0] {
+			n.s.damaged[id] = true
+		}
+		return nil, fmt.Errorf("%w: page %d was written by transaction %d, after %d", ErrCorrupt, id, w, n.m.TxID)
+	}
+	return buf[:len(buf)-PageTrailer], nil
 }

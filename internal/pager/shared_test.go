@@ -239,8 +239,9 @@ func TestFreelistRunFromTheFuture(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := b[id*512:][:512]
-	marshalFreelist(page, []freeRun{{99, []PageID{2}}})
-	sealPage(id, page)
+	clear(page)
+	marshalFreelist(page, p.packFreelist([]freeRun{{99, spans{{2, 1}}}})[0], 0)
+	sealPage(id, page, 2)
 	if err := os.WriteFile(path, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +280,7 @@ func TestSharedWriterDiesMidCommit(t *testing.T) {
 	dead.f.Close()
 	for i := range 10 {
 		replaceRoot(t, a, byte(100+i))
-		if _, _, b := readRoot(t, a); !sameBody(b, filled(512, byte(100+i))) {
+		if _, _, b := readRoot(t, a); !sameBody(b, filled(512-PageTrailer, byte(100+i))) {
 			t.Fatal("wrong content")
 		}
 	}
@@ -312,7 +313,7 @@ func runSharedModel(t *testing.T, seed int64) {
 		t.Helper()
 		for id, v := range s.pages {
 			b, err := s.r.Read(id)
-			if err != nil || !bytes.Equal(b[PageHeader:], filled(512-PageHeader, v)) {
+			if err != nil || !bytes.Equal(b[PageHeader:], filled(512-PageHeader-PageTrailer, v)) {
 				t.Fatalf("snapshot %d: page %d is not its own (%v)", s.r.TxID(), id, err)
 			}
 		}

@@ -63,8 +63,11 @@ offset 0       4096    8192    12288   16384   20480   24576   28672
 
 Tots els números són **little-endian**, excepte a les [claus](#claus). Un número de pàgina ocupa 8
 bytes, i 0 vol dir «cap». Totes les pàgines menys les meta comencen amb una suma de comprovació
-CRC-32C (4 bytes) del número de pàgina, com a `u64`, seguit de la resta de la pàgina. Si el disc
-retorna una altra cosa, llegir-la dona `ErrCorrupt`.
+CRC-32C (4 bytes) del número de pàgina, com a `u64`, seguit de la resta de la pàgina, i el byte 4
+diu de quin tipus és la pàgina. Acaben amb el número de la transacció que les ha escrites (`u64`).
+Si el disc retorna una altra cosa, o una pàgina diu que s'ha escrit després de la transacció que la
+llegeix, llegir-la dona `ErrCorrupt`. Als fitxers de la versió 3, les pàgines no tenien la
+transacció al final.
 
 ### Pàgines meta
 
@@ -119,13 +122,18 @@ no queda cap lector d'abans d'aquella transacció. Per això un `View` molt llar
 | Byte | Camp | Tipus | Què és |
 |---|---|---|---|
 | 0 | comprovació | `u32` | |
-| 4 | grups | `u32` | Quants grups hi ha en aquesta pàgina |
+| 4 | tipus | `u8` | 4 = llista de lliures |
+| 5 | | 3 bytes | Reservat |
 | 8 | següent | `u64` | Pàgina següent de la llista |
-| 16 | grups | | L'un darrere l'altre |
+| 16 | grups | `u32` | Quants grups hi ha en aquesta pàgina |
+| 20 | | 4 bytes | Reservat |
+| 24 | grups | | L'un darrere l'altre |
 
-Cada grup té el número de la transacció que va alliberar les pàgines (`u64`), quantes n'hi ha
-(`u64`) i els seus números (`u64` cadascun). La transacció 0 vol dir que ja no han d'esperar
-ningú.
+Cada grup té el número de la transacció que va alliberar les pàgines (`u64`), els bytes que venen
+després (`u32`), i les pàgines com a trams de pàgines seguides: per a cadascun, quantes pàgines hi
+ha entre el final de l'anterior i el seu començament, i quantes en té, tots dos com a `uvarint`.
+Així els milers de pàgines que allibera un esborrat gran, que acostumen a ser seguides, ocupen pocs
+bytes. La transacció 0 vol dir que ja no han d'esperar ningú.
 
 ## Els arbres
 
@@ -146,10 +154,10 @@ fulla no sap quina té al costat: si ho sabés, copiar-ne una obligaria a copiar
 ### Fulles i pàgines interiors
 
 ```text
-0        16                                                    4096
-+--------+-------+-------+-----  -----+--------+--------+--------+
-| header | slot0 | slot1 | -->    <-- | cell 1 |  hole  | cell 0 |
-+--------+-------+-------+-----  -----+--------+--------+--------+
+0        16                                                    4088 4096
++--------+-------+-------+-----  -----+--------+------+--------+----+
+| header | slot0 | slot1 | -->    <-- | cell 1 | hole | cell 0 | tx |
++--------+-------+-------+-----  -----+--------+------+--------+----+
 ```
 
 | Byte | Camp | Tipus | Què és |
@@ -161,6 +169,7 @@ fulla no sap quina té al costat: si ho sabés, copiar-ne una obligaria a copiar
 | 8 | inici | `u32` | On és el primer byte de les cel·les |
 | 12 | en ús | `u32` | Bytes de les cel·les, sense els forats |
 | 16 | posicions | `u16` cadascuna | On és cada cel·la, en l'ordre de les claus |
+| 4088 | transacció | `u64` | La que ha escrit la pàgina. Les cel·les acaben abans |
 
 Les cel·les s'escriuen des del final de la pàgina cap a l'inici, i les posicions a l'inrevés. Per
 ordenar-les només es mouen les posicions. Una cel·la esborrada deixa un forat, que es recupera quan
@@ -187,7 +196,7 @@ valor hi ha la seva longitud total (`u32`) i la primera pàgina (`u64`).
 | 4 | tipus | `u8` | 3 = desbordament |
 | 5 | | 3 bytes | Reservat |
 | 8 | següent | `u64` | Pàgina següent del mateix valor |
-| 16 | dades | | Fins al final de la pàgina |
+| 16 | dades | | Fins a la transacció, al final de la pàgina |
 
 ## El catàleg
 
@@ -351,8 +360,8 @@ meta
 00000070  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
 00000080  00 00 00 00 00 00 00 00  00 00 00 00 67 eb c8 03  |............g...|
 table, header and slots
-00000000  83 4a 21 b5 01 00 02 00  b4 0f 00 00 4c 00 00 00  |.J!.........L...|
-00000010  d7 0f b4 0f                                       |....|
+00000000  d8 08 7f 90 01 00 02 00  ac 0f 00 00 4c 00 00 00  |............L...|
+00000010  cf 0f ac 0f                                       |....|
 table, record 2
 00000000  08 00 17 00 80 00 00 00  00 00 00 02 01 00 04 02  |................|
 00000010  00 00 00 00 00 00 00 04  00 00 00 04 00 00 00 42  |...............B|
@@ -367,8 +376,8 @@ transacció 2, l'arrel del catàleg a la pàgina 5, la llista de lliures a la 6,
 Han calgut dues transaccions: crear la taula i inserir. Després de la primera comprovació, les
 funcions són totes zero, i els últims 4 bytes en són la comprovació.
 
-La **pàgina 3** és una fulla (`01`) amb dues cel·les, que comencen a `0fb4`. Les posicions diuen que la
-primera, l'Àngels, és a `0fd7`, i la segona, en Biel, a `0fb4`.
+La **pàgina 3** és una fulla (`01`) amb dues cel·les, que comencen a `0fac`. Les posicions diuen que la
+primera, l'Àngels, és a `0fcf`, i la segona, en Biel, a `0fac`.
 
 La cel·la del **registre 2** té una clau de 8 bytes i un valor de 23. Són:
 
