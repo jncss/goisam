@@ -471,3 +471,16 @@ func TestSharedOtherNames(t *testing.T) {
 	}
 	mustOpen(t, path, sharedOpts(0)).Close()
 }
+
+// A process that died leaves nothing behind in this one: once its files are
+// closed, the file can be opened even with a new readers file.
+func TestSharedAfterDeath(t *testing.T) {
+	path := tmpPath(t)
+	dead := mustCreate(t, path, sharedOpts(512))
+	dead.shared.die()
+	dead.f.Close()
+	if err := os.Remove(path + ReadersSuffix); err != nil {
+		t.Fatal(err)
+	}
+	mustOpen(t, path, sharedOpts(0)).Close()
+}

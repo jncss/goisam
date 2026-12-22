@@ -30,26 +30,17 @@ type readersFile struct {
 	held  map[int64]*locks // who in this process has each byte
 }
 
-// dataOpen is a data file marked as open by this process (markOpen).
-type dataOpen struct {
-	rf    *readersFile // that of the first Pager
-	users int
-}
-
 // readersFiles are those of this process. The mutex also protects their
-// fields, and opened.
+// fields.
 var readersFiles = struct {
 	sync.Mutex
-	byID   map[fileID]*readersFile
-	opened map[fileID]*dataOpen
-}{byID: map[fileID]*readersFile{}, opened: map[fileID]*dataOpen{}}
+	byID map[fileID]*readersFile
+}{byID: map[fileID]*readersFile{}}
 
 type locks struct {
-	f      *os.File
-	rf     *readersFile
-	data   *os.File
-	dataID fileID
-	marked bool // it counts in opened
+	f    *os.File
+	rf   *readersFile
+	data *os.File
 }
 
 func idOf(fi os.FileInfo) (fileID, bool) {
@@ -179,53 +170,14 @@ func (l *locks) lockedByOther(off int64) (bool, error) {
 	return lk.Type != syscall.F_UNLCK, err
 }
 
-// markOpen takes a shared lock of openLock in the data file, and tells whether
-// another Pager has the file open: one of this process with another readers
-// file, or another process (F_GETLK only sees those). It is a read lock, because
-// the data file can be open only for reading. The process has it only once, and
-// loses it if it closes any descriptor of the data file, as when another Pager
-// of the same file closes: then the others are no longer warned.
+// markOpen tells whether another Pager has the data file open. Here there
+// can be no locks of the data file but its flock: on macOS and BSD it and those
+// of fcntl are the same, and F_GETLK would see the flock of every Pager, even
+// this one. So it tries to make its flock exclusive, and makes it shared again.
 func (l *locks) markOpen() (bool, error) {
-	rfs := &readersFiles
-	rfs.Lock()
-	defer rfs.Unlock()
-	fi, err := l.data.Stat()
-	if err != nil {
-		return false, err
-	}
-	id, ok := idOf(fi)
-	if !ok {
-		return false, ErrNoShared
-	}
-	d := rfs.opened[id]
-	if d == nil {
-		if _, err := fcntlOf(l.data, syscall.F_SETLK, syscall.F_RDLCK, openLock); err != nil {
-			return false, err
-		}
-		d = &dataOpen{rf: l.rf}
-		rfs.opened[id] = d
-	}
-	d.users++
-	l.dataID, l.marked = id, true
-	if d.rf != l.rf {
-		return true, nil
-	}
-	lk, err := fcntlOf(l.data, syscall.F_GETLK, syscall.F_WRLCK, openLock)
-	return lk.Type != syscall.F_UNLCK, err
+	alone, err := flockAlone(l.data)
+	return !alone, err
 }
 
-func (l *locks) unmarkOpen() {
-	rfs := &readersFiles
-	rfs.Lock()
-	defer rfs.Unlock()
-	if !l.marked {
-		return
-	}
-	l.marked = false
-	if d := rfs.opened[l.dataID]; d != nil {
-		if d.users--; d.users == 0 {
-			fcntlOf(l.data, syscall.F_SETLK, syscall.F_UNLCK, openLock)
-			delete(rfs.opened, l.dataID)
-		}
-	}
-}
+// unmarkOpen has nothing to do: the flock stays until the Pager closes.
+func (l *locks) unmarkOpen() {}
