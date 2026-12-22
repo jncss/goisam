@@ -188,7 +188,22 @@ func measure(open func(string) (engine, error), dir string, n int, report func(o
 		return err
 	}
 	timed("Insert, 1 per commit", 300, 1, func(i int) error { return e.Insert(data[i : i+1]) })
-	timed("Insert, 100 per commit", min(200, n/100-3), 100, func(i int) error { return e.Insert(data[300+100*i:][:100]) })
+	hundreds := min(200, n/100-3)
+	timed("Insert, 100 per commit", hundreds, 100, func(i int) error { return e.Insert(data[300+100*i:][:100]) })
+	// Where several commits waiting for the disk at once can share it.
+	const writers, each = 8, 40
+	if rest := data[300+100*max(hundreds, 0):]; len(rest) >= writers*each {
+		timed("Insert, 1 per commit, 8 goroutines", 1, writers*each, func(int) error {
+			return parallel(writers, func(w int) error {
+				for i := range each {
+					if err := e.Insert(rest[w*each+i:][:1]); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+		})
+	}
 	if err = errors.Join(err, e.Close()); err != nil {
 		return err
 	}
@@ -219,22 +234,15 @@ func measure(open func(string) (engine, error), dir string, n int, report func(o
 	timed("Get by key, at random", 100_000, 1, func(int) error { return get(rng) })
 	const readers = 8
 	timed("The same, 8 goroutines", 1, readers*50_000, func(int) error {
-		errs := make([]error, readers)
-		var wg sync.WaitGroup
-		for r := range readers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				rng := rand.New(rand.NewPCG(uint64(r), 3))
-				for range 50_000 {
-					if errs[r] = get(rng); errs[r] != nil {
-						return
-					}
+		return parallel(readers, func(r int) error {
+			rng := rand.New(rand.NewPCG(uint64(r), 3))
+			for range 50_000 {
+				if err := get(rng); err != nil {
+					return err
 				}
-			}()
-		}
-		wg.Wait()
-		return errors.Join(errs...)
+			}
+			return nil
+		})
 	})
 
 	totals := map[int64]int64{}
@@ -286,4 +294,19 @@ func measure(open func(string) (engine, error), dir string, n int, report func(o
 	}
 	report("Size of the file", " MB", float64(size)/1e6)
 	return nil
+}
+
+// parallel runs f in n goroutines, with numbers from 0 to n-1, and waits for all.
+func parallel(n int, f func(i int) error) error {
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = f(i)
+		}()
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
