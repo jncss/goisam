@@ -1,7 +1,10 @@
 package table
 
 import (
+	"bytes"
+	"encoding/binary"
 	"fmt"
+	"hash/crc32"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -165,10 +168,93 @@ func checkSalvage(t *testing.T, r *SalvageReport, want, got []needed, damaged fu
 	}
 }
 
+const goldenPath = "../../testdata/v0.9.0.goisam"
+
+// golden is the file of format 3 of testdata.
 func golden(t *testing.T) (b []byte, recs []needed, pages, size int) {
-	const path = "../../testdata/v0.9.0.goisam"
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(goldenPath)
 	if err != nil {
+		t.Fatal(err)
+	}
+	recs, pages, size = allRecords(t, goldenPath)
+	return b, recs, pages, size
+}
+
+// golden4 is the same data in a file of format 4, with a state before the last
+// commit: the last one rewrites a record of each five, and deletes the ones that
+// no other refers to.
+func golden4(t *testing.T) (b []byte, recs []needed, pages, size int) {
+	path := filepath.Join(t.TempDir(), "v4.db")
+	src, err := pager.Open(goldenPath, &pager.Options{ReadOnly: true, ReadOld: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rtx, err := BeginRead(src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst, err := pager.Create(path, &pager.Options{PageSize: src.PageSize(), NoSync: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Copy(rtx, dst); err != nil {
+		t.Fatal(err)
+	}
+	rtx.Rollback()
+	src.Close()
+
+	before := dst.Stats().TxID
+	tx, err := BeginWrite(dst, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, err := tx.Tables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		tb, err := tx.Table(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows, pks [][]any
+		c := tb.primary.Cursor()
+		for i, ok := 0, c.First(); ok; i, ok = i+1, c.Next() {
+			if i%5 == 0 {
+				val, err := c.Value()
+				if err != nil {
+					t.Fatal(err)
+				}
+				row, err := tb.decode(val)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pk, err := tb.pk.spec.Decode(c.Key())
+				if err != nil {
+					t.Fatal(err)
+				}
+				rows, pks = append(rows, row), append(pks, pk)
+			}
+		}
+		for i, row := range rows {
+			if err := tb.Update(row...); err != nil {
+				t.Fatal(err)
+			}
+			if i%2 == 1 {
+				_ = tb.Delete(pks[i]...) // if some record refers to it, it stays
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if dst.Stats().TxID != before+1 {
+		t.Fatal("the last commit has not written anything")
+	}
+	if err := dst.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err = os.ReadFile(path); err != nil {
 		t.Fatal(err)
 	}
 	recs, pages, size = allRecords(t, path)
@@ -177,45 +263,59 @@ func golden(t *testing.T) (b []byte, recs []needed, pages, size int) {
 
 // TestSalvageEachPage damages every page of a file, one at a time.
 func TestSalvageEachPage(t *testing.T) {
-	good, want, pages, size := golden(t)
-	for id := 2; id < pages; id++ {
-		r, got := salvageBytes(t, good, func(b []byte) []byte { b[id*size+100] ^= 0xff; return b })
-		checkSalvage(t, r, want, got, func(p pager.PageID) bool { return int(p) == id })
-		if t.Failed() {
-			t.Fatalf("page %d: %+v", id, r)
-		}
-	}
-	// Without damage, everything is there.
-	r, got := salvageBytes(t, good, func(b []byte) []byte { return b })
-	checkSalvage(t, r, want, got, func(pager.PageID) bool { return false })
-	if len(got) != len(want) || r.Catalog {
-		t.Fatalf("%+v", r)
+	for _, f := range []struct {
+		name   string
+		golden func(*testing.T) ([]byte, []needed, int, int)
+	}{{"format 3", golden}, {"format 4", golden4}} {
+		t.Run(f.name, func(t *testing.T) {
+			good, want, pages, size := f.golden(t)
+			for id := 2; id < pages; id++ {
+				r, got := salvageBytes(t, good, func(b []byte) []byte { b[id*size+100] ^= 0xff; return b })
+				checkSalvage(t, r, want, got, func(p pager.PageID) bool { return int(p) == id })
+				if t.Failed() {
+					t.Fatalf("page %d: %+v", id, r)
+				}
+			}
+			// Without damage, everything is there.
+			r, got := salvageBytes(t, good, func(b []byte) []byte { return b })
+			checkSalvage(t, r, want, got, func(pager.PageID) bool { return false })
+			if len(got) != len(want) || r.Catalog {
+				t.Fatalf("%+v", r)
+			}
+		})
 	}
 }
 
 // TestSalvageMany damages several pages, and cuts the file short.
 func TestSalvageMany(t *testing.T) {
-	good, want, pages, size := golden(t)
-	rng := rand.New(rand.NewSource(1))
-	for round := range 150 {
-		bad := map[pager.PageID]bool{}
-		for range 1 + rng.Intn(20) {
-			bad[pager.PageID(2+rng.Intn(pages-2))] = true
-		}
-		end := pages
-		if round%3 == 0 {
-			end = 2 + rng.Intn(pages-2)
-		}
-		r, got := salvageBytes(t, good, func(b []byte) []byte {
-			for id := range bad {
-				clear(b[int(id)*size : (int(id)+1)*size])
+	for _, f := range []struct {
+		name   string
+		golden func(*testing.T) ([]byte, []needed, int, int)
+	}{{"format 3", golden}, {"format 4", golden4}} {
+		t.Run(f.name, func(t *testing.T) {
+			good, want, pages, size := f.golden(t)
+			rng := rand.New(rand.NewSource(1))
+			for round := range 150 {
+				bad := map[pager.PageID]bool{}
+				for range 1 + rng.Intn(20) {
+					bad[pager.PageID(2+rng.Intn(pages-2))] = true
+				}
+				end := pages
+				if round%3 == 0 {
+					end = 2 + rng.Intn(pages-2)
+				}
+				r, got := salvageBytes(t, good, func(b []byte) []byte {
+					for id := range bad {
+						clear(b[int(id)*size : (int(id)+1)*size])
+					}
+					return b[:end*size]
+				})
+				checkSalvage(t, r, want, got, func(p pager.PageID) bool { return bad[p] || int(p) >= end })
+				if t.Failed() {
+					t.Fatalf("round %d: %v, %d pages: %+v", round, bad, end, r)
+				}
 			}
-			return b[:end*size]
 		})
-		checkSalvage(t, r, want, got, func(p pager.PageID) bool { return bad[p] || int(p) >= end })
-		if t.Failed() {
-			t.Fatalf("round %d: %v, %d pages: %+v", round, bad, end, r)
-		}
 	}
 }
 
@@ -372,5 +472,94 @@ func TestSalvageBig(t *testing.T) {
 	}
 	if !gaps {
 		t.Fatal("no gap has been seen")
+	}
+}
+
+// TestSalvageReusedPage: a writer that died had reused, for the same leaves,
+// some pages of the state before the last commit. They have a good checksum,
+// the same keys in the same order and range, and other values: only their txid
+// tells that they are not of that state.
+func TestSalvageReusedPage(t *testing.T) {
+	const size = 512
+	path := filepath.Join(t.TempDir(), "data.db")
+	p, err := pager.Create(path, &pager.Options{PageSize: size})
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := Def{
+		Name:   "t",
+		Fields: []Field{{Name: "id", Kind: keyenc.Int64}, {Name: "v", Kind: keyenc.String}},
+		Key:    []KeyField{{Name: "id"}},
+	}
+	write := func(v string) {
+		t.Helper()
+		tx, err := BeginWrite(p, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tb, err := tx.Table("t")
+		if err != nil {
+			if tb, err = tx.CreateTable(def); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i := range 200 {
+			if err := tb.Upsert(int64(i), fmt.Sprintf("%s %d %s", v, i, strings.Repeat("x", 20))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("first")  // the state before: transaction 1
+	write("second") // the last state: transaction 2, which frees the pages of the first
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var spoilt int
+	r, got := salvageBytes(t, good, func(b []byte) []byte {
+		le := binary.LittleEndian
+		leaves := 0
+		for id := 2; id < len(b)/size; id++ {
+			page := b[id*size : (id+1)*size]
+			tx := le.Uint64(page[size-pager.PageTrailer:])
+			switch {
+			case page[4] != 1: // only the leaves
+			case tx == 2 && bytes.Contains(page, []byte("second ")):
+				page[100] ^= 0xff // all the records of the last state are lost
+			case tx == 1 && bytes.Contains(page, []byte("first ")):
+				if leaves++; leaves%2 == 0 {
+					// Half of the leaves of the state before, rewritten by transaction 3.
+					copy(page, bytes.ReplaceAll(page, []byte("first "), []byte("spoil ")))
+					le.PutUint64(page[size-pager.PageTrailer:], 3)
+					var n [8]byte
+					le.PutUint64(n[:], uint64(id))
+					table := crc32.MakeTable(crc32.Castagnoli)
+					le.PutUint32(page, crc32.Update(crc32.Checksum(n[:], table), table, page[pager.PageHeader:]))
+					spoilt++
+				}
+			}
+		}
+		return b
+	})
+	if spoilt < 2 {
+		t.Fatalf("only %d leaves rewritten", spoilt)
+	}
+	for _, n := range got {
+		if !strings.Contains(n.row, `"first `) {
+			t.Fatalf("record %s is not of the state before: %s", n.key, n.row)
+		}
+	}
+	if len(r.Tables) != 1 {
+		t.Fatalf("%+v", r)
+	}
+	if tr := r.Tables[0]; len(got) == 0 || len(got) == 200 || tr.Saved != len(got) || len(tr.Gaps) == 0 {
+		t.Fatalf("%d records saved: %+v", len(got), tr)
 	}
 }
