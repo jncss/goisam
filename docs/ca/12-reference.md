@@ -300,7 +300,7 @@ err := db.UpdateContext(ctx, func(tx *goisam.Tx) error {
 
 `func (db *DB) Close() error`
 
-Tanca el fitxer. Espera que acabi l'`Update` en curs.
+Tanca el fitxer. Espera que acabi l'`Update` en curs i, amb [`SyncEvery`](07-file.md#syncevery), que tot sigui al disc.
 
 ```go
 if err := db.Close(); err != nil {
@@ -324,7 +324,7 @@ if err := db.Check(); errors.Is(err, goisam.ErrCorrupt) {
 
 `func (db *DB) Sync() error`
 
-Espera que tot el que s'ha confirmat abans sigui al disc. Només cal amb [`SyncEvery`](07-file.md#syncevery): sense, cada `Update` ja espera.
+Espera que tot el que s'ha confirmat abans sigui al disc. Només cal amb [`SyncEvery`](07-file.md#syncevery): sense, cada `Update` ja espera. Dins d'un `Update`, no inclou el que ha fet aquest.
 
 ```go
 if err := clients.Insert(&Client{Name: "Anna"}); err != nil {

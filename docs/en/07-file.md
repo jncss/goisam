@@ -85,8 +85,7 @@ what has been committed reaches the disk together, about this long later at most
 db, err := goisam.Open("data.db", &goisam.Options{SyncEvery: 100 * time.Millisecond})
 ```
 
-It is some 100 times faster with small changes: 20,000 per second instead of 150 or 200, on our
-machine. In exchange:
+With small changes it is some 100 times faster: here are [the figures](#speed). In exchange:
 
 - **If the program dies or the power goes out, the last changes are lost**: with 100 ms, those of
   the last tenth of a second or so, and somewhat more if the disk is slow.
@@ -96,7 +95,10 @@ machine. In exchange:
   called also when the program is stopped with a signal.
 - The others see each change right away, before it is on disk.
 - The file can take more space, because what is on disk is not reused until the next time.
-- It cannot be used with `Shared`.
+- If the disk fails, the `Update`s that had already returned do not know. `Sync`, `Close` and the
+  following `Update`s give [`ErrFailed`](08-errors.md#disk-problems).
+- If 64 MB are written before that time, the `Update` that reaches them waits for the disk.
+- It cannot be used with `Shared`. With `ReadOnly`, with `NoSync` and in memory it changes nothing.
 
 For a change that must not be lost, like a payment, wait with `Sync`:
 
@@ -374,7 +376,8 @@ else costs microseconds. Therefore, **group your writes**, or use
 
 | Operation | Records per second |
 |---|---|
-| Insert, 1 per commit | 370 |
+| Insert, 1 per commit | 120 to 370 |
+| Insert, 1 per commit, with `SyncEvery` of 100 ms | 25,000 |
 | Insert, 100 per commit | 30,000 |
 | Insert, 200,000 in one commit | 440,000 |
 | Random `Get` | 780,000 |

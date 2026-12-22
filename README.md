@@ -56,10 +56,15 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
 
 - **You need SQL**, or programs in other languages have to open the file: use SQLite, which also
   works [without cgo](https://pkg.go.dev/modernc.org/sqlite).
-- **Many small writes per second.** Each transaction waits for the disk, and only one writes at a
-  time: about 150 per second on our machine, where SQLite does two or three times as many. Grouped,
-  100 records in each one, they are 12,000 records per second. Here are
-  [all the figures](compare/README.md).
+- **Many small writes per second, each one safe on disk before going on.** SQLite is faster at that. On
+  our machine, with one record per transaction:
+  - Waiting for the disk each time: goisam does 150 per second, and SQLite (`synchronous=FULL`) from
+    300 to 420. Here are [all the figures](compare/README.md).
+  - Without waiting: goisam, with [`SyncEvery`](docs/en/07-file.md#syncevery), does from 16,000 to
+    20,000, and SQLite (`synchronous=NORMAL`) about the same. In exchange, the last ones can be lost: in
+    both if the power goes out, and in goisam also if the program dies.
+
+  If you can group them, 100 in each transaction, goisam does 12,000 per second waiting for the disk.
 - **Several machines** have to use the same data. goisam has no server and no replication, and does
   not work on network drives: use PostgreSQL, for example.
 - **The file has to be encrypted.** goisam does not do it: encrypt the disk, or the fields from

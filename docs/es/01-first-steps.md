@@ -117,6 +117,7 @@ left: 2
 - **`Query[T]`** es una consulta: sale de `By`, `Where` u `OrderBy`.
 - **`Tx`** es una transacción, para cuando varias operaciones tienen que ir juntas.
 
-Cuando `Insert`, `Update` o `Delete` terminan sin error, los datos ya están en el disco.
+Cuando `Insert`, `Update` o `Delete` terminan sin error, los datos ya están en el disco,
+salvo que abras el fichero con [`SyncEvery`](07-file.md#syncevery).
 
 Siguiente: [Estructuras y tags](02-structs.md).

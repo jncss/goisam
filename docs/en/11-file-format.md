@@ -107,6 +107,10 @@ the other meta page still leads to the previous state, which is intact; if it go
 through, its checksum does not match and the other one is used. That is why there is no log,
 nor any recovery when opening the file.
 
+With [`SyncEvery`](07-file.md#syncevery) these two steps are taken once for all the transactions since
+the last time. Meanwhile the file has their pages, but no meta page leads to them, so numbers of
+transactions can be missing in it. The format is the same.
+
 ### Reading while somebody writes
 
 Whoever reads keeps the meta page from the moment they started, and only follows pages from

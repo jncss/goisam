@@ -101,7 +101,8 @@ page. Searching for a longer string is not an error: it is just not found.
 
 When the disk fails in the middle of a commit, there is no way to know whether the changes were
 saved. When you open the file again you will find all those of that transaction or none, and all the
-previous ones.
+previous ones. With [`SyncEvery`](07-file.md#syncevery), the last ones before it can be missing too:
+those that had not reached the disk yet.
 
 If the disk is full, `Update` gives the error of the system and changes nothing: the file goes back to
 its previous size and you can go on. Deleting records also needs some space, because nothing is ever

@@ -86,8 +86,7 @@ aproximadament:
 db, err := goisam.Open("data.db", &goisam.Options{SyncEvery: 100 * time.Millisecond})
 ```
 
-És unes 100 vegades més ràpid amb canvis petits: 20.000 per segon en lloc de 150 o 200, a la nostra
-màquina. A canvi:
+Amb canvis petits és unes 100 vegades més ràpid: aquí hi ha [les xifres](#velocitat). A canvi:
 
 - **Si el programa mor o se'n va el corrent, es perden els últims canvis**: amb 100 ms, els de
   l'última dècima de segon, més o menys, i alguns més si el disc és lent.
@@ -97,7 +96,10 @@ màquina. A canvi:
   també quan el programa s'atura amb un senyal.
 - Els altres veuen cada canvi de seguida, abans que sigui al disc.
 - El fitxer pot ocupar més, perquè el que hi ha al disc no es reutilitza fins a la vegada següent.
-- No es pot fer servir amb `Shared`.
+- Si el disc falla, els `Update` que ja havien tornat no se n'assabenten. `Sync`, `Close` i els
+  `Update` següents donen [`ErrFailed`](08-errors.md#problemes-amb-el-disc).
+- Si s'escriuen 64 MB abans d'aquest temps, l'`Update` que hi arriba espera el disc.
+- No es pot fer servir amb `Shared`. Amb `ReadOnly`, amb `NoSync` i en memòria no canvia res.
 
 Per a un canvi que no es pot perdre, com un pagament, espereu amb `Sync`:
 
@@ -376,7 +378,8 @@ escriptures**, o feu servir [`SyncEvery`](#syncevery) si podeu perdre les últim
 
 | Operació | Registres per segon |
 |---|---|
-| Inserir, 1 per commit | 370 |
+| Inserir, 1 per commit | de 120 a 370 |
+| Inserir, 1 per commit, amb `SyncEvery` de 100 ms | 25.000 |
 | Inserir, 100 per commit | 30.000 |
 | Inserir, 200.000 en un commit | 440.000 |
 | `Get` aleatori | 780.000 |

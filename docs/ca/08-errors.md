@@ -102,7 +102,8 @@ el límit és un quart de pàgina. Cercar un text més llarg no és cap error: n
 
 Quan el disc falla en plena confirmació, no es pot saber si els canvis s'hi han
 desat. En reobrir el fitxer hi trobareu tots els d'aquella transacció o cap, i tots
-els anteriors.
+els anteriors. Amb [`SyncEvery`](07-file.md#syncevery) també hi poden faltar els últims d'abans:
+els que encara no havien arribat al disc.
 
 Si el disc és ple, l'`Update` dona l'error del sistema i no canvia res: el fitxer torna a
 la mida d'abans i podeu continuar. Esborrar registres també necessita una mica d'espai,

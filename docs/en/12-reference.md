@@ -300,7 +300,7 @@ err := db.UpdateContext(ctx, func(tx *goisam.Tx) error {
 
 `func (db *DB) Close() error`
 
-Closes the file. It waits for the current `Update` to finish.
+Closes the file. It waits for the current `Update` to finish and, with [`SyncEvery`](07-file.md#syncevery), for everything to be on disk.
 
 ```go
 if err := db.Close(); err != nil {
@@ -324,7 +324,7 @@ if err := db.Check(); errors.Is(err, goisam.ErrCorrupt) {
 
 `func (db *DB) Sync() error`
 
-Waits until everything committed before is on disk. It is only needed with [`SyncEvery`](07-file.md#syncevery): without it, each `Update` already waits.
+Waits until everything committed before is on disk. It is only needed with [`SyncEvery`](07-file.md#syncevery): without it, each `Update` already waits. Within an `Update`, it does not include what that one has done.
 
 ```go
 if err := clients.Insert(&Client{Name: "Anna"}); err != nil {

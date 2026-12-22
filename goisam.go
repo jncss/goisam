@@ -175,7 +175,9 @@ type Options struct {
 	// about this long later at most (0 = each Update waits). If the program dies or
 	// the power goes out, the last changes can be lost, but the file is not
 	// damaged: it is as after one of the previous Updates. Sync and Close wait for
-	// everything. It cannot be used with Shared.
+	// everything. If the disk fails meanwhile, they and the following Updates
+	// return ErrFailed. It cannot be used with Shared, and it changes nothing with
+	// ReadOnly or NoSync.
 	SyncEvery time.Duration
 
 	// BusyTimeout is the longest that Update and Close wait for the current Update
@@ -261,7 +263,7 @@ const memoryName = "memory.db"
 // To start with some data, use RestoreMemory with a backup, or DB.Load with a
 // dump. CopyTo, Backup and Dump save it to a file, with the permissions of
 // Options.FileMode. Shared, ReadOnly and MustExist need a file, and with them it
-// returns an error. NoSync changes nothing.
+// returns an error. NoSync and SyncEvery change nothing.
 func OpenMemory(opts *Options) (*DB, error) {
 	po, err := memoryOptions(opts)
 	if err != nil {
@@ -337,13 +339,14 @@ func (tx *Tx) DropTable(name string) error { return tx.tx.DropTable(name) }
 func (tx *Tx) RenameTable(old, name string) error { return tx.tx.RenameTable(old, name) }
 
 // Update runs f within a write transaction. If f returns nil, the changes are
-// committed and, when Update returns, they are already on disk. If it returns
-// an error, or panics, they are all discarded.
+// committed and, when Update returns, they are already on disk, unless
+// Options.SyncEvery says otherwise. If it returns an error, or panics, they are
+// all discarded.
 //
 // If what fails is the disk right at the commit, it is not known whether the
 // changes were saved to it. From then on Update returns ErrFailed, and the file
 // has to be closed and opened again: either all the changes or none will be
-// there.
+// there. With SyncEvery, those of the last Updates before it can be missing too.
 func (db *DB) Update(f func(tx *Tx) error) error { return db.UpdateContext(context.Background(), f) }
 
 // UpdateContext is Update, but it gives up when ctx ends: while it waits for the

@@ -117,6 +117,7 @@ left: 2
 - **`Query[T]`** és una consulta: surt de `By`, `Where` o `OrderBy`.
 - **`Tx`** és una transacció, per quan diverses operacions han d'anar juntes.
 
-Quan `Insert`, `Update` o `Delete` retornen sense error, les dades ja són al disc.
+Quan `Insert`, `Update` o `Delete` retornen sense error, les dades ja són al disc,
+si no és que obriu el fitxer amb [`SyncEvery`](07-file.md#syncevery).
 
 Següent: [Estructures i tags](02-structs.md).
