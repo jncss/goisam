@@ -71,7 +71,10 @@ clientes y facturas.
 go get github.com/jncss/goisam
 ```
 
-Hace falta Go 1.23 o posterior. También hay una
+Hace falta Go 1.26 o posterior: goisam funciona con las dos últimas versiones de Go, las mismas que
+mantiene Go.
+
+También hay una
 [herramienta](docs/es/07-file.md#la-herramienta-goisam) para ver los datos, comprobar,
 exportar, importar, compactar, copiar, recuperar y convertir ficheros, borrar tablas o cambiarles el nombre, y escribir sus estructuras de Go:
 
