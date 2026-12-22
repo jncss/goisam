@@ -219,13 +219,12 @@ func server(clients *goisam.Store[Client]) http.Handler {
 
 ## Tests
 
-Each test with its own temporary file. `NoSync` makes them run much faster:
+Each test with its own database [in memory](07-file.md#in-memory), without files to delete:
 
 ```go
 func newDB(t *testing.T) *goisam.DB {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "test.db")
-	db, err := goisam.Open(path, &goisam.Options{NoSync: true})
+	db, err := goisam.OpenMemory(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,5 +232,9 @@ func newDB(t *testing.T) *goisam.DB {
 	return db
 }
 ```
+
+If the test has to close the database and open it again, it needs a file: use
+`goisam.Open(filepath.Join(t.TempDir(), "test.db"), &goisam.Options{NoSync: true})`. `NoSync`
+makes it much faster.
 
 Next: [Tables without structs](10-dynamic-tables.md).

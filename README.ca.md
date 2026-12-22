@@ -50,6 +50,7 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
 - **Resistent als talls**: si el programa mor o se'n va la llum, hi ha tot el que
   s'havia confirmat. Es prova amb un simulador de talls de corrent.
 - **Diversos processos** alhora sobre el mateix fitxer.
+- També **[en memòria](docs/ca/07-file.md#en-memòria)**, sense fitxer, per a tests i dades temporals.
 - **Còpies de seguretat** comprimides i comprovades, amb la base de dades en ús.
 
 ## Documentació

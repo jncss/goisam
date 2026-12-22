@@ -16,6 +16,7 @@ structs `Client`, `Invoice` and `Line`, `shop` is a struct with all the tables, 
 | Function | What it does |
 |---|---|
 | [`Open`](#open) | Opens the file, or creates it if it does not exist. |
+| [`OpenMemory`](#openmemory) | Creates an empty database in memory, without any file. |
 | [`Options`](#options) | How to open the file: cache, permissions, `Shared` for several processes, `ReadOnly`... |
 | [`DB.Update`](#dbupdate) | Runs `f` in a write transaction. |
 | [`DB.View`](#dbview) | Runs `f` in a read transaction: everything it reads is from the same moment. |
@@ -183,6 +184,21 @@ if err != nil {
 	return err
 }
 defer db.Close()
+```
+
+### `OpenMemory`
+
+`func OpenMemory(opts *Options) (*DB, error)`
+
+Creates an empty database in memory, without any file. `Close` loses all the data. See
+[In memory](07-file.md#in-memory).
+
+```go
+db, err := goisam.OpenMemory(nil)
+if err != nil {
+	return err
+}
+defer db.Close() // the data is lost here
 ```
 
 ### `Options`

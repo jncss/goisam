@@ -16,6 +16,7 @@ estructures `Client`, `Invoice` i `Line`, `shop` és una estructura amb totes le
 | Funció | Què fa |
 |---|---|
 | [`Open`](#open) | Obre el fitxer, o el crea si no existeix. |
+| [`OpenMemory`](#openmemory) | Crea una base de dades buida en memòria, sense cap fitxer. |
 | [`Options`](#options) | Com s'obre el fitxer: memòria cau, permisos, `Shared` per a diversos processos, `ReadOnly`... |
 | [`DB.Update`](#dbupdate) | Executa `f` en una transacció d'escriptura. |
 | [`DB.View`](#dbview) | Executa `f` en una transacció de lectura: tot el que llegeix és del mateix moment. |
@@ -183,6 +184,21 @@ if err != nil {
 	return err
 }
 defer db.Close()
+```
+
+### `OpenMemory`
+
+`func OpenMemory(opts *Options) (*DB, error)`
+
+Crea una base de dades buida en memòria, sense cap fitxer. `Close` perd totes les dades. Vegeu
+[En memòria](07-file.md#en-memòria).
+
+```go
+db, err := goisam.OpenMemory(nil)
+if err != nil {
+	return err
+}
+defer db.Close() // aquí es perden les dades
 ```
 
 ### `Options`

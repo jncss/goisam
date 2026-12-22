@@ -224,6 +224,17 @@ func (o *Options) resolve() Options {
 	return r
 }
 
+// check checks the options for creating a file.
+func (o Options) check() error {
+	if !validPageSize(o.PageSize) {
+		return fmt.Errorf("goisam: invalid page size: %d", o.PageSize)
+	}
+	if o.FileMode&0o600 != 0o600 {
+		return fmt.Errorf("goisam: with permissions %v it could not be opened", o.FileMode)
+	}
+	return nil
+}
+
 func validPageSize(ps int) bool {
 	return ps >= MinPageSize && ps <= MaxPageSize && ps&(ps-1) == 0
 }
@@ -433,8 +444,10 @@ func pageIntact(id PageID, page []byte) bool {
 
 // Pager is the file of pages.
 type Pager struct {
-	f        *os.File // for the locks and for closing it
-	d        disk     // the same file, for the data
+	f        *os.File    // for the locks and for closing it; nil in memory
+	d        disk        // the same file, for the data
+	mem      *memDisk    // d, if it is in memory
+	mode     os.FileMode // that of a copy, in memory
 	readOnly bool
 	old      bool // a file of oldVersion: the pages have no trailer
 	pageSize int
@@ -461,8 +474,7 @@ type Pager struct {
 	fileSize int64
 }
 
-func newPager(f *os.File, o Options, m Meta, fileSize int64) *Pager {
-	d := disk(f)
+func newPager(f *os.File, d disk, o Options, m Meta, fileSize int64) *Pager {
 	if o.wrap != nil {
 		d = o.wrap(d)
 	}
@@ -524,11 +536,8 @@ func Publish(tmp, path string) error {
 // may be left is the temporary file.
 func Create(path string, opts *Options) (*Pager, error) {
 	o := opts.resolve()
-	if !validPageSize(o.PageSize) {
-		return nil, fmt.Errorf("goisam: invalid page size: %d", o.PageSize)
-	}
-	if o.FileMode&0o600 != 0o600 {
-		return nil, fmt.Errorf("goisam: with permissions %v it could not be opened", o.FileMode)
+	if err := o.check(); err != nil {
+		return nil, err
 	}
 	if o.Shared {
 		if err := sharedSupported(); err != nil {
@@ -557,16 +566,22 @@ func Create(path string, opts *Options) (*Pager, error) {
 	return Open(path, opts) // the original ones: resolve cannot be applied twice
 }
 
+// firstMeta returns the meta of a file without any data page, and its content.
+func firstMeta(o Options) (Meta, []byte) {
+	m := Meta{PageSize: uint32(o.PageSize), NumPages: MetaPages, format: version}
+	buf := make([]byte, MetaPages*o.PageSize)
+	m.marshal(buf[:o.PageSize])
+	m.marshal(buf[o.PageSize:])
+	return m, buf
+}
+
 // initFile creates a file without any data page.
 func initFile(path string, o Options) error {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, o.FileMode)
 	if err != nil {
 		return err
 	}
-	m := Meta{PageSize: uint32(o.PageSize), NumPages: MetaPages, format: version}
-	buf := make([]byte, MetaPages*o.PageSize)
-	m.marshal(buf[:o.PageSize])
-	m.marshal(buf[o.PageSize:])
+	_, buf := firstMeta(o)
 	_, err = f.WriteAt(buf, 0)
 	if err == nil && !o.NoSync {
 		err = f.Sync()
@@ -619,7 +634,7 @@ func Open(path string, opts *Options) (*Pager, error) {
 	if need := int64(m.NumPages) * int64(m.PageSize); st.Size() < need {
 		return fail(fmt.Errorf("%w: the file is %d bytes long and needs %d", ErrCorrupt, st.Size(), need))
 	}
-	p := newPager(f, o, m, st.Size())
+	p := newPager(f, f, o, m, st.Size())
 	p.counts = m.counts
 	if o.Shared {
 		// The free list can only be read while holding the write turn.
@@ -681,8 +696,11 @@ func SyncDir(path string) {
 // PageSize returns the page size in bytes.
 func (p *Pager) PageSize() int { return p.pageSize }
 
-// FileMode returns the permissions of the file.
+// FileMode returns the permissions of the file; in memory, those of the options.
 func (p *Pager) FileMode() (os.FileMode, error) {
+	if p.mem != nil {
+		return p.mode, nil
+	}
 	st, err := p.f.Stat()
 	if err != nil {
 		return 0, err
@@ -707,6 +725,11 @@ func (p *Pager) Close() error {
 	p.mu.Unlock()
 	if p.shared != nil {
 		p.shared.close()
+	}
+	if p.mem != nil {
+		p.mem.free()
+		p.cache.clear()
+		return nil
 	}
 	unlockFile(p.f)
 	return p.f.Close()

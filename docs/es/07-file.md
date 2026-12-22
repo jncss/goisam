@@ -51,6 +51,26 @@ encajan con las estructuras. Sin `Shared`, nadie más puede abrir el fichero mie
 para leer al lado de un programa que escribe en él, añade `Shared`. La herramienta `goisam` lo
 abre así para `show`, `check`, `dump`, `compact` y `backup`.
 
+## En memoria
+
+`OpenMemory` crea una base de datos vacía sin ningún fichero. Sirve para
+[tests](09-recipes.md#tests) y para datos temporales en los que quieras buscar con índices:
+
+```go
+db, err := goisam.OpenMemory(nil)
+if err != nil {
+	return err
+}
+defer db.Close() // aquí se pierden todos los datos
+```
+
+- Todo funciona igual: tablas, índices, transacciones y varias goroutines a la vez.
+- Cada llamada da una base de datos diferente. Pasa `db` a quien la tenga que usar.
+- Tiene que caber toda en la memoria, y la memoria de lo que borres se reaprovecha, pero no se
+  devuelve hasta el `Close`.
+- Para conservarla, `CopyTo`, `Backup` y `Dump` la guardan en un fichero, como cualquier otra.
+- `Shared`, `ReadOnly` y `MustExist` necesitan un fichero: con ellos devuelve un error.
+
 ## Varios procesos
 
 Normalmente, si otro proceso tiene el fichero abierto, `Open` da `ErrLocked`. Para que

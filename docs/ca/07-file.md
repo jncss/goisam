@@ -51,6 +51,26 @@ ja encaixen amb les estructures. Sense `Shared`, ningú més pot obrir el fitxer
 per llegir al costat d'un programa que hi escriu, afegiu-hi `Shared`. L'eina `goisam` l'obre
 així per a `show`, `check`, `dump`, `compact` i `backup`.
 
+## En memòria
+
+`OpenMemory` crea una base de dades buida sense cap fitxer. Serveix per a
+[tests](09-recipes.md#tests) i per a dades temporals on vulgueu cercar amb índexs:
+
+```go
+db, err := goisam.OpenMemory(nil)
+if err != nil {
+	return err
+}
+defer db.Close() // aquí es perden totes les dades
+```
+
+- Tot funciona igual: taules, índexs, transaccions i diverses goroutines alhora.
+- Cada crida dona una base de dades diferent. Passeu `db` a qui l'hagi de fer servir.
+- Ha de cabre tota a la memòria, i la memòria del que esborreu es reaprofita, però no es torna
+  fins al `Close`.
+- Per conservar-la, `CopyTo`, `Backup` i `Dump` la desen en un fitxer, com qualsevol altra.
+- `Shared`, `ReadOnly` i `MustExist` necessiten un fitxer: amb ells retorna un error.
+
 ## Diversos processos
 
 Normalment, si un altre procés té el fitxer obert, `Open` dona `ErrLocked`. Perquè

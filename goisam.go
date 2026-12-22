@@ -195,7 +195,7 @@ func (o *Options) pager() *pager.Options {
 // DB is an open file. Several goroutines can use it at once.
 type DB struct {
 	p        *pager.Pager
-	path     string // as it was given to Open
+	path     string // as it was given to Open; in memory, memoryName
 	readOnly bool
 	defs     table.Cache
 
@@ -227,6 +227,34 @@ func Open(path string, opts *Options) (*DB, error) {
 		return nil, err
 	}
 	return &DB{p: p, path: path, readOnly: o.ReadOnly}, nil
+}
+
+// memoryName is the name that the backups of a database in memory start with.
+const memoryName = "memory.db"
+
+// OpenMemory creates an empty database in memory, without any file. Close loses
+// all the data. It is for tests and for temporary data: everything works as with
+// Open, but each call gives a different database, and all of it has to fit in
+// memory.
+//
+//	db, err := goisam.OpenMemory(nil)
+//
+// CopyTo, Backup and Dump save it to a file, with the permissions of
+// Options.FileMode. Shared, ReadOnly and MustExist need a file, and with them it
+// returns an error. NoSync changes nothing.
+func OpenMemory(opts *Options) (*DB, error) {
+	var o Options
+	if opts != nil {
+		o = *opts
+	}
+	if o.MustExist {
+		return nil, errors.New("goisam: a database in memory cannot be opened with MustExist")
+	}
+	p, err := pager.NewMemory(o.pager())
+	if err != nil {
+		return nil, err
+	}
+	return &DB{p: p, path: memoryName}, nil
 }
 
 // Close closes the file. It waits for the current Update to finish; if that

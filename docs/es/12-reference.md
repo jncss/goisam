@@ -16,6 +16,7 @@ estructuras `Client`, `Invoice` y `Line`, `shop` es una estructura con todas las
 | Función | Qué hace |
 |---|---|
 | [`Open`](#open) | Abre el fichero, o lo crea si no existe. |
+| [`OpenMemory`](#openmemory) | Crea una base de datos vacía en memoria, sin ningún fichero. |
 | [`Options`](#options) | Cómo se abre el fichero: caché, permisos, `Shared` para varios procesos, `ReadOnly`... |
 | [`DB.Update`](#dbupdate) | Ejecuta `f` en una transacción de escritura. |
 | [`DB.View`](#dbview) | Ejecuta `f` en una transacción de lectura: todo lo que lee es del mismo momento. |
@@ -183,6 +184,21 @@ if err != nil {
 	return err
 }
 defer db.Close()
+```
+
+### `OpenMemory`
+
+`func OpenMemory(opts *Options) (*DB, error)`
+
+Crea una base de datos vacía en memoria, sin ningún fichero. `Close` pierde todos los datos. Ver
+[En memoria](07-file.md#en-memoria).
+
+```go
+db, err := goisam.OpenMemory(nil)
+if err != nil {
+	return err
+}
+defer db.Close() // aquí se pierden los datos
 ```
 
 ### `Options`

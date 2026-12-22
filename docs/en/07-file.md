@@ -50,6 +50,26 @@ structs. Without `Shared`, nobody else can open the file meanwhile; to read alon
 that writes, add `Shared`. The `goisam` tool opens it like this for `show`, `check`, `dump`,
 `compact` and `backup`.
 
+## In memory
+
+`OpenMemory` creates an empty database without any file. It is for
+[tests](09-recipes.md#tests) and for temporary data that you want to search with indexes:
+
+```go
+db, err := goisam.OpenMemory(nil)
+if err != nil {
+	return err
+}
+defer db.Close() // all the data is lost here
+```
+
+- Everything works the same: tables, indexes, transactions and several goroutines at once.
+- Each call gives a different database. Pass `db` to whoever has to use it.
+- All of it has to fit in memory, and the memory of what you delete is reused, but not given
+  back until `Close`.
+- To keep it, `CopyTo`, `Backup` and `Dump` save it to a file, as with any other.
+- `Shared`, `ReadOnly` and `MustExist` need a file: with them it returns an error.
+
 ## Several processes
 
 Normally, if another process has the file open, `Open` gives `ErrLocked`. For several

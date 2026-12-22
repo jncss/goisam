@@ -221,13 +221,12 @@ func server(clients *goisam.Store[Client]) http.Handler {
 
 ## Tests
 
-Cada test amb el seu fitxer temporal. `NoSync` els fa anar molt més de pressa:
+Cada test amb la seva base de dades [en memòria](07-file.md#en-memòria), sense fitxers per esborrar:
 
 ```go
 func newDB(t *testing.T) *goisam.DB {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "test.db")
-	db, err := goisam.Open(path, &goisam.Options{NoSync: true})
+	db, err := goisam.OpenMemory(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,5 +234,9 @@ func newDB(t *testing.T) *goisam.DB {
 	return db
 }
 ```
+
+Si el test ha de tancar la base de dades i tornar-la a obrir, li cal un fitxer: feu servir
+`goisam.Open(filepath.Join(t.TempDir(), "test.db"), &goisam.Options{NoSync: true})`. `NoSync` el
+fa anar molt més de pressa.
 
 Següent: [Taules sense estructures](10-dynamic-tables.md).
