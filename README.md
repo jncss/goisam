@@ -49,6 +49,7 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
 - **Survives crashes**: if the program dies or the power goes out, everything that was
   committed is there. It is tested with a power cut simulator.
 - **Several processes** at once on the same file.
+- **[In memory](docs/en/07-file.md#in-memory)** too, without a file, for tests and temporary data.
 - **Backups**, compressed and checked, while the database is in use.
 
 ## Documentation

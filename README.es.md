@@ -51,6 +51,7 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
 - **Resistente a los cortes**: si el programa muere o se va la luz, está todo lo que
   se había confirmado. Se prueba con un simulador de cortes de corriente.
 - **Varios procesos** a la vez sobre el mismo fichero.
+- También **[en memoria](docs/es/07-file.md#en-memoria)**, sin fichero, para tests y datos temporales.
 - **Copias de seguridad** comprimidas y comprobadas, con la base de datos en uso.
 
 ## Documentación

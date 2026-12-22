@@ -16,6 +16,7 @@ structs `Client`, `Invoice` and `Line`, `shop` is a struct with all the tables, 
 | Function | What it does |
 |---|---|
 | [`Open`](#open) | Opens the file, or creates it if it does not exist. |
+| [`OpenMemory`](#openmemory) | Creates an empty database in memory, without any file. |
 | [`Options`](#options) | How to open the file: cache, permissions, `Shared` for several processes, `ReadOnly`... |
 | [`DB.Update`](#dbupdate) | Runs `f` in a write transaction. |
 | [`DB.View`](#dbview) | Runs `f` in a read transaction: everything it reads is from the same moment. |
@@ -29,8 +30,10 @@ structs `Client`, `Invoice` and `Line`, `shop` is a struct with all the tables, 
 | [`DB.Backup`](#dbbackup) | Makes a compressed and checked backup in a folder. |
 | [`BackupOptions`](#backupoptions) | Options of `Backup`: `Keep` is how many backups of the database to keep, counting the new one; the oldest are deleted (0 = none). |
 | [`Restore`](#restore) | Creates a database from a backup. |
+| [`RestoreMemory`](#restorememory) | Opens a backup in memory, without writing any file. |
 | [`DB.Dump`](#dbdump) | Writes the tables as JSON, one object per line, while the database is in use. |
 | [`Load`](#load) | Loads what `Dump` writes, into a new database or one that exists. |
+| [`DB.Load`](#dbload) | Loads what `Dump` writes into this database, while it is in use. |
 | [`LoadStats`](#loadstats) | What `Load` has loaded: tables and records. |
 
 **[Tables with structs](#tables-with-structs)**
@@ -183,6 +186,21 @@ if err != nil {
 	return err
 }
 defer db.Close()
+```
+
+### `OpenMemory`
+
+`func OpenMemory(opts *Options) (*DB, error)`
+
+Creates an empty database in memory, without any file. `Close` loses all the data. See
+[In memory](07-file.md#in-memory).
+
+```go
+db, err := goisam.OpenMemory(nil)
+if err != nil {
+	return err
+}
+defer db.Close() // the data is lost here
 ```
 
 ### `Options`
@@ -356,6 +374,20 @@ Creates a database from a backup. It checks it all and never overwrites anything
 err := goisam.Restore("backups/data-20261231-235959Z.db.gz", "data.db")
 ```
 
+### `RestoreMemory`
+
+`func RestoreMemory(backup string, opts *Options) (*DB, error)`
+
+Opens a backup in memory, without writing any file. It takes and checks the same as `Restore`. What is changed is lost with `Close`, and the backup stays as it was. See [In memory](07-file.md#in-memory).
+
+```go
+db, err := goisam.RestoreMemory("backups/data-20261231-235959Z.db.gz", nil)
+if err != nil {
+	return err
+}
+defer db.Close() // the backup is not modified
+```
+
 ### `Upgrade`
 
 `func Upgrade(from, to string) error`
@@ -396,6 +428,21 @@ if err != nil {
 }
 defer f.Close()
 st, err := goisam.Load("new.db", f)
+```
+
+### `DB.Load`
+
+`func (db *DB) Load(r io.Reader) (LoadStats, error)`
+
+Loads what `Dump` writes into this database, while it is in use. It adds the tables and the records, everything or nothing. Nobody else can write until it ends. If your struct is not exactly that of the dump, load first and call `OpenStore` afterwards.
+
+```go
+f, err := os.Open("data.json")
+if err != nil {
+	return err
+}
+defer f.Close()
+st, err := db.Load(f)
 ```
 
 ### `LoadStats`

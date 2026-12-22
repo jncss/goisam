@@ -46,6 +46,30 @@ func Load(path string, r io.Reader) (LoadStats, error) {
 	return st, nil
 }
 
+// Load loads what Dump writes into this database, while it is in use. It is like
+// the function Load with a file that exists: it creates the tables that are
+// missing and adds the records to those that are there, which must have the same
+// definition. If a Store of a table is to be opened with a struct that is not
+// exactly the one of the dump, load first and open it afterwards: OpenStore
+// adapts the table.
+//
+// Everything goes in a single Update: either everything is loaded or nothing is,
+// and nobody else can write until r ends. Within an Update it returns
+// ErrNeedWith.
+func (db *DB) Load(r io.Reader) (LoadStats, error) {
+	l := &loader{in: bufio.NewReader(r), limit: math.MaxInt}
+	err := db.Update(l.batch)
+	if err == nil && l.tables == 0 {
+		err = errNoTables
+	}
+	if err != nil {
+		return LoadStats{}, fmt.Errorf("goisam: loading: %w", err)
+	}
+	return LoadStats{l.tables, l.rows}, nil
+}
+
+var errNoTables = errors.New("the input has no tables")
+
 func load(path string, in io.Reader) (st LoadStats, err error) {
 	l := &loader{in: bufio.NewReader(in), limit: math.MaxInt}
 	target := path
@@ -76,7 +100,7 @@ func load(path string, in io.Reader) (st LoadStats, err error) {
 		err = db.Update(l.batch)
 	}
 	if err == nil && l.tables == 0 {
-		err = errors.New("the input has no tables")
+		err = errNoTables
 	}
 	if e := db.Close(); err == nil {
 		err = e

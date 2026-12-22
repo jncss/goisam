@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jncss/goisam/internal/pager"
+	"github.com/jncss/goisam/internal/table"
 )
 
 // backupTime is the date in the name of a backup. It is in UTC so that
@@ -260,6 +261,82 @@ func restore(backup, path string) error {
 	}
 	pager.SyncDir(path)
 	return nil
+}
+
+// RestoreMemory opens a backup in memory, without writing any file: to look at
+// it, or to try something with real data. What is changed is lost with Close, and
+// the backup is not modified.
+//
+// It takes the same as Restore, and checks it in the same way: if it is not
+// correct it returns ErrCorrupt, and one of the previous version of the format is
+// converted. The rest is as in OpenMemory, also the options; PageSize is that of
+// the backup. All of it has to fit in memory, without compressing.
+func RestoreMemory(backup string, opts *Options) (*DB, error) {
+	db, err := restoreMemory(backup, opts)
+	if err != nil {
+		return nil, fmt.Errorf("goisam: restoring %s in memory: %w", backup, err)
+	}
+	return db, nil
+}
+
+func restoreMemory(backup string, opts *Options) (*DB, error) {
+	po, err := memoryOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	in, err := os.Open(backup)
+	if err != nil {
+		return nil, err
+	}
+	defer in.Close()
+	r, w := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, err := decompress(w, in)
+		w.CloseWithError(err) // nil is io.EOF
+	}()
+	from := *po
+	from.ReadOld = true
+	p, err := pager.ReadMemory(r, &from)
+	r.Close() // if it has not read everything, decompress stops
+	<-done
+	if err != nil {
+		return nil, err
+	}
+	db := &DB{p: p, path: memoryName}
+	if p.Old() {
+		if db, err = db.convertMemory(po); err != nil {
+			return nil, err
+		}
+	}
+	if err := db.Check(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+// convertMemory copies db, of the previous version of the format, to a new
+// database in memory, and closes it.
+func (db *DB) convertMemory(po *pager.Options) (*DB, error) {
+	defer db.Close()
+	o := *po
+	o.PageSize = db.p.PageSize()
+	p, err := pager.NewMemory(&o)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := table.BeginRead(db.p, &db.defs)
+	if err == nil {
+		err = table.Copy(tx, p)
+		tx.Rollback()
+	}
+	if err != nil {
+		p.Close()
+		return nil, err
+	}
+	return &DB{p: p, path: memoryName}, nil
 }
 
 // cleanBackups leaves the keep newest backups, counting newest, which is never

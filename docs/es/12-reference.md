@@ -16,6 +16,7 @@ estructuras `Client`, `Invoice` y `Line`, `shop` es una estructura con todas las
 | Función | Qué hace |
 |---|---|
 | [`Open`](#open) | Abre el fichero, o lo crea si no existe. |
+| [`OpenMemory`](#openmemory) | Crea una base de datos vacía en memoria, sin ningún fichero. |
 | [`Options`](#options) | Cómo se abre el fichero: caché, permisos, `Shared` para varios procesos, `ReadOnly`... |
 | [`DB.Update`](#dbupdate) | Ejecuta `f` en una transacción de escritura. |
 | [`DB.View`](#dbview) | Ejecuta `f` en una transacción de lectura: todo lo que lee es del mismo momento. |
@@ -29,8 +30,10 @@ estructuras `Client`, `Invoice` y `Line`, `shop` es una estructura con todas las
 | [`DB.Backup`](#dbbackup) | Hace una copia de seguridad comprimida y comprobada en una carpeta. |
 | [`BackupOptions`](#backupoptions) | Opciones de `Backup`: `Keep` es cuántas copias de la base de datos hay que conservar, contando la nueva; las más viejas se borran (0 = ninguna). |
 | [`Restore`](#restore) | Crea una base de datos a partir de una copia de seguridad. |
+| [`RestoreMemory`](#restorememory) | Abre una copia de seguridad en memoria, sin escribir ningún fichero. |
 | [`DB.Dump`](#dbdump) | Escribe las tablas en JSON, un objeto por línea, mientras se usa la base de datos. |
 | [`Load`](#load) | Carga lo que escribe `Dump`, en una base de datos nueva o en una que ya existe. |
+| [`DB.Load`](#dbload) | Carga lo que escribe `Dump` en esta base de datos, mientras se usa. |
 | [`LoadStats`](#loadstats) | Qué ha cargado `Load`: tablas y registros. |
 
 **[Tablas con estructuras](#tablas-con-estructuras)**
@@ -183,6 +186,21 @@ if err != nil {
 	return err
 }
 defer db.Close()
+```
+
+### `OpenMemory`
+
+`func OpenMemory(opts *Options) (*DB, error)`
+
+Crea una base de datos vacía en memoria, sin ningún fichero. `Close` pierde todos los datos. Ver
+[En memoria](07-file.md#en-memoria).
+
+```go
+db, err := goisam.OpenMemory(nil)
+if err != nil {
+	return err
+}
+defer db.Close() // aquí se pierden los datos
 ```
 
 ### `Options`
@@ -356,6 +374,20 @@ Crea una base de datos a partir de una copia de seguridad. La comprueba toda y n
 err := goisam.Restore("backups/data-20261231-235959Z.db.gz", "data.db")
 ```
 
+### `RestoreMemory`
+
+`func RestoreMemory(backup string, opts *Options) (*DB, error)`
+
+Abre una copia de seguridad en memoria, sin escribir ningún fichero. Acepta y comprueba lo mismo que `Restore`. Lo que se cambia se pierde con `Close`, y la copia queda como estaba. Ver [En memoria](07-file.md#en-memoria).
+
+```go
+db, err := goisam.RestoreMemory("backups/data-20261231-235959Z.db.gz", nil)
+if err != nil {
+	return err
+}
+defer db.Close() // la copia no se modifica
+```
+
 ### `Upgrade`
 
 `func Upgrade(from, to string) error`
@@ -396,6 +428,21 @@ if err != nil {
 }
 defer f.Close()
 st, err := goisam.Load("new.db", f)
+```
+
+### `DB.Load`
+
+`func (db *DB) Load(r io.Reader) (LoadStats, error)`
+
+Carga lo que escribe `Dump` en esta base de datos, mientras se usa. Añade las tablas y los registros, todo o nada. Nadie más puede escribir hasta que acaba. Si tu estructura no es exactamente la del dump, carga primero y llama a `OpenStore` después.
+
+```go
+f, err := os.Open("data.json")
+if err != nil {
+	return err
+}
+defer f.Close()
+st, err := db.Load(f)
 ```
 
 ### `LoadStats`
