@@ -462,6 +462,9 @@ func (m *model) args(index string, vals []any) ([]any, error) {
 
 // sync creates the table or brings it into line with the struct.
 func (m *model) sync(tx *Tx) error {
+	if err := tx.mustHave(m); err != nil {
+		return err
+	}
 	if err := m.syncTable(tx); err != nil {
 		return err
 	}

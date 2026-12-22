@@ -31,7 +31,7 @@ db, err := goisam.Open("data.db", &goisam.Options{
 
 | Opció | Per defecte | Què fa |
 |---|---|---|
-| `MustExist` | `false` | Dona error si el fitxer no existeix, en lloc de crear-lo |
+| `MustExist` | `false` | Dona error si el fitxer, o [una taula](#mustexist), no existeix, en lloc de crear-lo |
 | `ReadOnly` | `false` | L'obre només per llegir: el que hi escrigui dona `ErrReadOnly` |
 | `Shared` | `false` | Permet que altres processos l'obrin alhora |
 | `BusyTimeout` | 30 s | Quant espera un `Update` que n'acabi un altre (negatiu = sense límit) |
@@ -50,6 +50,30 @@ escriure, o un programa que només consulta. `OpenStore` i `OpenAll` funcionen s
 ja encaixen amb les estructures. Sense `Shared`, ningú més pot obrir el fitxer mentrestant;
 per llegir al costat d'un programa que hi escriu, afegiu-hi `Shared`. L'eina `goisam` l'obre
 així per a `show`, `check`, `dump`, `compact` i `backup`.
+
+### `MustExist`
+
+Amb `MustExist` no es crea ni el fitxer ni les taules. Serveix per estar segurs que un fitxer és el
+que espereu, com una còpia de seguretat que algú us acaba de donar:
+
+```go
+db, err := goisam.Open("restored.db", &goisam.Options{MustExist: true})
+if err != nil {
+	return err
+}
+defer db.Close()
+shop, err := goisam.OpenAll[Shop](db)
+if errors.Is(err, goisam.ErrNoTable) {
+	return errors.New("this is not a database of the shop")
+}
+```
+
+- Si falta una taula, `OpenStore` i `OpenAll` donen `ErrNoTable`, amb el nom, i no canvien res.
+- Les taules que hi són [s'adapten](02-structs.md#canviar-lestructura-més-endavant) a les
+  estructures com sempre, també amb `was`. Per no canviar res de res, feu servir `ReadOnly`.
+- **Si més endavant afegiu una taula al programa, amb `MustExist` no es crearà.** El fitxer amb què
+  el programa treballa cada dia, obriu-lo sense `MustExist`.
+- `tx.CreateTable` i `db.Load` sí que creen taules.
 
 ## En memòria
 

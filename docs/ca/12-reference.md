@@ -211,7 +211,7 @@ Com s'obre el fitxer: memòria cau, permisos, `Shared` per a diversos processos,
 
 ```go
 db, err := goisam.Open("data.db", &goisam.Options{
-	MustExist:   true,        // no el creïs
+	MustExist:   true,        // no creïs ni el fitxer ni les taules
 	Shared:      true,        // altres processos també el poden obrir
 	BusyTimeout: time.Minute, // quant espera Update el seu torn
 })
@@ -467,7 +467,7 @@ S'explica a [Estructures i tags](02-structs.md) i a [Transaccions](05-transactio
 
 `func OpenStore[T any](db *DB, name string) (*Store[T], error)`
 
-Obre una taula per desar-hi estructures `T`, i la crea o l'adapta a `T`. Els tags són a [Estructures i tags](02-structs.md).
+Obre una taula per desar-hi estructures `T`, i la crea o l'adapta a `T`. Amb [`MustExist`](07-file.md#mustexist) no la crea: `ErrNoTable`. Els tags són a [Estructures i tags](02-structs.md).
 
 ```go
 clients, err := goisam.OpenStore[Client](db, "clients")
@@ -480,7 +480,7 @@ if err != nil {
 
 `func OpenAll[T any](db *DB) (*T, error)`
 
-Obre totes les taules d'una estructura que inclou `Tables`, en una sola transacció.
+Obre totes les taules d'una estructura que inclou `Tables`, en una sola transacció. Amb [`MustExist`](07-file.md#mustexist), si en falta alguna, `ErrNoTable`.
 
 ```go
 type Shop struct {

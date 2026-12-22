@@ -211,7 +211,7 @@ Cómo se abre el fichero: caché, permisos, `Shared` para varios procesos, `Read
 
 ```go
 db, err := goisam.Open("data.db", &goisam.Options{
-	MustExist:   true,        // no lo crees
+	MustExist:   true,        // no crees ni el fichero ni las tablas
 	Shared:      true,        // otros procesos también pueden abrirlo
 	BusyTimeout: time.Minute, // cuánto espera Update su turno
 })
@@ -467,7 +467,7 @@ Se explica en [Estructuras y tags](02-structs.md) y en [Transacciones](05-transa
 
 `func OpenStore[T any](db *DB, name string) (*Store[T], error)`
 
-Abre una tabla para guardar estructuras `T`, y la crea o la adapta a `T`. Los tags están en [Estructuras y tags](02-structs.md).
+Abre una tabla para guardar estructuras `T`, y la crea o la adapta a `T`. Con [`MustExist`](07-file.md#mustexist) no la crea: `ErrNoTable`. Los tags están en [Estructuras y tags](02-structs.md).
 
 ```go
 clients, err := goisam.OpenStore[Client](db, "clients")
@@ -480,7 +480,7 @@ if err != nil {
 
 `func OpenAll[T any](db *DB) (*T, error)`
 
-Abre todas las tablas de una estructura que incluye `Tables`, en una sola transacción.
+Abre todas las tablas de una estructura que incluye `Tables`, en una sola transacción. Con [`MustExist`](07-file.md#mustexist), si falta alguna, `ErrNoTable`.
 
 ```go
 type Shop struct {

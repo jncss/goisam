@@ -60,7 +60,8 @@ var tableStoreType = reflect.TypeFor[tableStore]()
 
 // OpenAll opens all the tables of T, which is a struct like the one in the
 // example of Tables, and creates or adapts those that need it. It does so in a
-// single transaction: if one cannot be opened, it changes none.
+// single transaction: if one cannot be opened, it changes none. If the file was
+// opened with MustExist, a missing table is not created, and gives ErrNoTable.
 //
 // The tag gives the name of the table; without a tag, it is that of the field,
 // and with "-" it is not opened. With goisam:"name,was=old", if the table is
@@ -169,6 +170,9 @@ func OpenAll[T any](db *DB) (*T, error) {
 					return err
 				}
 			}
+		}
+		if err := tx.mustHave(models...); err != nil {
+			return err
 		}
 		for _, m := range models {
 			if err := m.syncTable(tx); err != nil {

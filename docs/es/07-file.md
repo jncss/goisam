@@ -31,7 +31,7 @@ db, err := goisam.Open("data.db", &goisam.Options{
 
 | Opción | Por defecto | Qué hace |
 |---|---|---|
-| `MustExist` | `false` | Da error si el fichero no existe, en lugar de crearlo |
+| `MustExist` | `false` | Da error si el fichero, o [una tabla](#mustexist), no existe, en lugar de crearlo |
 | `ReadOnly` | `false` | Lo abre solo para leer: lo que escriba da `ErrReadOnly` |
 | `Shared` | `false` | Permite que otros procesos lo abran a la vez |
 | `BusyTimeout` | 30 s | Cuánto espera un `Update` a que acabe otro (negativo = sin límite) |
@@ -50,6 +50,30 @@ escribir, o un programa que solo consulta. `OpenStore` y `OpenAll` funcionan si 
 encajan con las estructuras. Sin `Shared`, nadie más puede abrir el fichero mientras tanto;
 para leer al lado de un programa que escribe en él, añade `Shared`. La herramienta `goisam` lo
 abre así para `show`, `check`, `dump`, `compact` y `backup`.
+
+### `MustExist`
+
+Con `MustExist` no se crea ni el fichero ni las tablas. Sirve para estar seguro de que un fichero es
+el que esperas, como una copia de seguridad que alguien te acaba de dar:
+
+```go
+db, err := goisam.Open("restored.db", &goisam.Options{MustExist: true})
+if err != nil {
+	return err
+}
+defer db.Close()
+shop, err := goisam.OpenAll[Shop](db)
+if errors.Is(err, goisam.ErrNoTable) {
+	return errors.New("this is not a database of the shop")
+}
+```
+
+- Si falta una tabla, `OpenStore` y `OpenAll` dan `ErrNoTable`, con su nombre, y no cambian nada.
+- Las tablas que están [se adaptan](02-structs.md#cambiar-la-estructura-más-adelante) a tus
+  estructuras como siempre, también con `was`. Para no cambiar nada de nada, usa `ReadOnly`.
+- **Si más adelante añades una tabla al programa, con `MustExist` no se creará.** El fichero con el
+  que el programa trabaja cada día, ábrelo sin `MustExist`.
+- `tx.CreateTable` y `db.Load` sí que crean tablas.
 
 ## En memoria
 

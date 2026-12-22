@@ -93,7 +93,7 @@ err = shop.Update(func(s *Shop) error {
 ```
 
 - `OpenAll` creates or adapts all the tables in a single transaction: if one does not
-  match, none is touched.
+  match, none is touched. With [`MustExist`](07-file.md#mustexist) it does not create them.
 - `shop.View` does the same for reading.
 - `shop.Update` is the transaction, and `s.Clients.Update(&anna)` replaces a record, as
   `clients.Update` does outside: they share the name but not the job.

@@ -85,7 +85,8 @@ func validate(rec any) error {
 // stored with microsecond precision and read in UTC. A nil []byte is read as
 // empty. The fields of embedded structs count as if they belonged to T.
 //
-// If the table already exists, it is adapted to T: new fields are added (with
+// If the table does not exist it is created, unless the file was opened with
+// MustExist: then it returns ErrNoTable. If it exists, it is adapted to T: new fields are added (with
 // the zero value in the existing records) and indexes are created, rebuilt or
 // dropped. Fields of the table that are not in T are kept; to change the name
 // of one without losing its data, use was. Changing the primary
