@@ -53,6 +53,18 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
 - També **[en memòria](docs/ca/07-file.md#en-memòria)**, sense fitxer, per a tests i dades temporals.
 - **Còpies de seguretat** comprimides i comprovades, amb la base de dades en ús.
 
+## Quan és millor una altra cosa
+
+- **Us cal SQL**, o han d'obrir el fitxer programes en altres llenguatges: feu servir SQLite, que
+  també funciona [sense cgo](https://pkg.go.dev/modernc.org/sqlite).
+- **Moltes escriptures petites per segon.** Cada transacció espera el disc, i només n'escriu una
+  alhora: unes 150 per segon a la nostra màquina, on SQLite en fa dues o tres vegades més.
+  Agrupades, amb 100 registres a cadascuna, són 12.000 registres per segon. Aquí hi ha
+  [totes les xifres](compare/README.md) (en anglès).
+- **Diverses màquines** han de fer servir les mateixes dades. goisam no té servidor ni rèpliques, i
+  no funciona en unitats de xarxa: feu servir PostgreSQL, per exemple.
+- **El fitxer ha d'estar xifrat.** goisam no ho fa: xifreu el disc, o els camps des del programa.
+
 ## Documentació
 
 **[La guia](docs/ca/README.md)** ho explica tot amb exemples. Per començar:

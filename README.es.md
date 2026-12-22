@@ -54,6 +54,19 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
 - También **[en memoria](docs/es/07-file.md#en-memoria)**, sin fichero, para tests y datos temporales.
 - **Copias de seguridad** comprimidas y comprobadas, con la base de datos en uso.
 
+## Cuándo es mejor otra cosa
+
+- **Necesitas SQL**, o tienen que abrir el fichero programas en otros lenguajes: usa SQLite, que
+  también funciona [sin cgo](https://pkg.go.dev/modernc.org/sqlite).
+- **Muchas escrituras pequeñas por segundo.** Cada transacción espera al disco, y solo escribe una a
+  la vez: unas 150 por segundo en nuestra máquina, donde SQLite hace dos o tres veces más.
+  Agrupadas, con 100 registros en cada una, son 12.000 registros por segundo. Aquí están
+  [todas las cifras](compare/README.md) (en inglés).
+- **Varias máquinas** tienen que usar los mismos datos. goisam no tiene servidor ni réplicas, y no
+  funciona en unidades de red: usa PostgreSQL, por ejemplo.
+- **El fichero tiene que estar cifrado.** goisam no lo hace: cifra el disco, o los campos desde el
+  programa.
+
 ## Documentación
 
 **[La guía](docs/es/README.md)** lo explica todo con ejemplos. Para empezar:
