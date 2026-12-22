@@ -25,6 +25,7 @@ estructuras `Client`, `Invoice` y `Line`, `shop` es una estructura con todas las
 | [`Tx.Context`](#txcontext) | El contexto de `UpdateContext` o `ViewContext`, o `context.Background()`. |
 | [`DB.Close`](#dbclose) | Cierra el fichero. |
 | [`DB.Check`](#dbcheck) | Lee todo el fichero y lo comprueba: sumas de control, estructura e índices. |
+| [`DB.Sync`](#dbsync) | Con `SyncEvery`, espera a que todo esté en el disco. |
 | [`DB.Stats`](#dbstats) | Contadores internos: páginas, espacio libre, caché, versión del formato... |
 | [`DB.CopyTo`](#dbcopyto) | Copia la base de datos a un fichero nuevo y compacto, mientras se usa. |
 | [`DB.Backup`](#dbbackup) | Hace una copia de seguridad comprimida y comprobada en una carpeta. |
@@ -316,6 +317,21 @@ Lee todo el fichero y lo comprueba: sumas de control, estructura e índices. No 
 ```go
 if err := db.Check(); errors.Is(err, goisam.ErrCorrupt) {
 	log.Println("the file is damaged:", err)
+}
+```
+
+### `DB.Sync`
+
+`func (db *DB) Sync() error`
+
+Espera a que todo lo confirmado antes esté en el disco. Solo hace falta con [`SyncEvery`](07-file.md#syncevery): sin él, cada `Update` ya espera.
+
+```go
+if err := clients.Insert(&Client{Name: "Anna"}); err != nil {
+	return err
+}
+if err := db.Sync(); err != nil { // ahora está en el disco
+	return err
 }
 ```
 

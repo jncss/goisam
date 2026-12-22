@@ -25,6 +25,7 @@ structs `Client`, `Invoice` and `Line`, `shop` is a struct with all the tables, 
 | [`Tx.Context`](#txcontext) | The context of `UpdateContext` or `ViewContext`, or `context.Background()`. |
 | [`DB.Close`](#dbclose) | Closes the file. |
 | [`DB.Check`](#dbcheck) | Reads the whole file and checks it: checksums, structure and indexes. |
+| [`DB.Sync`](#dbsync) | With `SyncEvery`, waits until everything is on disk. |
 | [`DB.Stats`](#dbstats) | Internal counters: pages, free space, cache, version of the format... |
 | [`DB.CopyTo`](#dbcopyto) | Copies the database to a new compact file, while it is in use. |
 | [`DB.Backup`](#dbbackup) | Makes a compressed and checked backup in a folder. |
@@ -316,6 +317,21 @@ Reads the whole file and checks it: checksums, structure and indexes. It does no
 ```go
 if err := db.Check(); errors.Is(err, goisam.ErrCorrupt) {
 	log.Println("the file is damaged:", err)
+}
+```
+
+### `DB.Sync`
+
+`func (db *DB) Sync() error`
+
+Waits until everything committed before is on disk. It is only needed with [`SyncEvery`](07-file.md#syncevery): without it, each `Update` already waits.
+
+```go
+if err := clients.Insert(&Client{Name: "Anna"}); err != nil {
+	return err
+}
+if err := db.Sync(); err != nil { // now it is on disk
+	return err
 }
 ```
 

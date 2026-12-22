@@ -39,6 +39,7 @@ db, err := goisam.Open("data.db", &goisam.Options{
 | `TxPages` | 64 MB | Pàgines modificades que un `Update` té en memòria abans d'anar-les escrivint |
 | `FileMode` | `0600` | Permisos en crear-lo |
 | `PageSize` | 4096 | Mida de pàgina en crear-lo. Rarament cal tocar-la |
+| `SyncEvery` | `0` | Els `Update` no esperen el disc: [hi arriben junts](#syncevery), com a molt al cap d'aquest temps, aproximadament |
 | `NoSync` | `false` | No espera el disc. Només per a [tests](09-recipes.md#tests) |
 
 Amb `NoSync`, un tall de corrent pot malmetre el fitxer sencer, no només perdre els
@@ -74,6 +75,40 @@ if errors.Is(err, goisam.ErrNoTable) {
 - **Si més endavant afegiu una taula al programa, amb `MustExist` no es crearà.** El fitxer amb què
   el programa treballa cada dia, obriu-lo sense `MustExist`.
 - `tx.CreateTable` i `db.Load` sí que creen taules.
+
+### `SyncEvery`
+
+Normalment cada `Update` espera que les seves dades siguin al disc. Amb `SyncEvery` torna de
+seguida, i el que s'ha confirmat arriba junt al disc, com a molt al cap d'aquest temps,
+aproximadament:
+
+```go
+db, err := goisam.Open("data.db", &goisam.Options{SyncEvery: 100 * time.Millisecond})
+```
+
+És unes 100 vegades més ràpid amb canvis petits: 20.000 per segon en lloc de 150 o 200, a la nostra
+màquina. A canvi:
+
+- **Si el programa mor o se'n va el corrent, es perden els últims canvis**: amb 100 ms, els de
+  l'última dècima de segon, més o menys, i alguns més si el disc és lent.
+- **El fitxer no es fa malbé.** Queda com després d'un dels `Update` anteriors, sencer: mai n'hi ha
+  mig, ni cap sense els que hi havia abans.
+- `Close` ho espera tot, i per això un programa que acaba bé no perd res. Assegureu-vos que es cridi
+  també quan el programa s'atura amb un senyal.
+- Els altres veuen cada canvi de seguida, abans que sigui al disc.
+- El fitxer pot ocupar més, perquè el que hi ha al disc no es reutilitza fins a la vegada següent.
+- No es pot fer servir amb `Shared`.
+
+Per a un canvi que no es pot perdre, com un pagament, espereu amb `Sync`:
+
+```go
+if err := clients.Insert(&Client{Name: "Anna"}); err != nil {
+	return err
+}
+if err := db.Sync(); err != nil { // ara és al disc, amb tot el que hi havia abans
+	return err
+}
+```
 
 ## En memòria
 
@@ -337,7 +372,7 @@ type Data struct {
 
 Cada commit espera que les dades siguin de debò al disc, i això costa uns
 mil·lisegons. Tota la resta costa microsegons. Per tant, **agrupeu les
-escriptures**:
+escriptures**, o feu servir [`SyncEvery`](#syncevery) si podeu perdre les últimes:
 
 | Operació | Registres per segon |
 |---|---|

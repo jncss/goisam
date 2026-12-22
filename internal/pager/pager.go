@@ -176,6 +176,11 @@ type Options struct {
 	NoSync     bool        // do not fsync (only for tests and benchmarks: durability is lost)
 	FileMode   os.FileMode // only for Create (default 0600)
 
+	// SyncEvery makes Commit return without waiting for the disk: a flush, at most
+	// this long later, makes all the commits durable together (0 = each Commit
+	// waits). It does not go with Shared. See relaxed.go.
+	SyncEvery time.Duration
+
 	// BusyTimeout is the maximum time that BeginWrite and Close wait for the
 	// current writer before returning ErrBusy (<=0 = no limit).
 	BusyTimeout time.Duration
@@ -471,23 +476,24 @@ type Pager struct {
 	noSync   bool
 	busy     time.Duration
 	cache    *cache
-	txPages  int     // maximum of WriteTx.dirty before Spill; <0 = no limit
-	shared   *shared // nil if the file belongs to this process only
+	txPages  int      // maximum of WriteTx.dirty before Spill; <0 = no limit
+	shared   *shared  // nil if the file belongs to this process only
+	relaxed  *relaxed // nil if each commit waits for the disk
 
-	mu      sync.Mutex // protects meta, counts, readers, closed, failed
+	mu      sync.Mutex // protects meta, counts, readers, closed, failed, durable
 	meta    Meta
 	counts  counts
 	readers map[uint64]int // txid -> number of readers
 	closed  bool
 	failed  error
-	writing bool // there is a writer in this process: nobody else can commit
+	writing bool   // there is a writer in this process: nobody else can commit
+	durable uint64 // last meta known for certain to be on disk
 
 	writer   chan struct{} // capacity 1: full if there is a writer; protects the fields below
 	free     spans
 	pending  map[uint64]spans // freed by tx T, waiting for readers < T
 	flPages  []PageID         // free list chain of the current meta
 	flTxID   uint64           // meta that free, pending and flPages correspond to
-	durable  uint64           // last meta known for certain to be on disk
 	fileSize int64
 }
 
@@ -557,6 +563,9 @@ func Create(path string, opts *Options) (*Pager, error) {
 		return nil, err
 	}
 	if o.Shared {
+		if o.SyncEvery > 0 {
+			return nil, errRelaxedShared
+		}
 		if err := sharedSupported(); err != nil {
 			return nil, err
 		}
@@ -615,6 +624,9 @@ func initFile(path string, o Options) error {
 // Open opens an existing file. The page size is read from the file.
 func Open(path string, opts *Options) (*Pager, error) {
 	o := opts.resolve()
+	if o.Shared && o.SyncEvery > 0 {
+		return nil, errRelaxedShared
+	}
 	flag := os.O_RDWR
 	if o.ReadOnly {
 		flag = os.O_RDONLY
@@ -664,6 +676,7 @@ func Open(path string, opts *Options) (*Pager, error) {
 	if err := p.start(); err != nil {
 		return fail(err)
 	}
+	p.relaxed = newRelaxed(o, p)
 	return p, nil
 }
 
@@ -736,11 +749,15 @@ func (p *Pager) FileMode() (os.FileMode, error) {
 // Close closes the file. It waits for the current writer to finish; if that
 // takes longer than BusyTimeout, it returns ErrBusy and the file stays open.
 // The readers must have finished.
+//
+// With SyncEvery it makes durable what is not yet. If it cannot, it returns the
+// error, but the file is closed all the same.
 func (p *Pager) Close() error {
 	if err := p.lockWriter(); err != nil {
 		return err
 	}
 	defer p.unlockWriter()
+	unsynced := p.Sync()
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -757,7 +774,7 @@ func (p *Pager) Close() error {
 		return nil
 	}
 	unlockFile(p.f)
-	return p.f.Close()
+	return errors.Join(unsynced, p.f.Close())
 }
 
 // Stats is a snapshot of internal counters, useful for tests and tools.
@@ -780,6 +797,9 @@ func (p *Pager) count() counts {
 	c := counts{free: p.free.count(), freelist: len(p.flPages)}
 	for _, s := range p.pending {
 		c.pending += s.count()
+	}
+	if p.relaxed != nil {
+		p.relaxed.count(&c)
 	}
 	return c
 }
@@ -872,7 +892,9 @@ func (p *Pager) secureMeta(m Meta) error {
 	if err := p.sync(); err != nil {
 		return err
 	}
+	p.mu.Lock()
 	p.durable = m.TxID
+	p.mu.Unlock()
 	return nil
 }
 
@@ -1003,8 +1025,13 @@ func (p *Pager) BeginWriteContext(ctx context.Context) (*WriteTx, error) {
 		p.unlockWriter()
 		return nil, err
 	}
-	m := p.meta // with the write turn, nobody else changes it
+	p.mu.Lock()
+	m := p.meta // with the write turn, only a flush changes it, and just the TxID
+	p.mu.Unlock()
 	p.trim(m)
+	if p.relaxed != nil {
+		p.relaxed.release(p)
+	}
 
 	// A page freed by tx T is only visible to readers < T. reusable always passes,
 	// whatever readers there are.
@@ -1026,6 +1053,7 @@ func (p *Pager) BeginWriteContext(ctx context.Context) (*WriteTx, error) {
 }
 
 // TxID is the identifier that this transaction will have if it is committed.
+// With SyncEvery, it will be the next one if there is a flush meanwhile.
 func (t *WriteTx) TxID() uint64 { return t.meta.TxID + 1 }
 
 func (t *WriteTx) Root() PageID { return t.root }
@@ -1129,7 +1157,8 @@ func (t *WriteTx) Spill() error {
 func (t *WriteTx) writeDirty(numPages PageID) error {
 	p := t.p
 	ps := int64(p.pageSize)
-	if p.durable != t.meta.TxID {
+	// With SyncEvery, once one is durable its pages are no longer reused.
+	if d := p.durableTxID(); d != t.meta.TxID && (p.relaxed == nil || d == unknownTxID) {
 		if err := p.secureMeta(t.meta); err != nil {
 			return err
 		}
@@ -1227,11 +1256,36 @@ func (t *WriteTx) finish() {
 	p.unlockWriter()
 }
 
+// writeFreelist writes the free list in the pages fl. There can be more than
+// needed.
+func (p *Pager) writeFreelist(fl []PageID, pages []flPage, txid uint64) error {
+	buf := make([]byte, p.pageSize)
+	for i, id := range fl {
+		clear(buf)
+		var pg flPage
+		if i < len(pages) {
+			pg = pages[i]
+		}
+		var next PageID
+		if i+1 < len(fl) {
+			next = fl[i+1]
+		}
+		marshalFreelist(buf, pg, next)
+		sealPage(id, buf, txid)
+		if _, err := p.d.WriteAt(buf, int64(id)*int64(p.pageSize)); err != nil {
+			return fmt.Errorf("goisam: writing the free list: %w", err)
+		}
+	}
+	return nil
+}
+
 // Commit makes the changes durable: it writes the new pages and the free list,
 // calls fsync, writes the new meta page and calls fsync again. If it returns an
 // error, the transaction has been discarded, unless the error is from fsync or
 // from writing the meta page: then it is not known whether it was committed,
 // and the Pager is unusable (ErrFailed) until it is closed and reopened.
+//
+// With Options.SyncEvery it leaves both fsyncs and the meta page for later.
 func (t *WriteTx) Commit() error {
 	if t.done {
 		return ErrTxDone
@@ -1249,13 +1303,23 @@ func (t *WriteTx) Commit() error {
 		t.restore()
 	}
 	t.finish()
+	if r := t.p.relaxed; err == nil && r != nil && r.full() {
+		err = t.p.Sync()
+	}
 	return err
 }
 
 func (t *WriteTx) commit() error {
 	p := t.p
+	r := p.relaxed
+	if r != nil {
+		r.commit.Lock()
+		defer r.commit.Unlock()
+		p.mu.Lock()
+		t.meta.TxID = p.meta.TxID // a flush may have changed it
+		p.mu.Unlock()
+	}
 	txid := t.meta.TxID + 1
-	ps := int64(p.pageSize)
 
 	// New state (p.* is not touched until the commit is final).
 	newFree, _ := union(p.free, spansOf(t.reusable)) // a copy: p.free does not change
@@ -1264,65 +1328,68 @@ func (t *WriteTx) commit() error {
 	for k, v := range p.pending {
 		newPending[k] = v
 	}
-	if len(t.freed) > 0 {
-		newPending[txid] = spansOf(t.freed)
+	freed := t.freed
+	var held []PageID
+	if r != nil {
+		freed, held = r.split(freed)
+	}
+	if len(freed) > 0 {
+		newPending[txid] = spansOf(freed)
 	}
 	// The old chain is only needed by the previous meta, in case this commit is
 	// left halfway: no reader reads it, and the next transaction can already reuse
 	// it. If it had to wait for the readers, with a long one each commit would
 	// leave a whole chain pending and the file would grow exponentially.
-	if len(p.flPages) > 0 {
+	if len(p.flPages) > 0 && r == nil {
 		newPending[reusable] = spansOf(p.flPages)
 	}
-	order := slices.Sorted(maps.Keys(newPending))
+	numPages := t.numPages
+	take := func() PageID {
+		if len(newFree) > 0 {
+			return newFree.pop()
+		}
+		numPages++
+		return numPages - 1
+	}
 	// Pages to store the free list. They are taken from newFree, which can only
 	// make fewer of them necessary.
-	numPages := t.numPages
-	var fl []PageID
+	var fl, reserve []PageID
 	var pages []flPage
-	for {
-		runs := make([]freeRun, 0, len(newPending)+1)
-		runs = append(runs, freeRun{reusable, newFree})
-		for _, k := range order {
-			runs = append(runs, freeRun{k, newPending[k]})
-		}
-		if pages = p.packFreelist(runs); len(pages) <= len(fl) {
-			break
-		}
-		for len(fl) < len(pages) {
-			var id PageID
-			if len(newFree) > 0 {
-				id = newFree.pop()
-			} else {
-				id = numPages
-				numPages++
+	var base freeState
+	if r == nil {
+		order := slices.Sorted(maps.Keys(newPending))
+		for {
+			runs := make([]freeRun, 0, len(newPending)+1)
+			runs = append(runs, freeRun{reusable, newFree})
+			for _, k := range order {
+				runs = append(runs, freeRun{k, newPending[k]})
 			}
-			fl = append(fl, id)
+			if pages = p.packFreelist(runs); len(pages) <= len(fl) {
+				break
+			}
+			for len(fl) < len(pages) {
+				fl = append(fl, take())
+			}
 		}
+	} else {
+		base = freeState{free: newFree, pending: newPending, waiting: r.waiting}
+		for n := r.missing(p, base, len(r.held)+len(held), numPages); n > 0; n-- {
+			reserve = append(reserve, take())
+		}
+		// p.free and p.pending will be changed by the next writer.
+		base.free, base.pending = slices.Clone(newFree), maps.Clone(newPending)
 	}
 
 	if err := t.writeDirty(numPages); err != nil {
 		return err
 	}
-	buf := make([]byte, p.pageSize)
-	for i, id := range fl {
-		clear(buf)
-		var pg flPage
-		if i < len(pages) {
-			pg = pages[i]
-		}
-		var next PageID
-		if i+1 < len(fl) {
-			next = fl[i+1]
-		}
-		marshalFreelist(buf, pg, next)
-		sealPage(id, buf, txid)
-		if _, err := p.d.WriteAt(buf, int64(id)*ps); err != nil {
-			return fmt.Errorf("goisam: writing the free list: %w", err)
-		}
-	}
-	if err := p.sync(); err != nil {
+	if err := p.writeFreelist(fl, pages, txid); err != nil {
 		return err
+	}
+	if r == nil {
+		if err := p.sync(); err != nil {
+			return err
+		}
 	}
 
 	// Commit point: the meta page.
@@ -1335,21 +1402,30 @@ func (t *WriteTx) commit() error {
 	for _, v := range newPending {
 		m.counts.pending += v.count()
 	}
-	if err := p.writeMeta(m); err != nil {
-		return err
-	}
-	if err := p.sync(); err != nil {
-		return err
+	if r == nil {
+		if err := p.writeMeta(m); err != nil {
+			return err
+		}
+		if err := p.sync(); err != nil {
+			return err
+		}
 	}
 
 	// Publication.
 	p.free, p.pending, p.flPages = newFree, newPending, fl
-	p.flTxID, p.durable = txid, txid
+	p.flTxID = txid
+	if r != nil {
+		r.committed(p, t, base, held, reserve)
+		r.countLocked(&m.counts)
+	}
 	for id, b := range t.dirty {
 		p.cache.put(id, b)
 	}
 	p.mu.Lock()
 	p.meta, p.counts = m, m.counts // at once: Stats must never see them mixed
+	if r == nil {
+		p.durable = txid
+	}
 	p.mu.Unlock()
 	return nil
 }

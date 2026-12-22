@@ -25,6 +25,7 @@ estructures `Client`, `Invoice` i `Line`, `shop` és una estructura amb totes le
 | [`Tx.Context`](#txcontext) | El context d'`UpdateContext` o `ViewContext`, o `context.Background()`. |
 | [`DB.Close`](#dbclose) | Tanca el fitxer. |
 | [`DB.Check`](#dbcheck) | Llegeix tot el fitxer i el comprova: sumes de control, estructura i índexs. |
+| [`DB.Sync`](#dbsync) | Amb `SyncEvery`, espera que tot sigui al disc. |
 | [`DB.Stats`](#dbstats) | Comptadors interns: pàgines, espai lliure, memòria cau, versió del format... |
 | [`DB.CopyTo`](#dbcopyto) | Copia la base de dades a un fitxer nou i compacte, mentre es fa servir. |
 | [`DB.Backup`](#dbbackup) | Fa una còpia de seguretat comprimida i comprovada en una carpeta. |
@@ -316,6 +317,21 @@ Llegeix tot el fitxer i el comprova: sumes de control, estructura i índexs. No 
 ```go
 if err := db.Check(); errors.Is(err, goisam.ErrCorrupt) {
 	log.Println("the file is damaged:", err)
+}
+```
+
+### `DB.Sync`
+
+`func (db *DB) Sync() error`
+
+Espera que tot el que s'ha confirmat abans sigui al disc. Només cal amb [`SyncEvery`](07-file.md#syncevery): sense, cada `Update` ja espera.
+
+```go
+if err := clients.Insert(&Client{Name: "Anna"}); err != nil {
+	return err
+}
+if err := db.Sync(); err != nil { // ara és al disc
+	return err
 }
 ```
 

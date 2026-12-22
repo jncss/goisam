@@ -170,6 +170,14 @@ type Options struct {
 	// if the machine goes down data can be lost or the file damaged.
 	NoSync bool
 
+	// SyncEvery makes Update return without waiting for the disk, which is much
+	// faster with small changes. What has been committed reaches the disk together,
+	// about this long later at most (0 = each Update waits). If the program dies or
+	// the power goes out, the last changes can be lost, but the file is not
+	// damaged: it is as after one of the previous Updates. Sync and Close wait for
+	// everything. It cannot be used with Shared.
+	SyncEvery time.Duration
+
 	// BusyTimeout is the longest that Update and Close wait for the current Update
 	// to finish before returning ErrBusy (0 = DefaultBusyTimeout, negative = no
 	// limit). It should be raised if there are very long Updates.
@@ -197,7 +205,7 @@ func (o *Options) pager() *pager.Options {
 		busy = DefaultBusyTimeout
 	}
 	return &pager.Options{
-		PageSize: o.PageSize, CachePages: o.CachePages, TxPages: o.TxPages, NoSync: o.NoSync,
+		PageSize: o.PageSize, CachePages: o.CachePages, TxPages: o.TxPages, NoSync: o.NoSync, SyncEvery: o.SyncEvery,
 		FileMode: o.FileMode, BusyTimeout: busy, Shared: o.Shared, ReadOnly: o.ReadOnly,
 	}
 }
@@ -278,9 +286,18 @@ func memoryOptions(opts *Options) (*pager.Options, error) {
 	return o.pager(), nil
 }
 
+// Sync waits until everything committed before is on disk. It is only needed
+// with Options.SyncEvery, after a change that must not be lost; without it, each
+// Update already waits. Within an Update, it does not include what that one has
+// done.
+func (db *DB) Sync() error { return db.p.Sync() }
+
 // Close closes the file. It waits for the current Update to finish; if that
 // takes too long it returns ErrBusy and the file stays open. Within an Update it
 // returns ErrNeedWith. The Views must have finished before.
+//
+// With SyncEvery, it waits for what has not reached the disk yet. If that
+// fails, it returns the error, but the file is closed.
 func (db *DB) Close() error {
 	if db.insideUpdate() {
 		return fmt.Errorf("%w: Close within an Update", ErrNeedWith)
