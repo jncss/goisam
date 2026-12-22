@@ -1,6 +1,7 @@
 package goisam
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -16,11 +17,17 @@ func TestInsideUpdate(t *testing.T) {
 	must(t, db.Update(func(tx *Tx) error {
 		must(t, s.With(tx).Insert(&client{Name: "Biel"}))
 		// This would wait for itself. BusyTimeout has no limit: it must be noticed
-		// right away.
-		wantErr(t, s.Insert(&client{Name: "Carla"}), ErrBusy)
-		wantErr(t, s.Insert(&client{Name: "Carla"}), ErrNeedWith)
-		wantErr(t, db.Update(func(*Tx) error { return nil }), ErrBusy)
-		wantErr(t, db.Close(), ErrBusy)
+		// right away. And it is not ErrBusy: trying again would never work.
+		for _, err := range []error{
+			s.Insert(&client{Name: "Carla"}),
+			db.Update(func(*Tx) error { return nil }),
+			db.Close(),
+		} {
+			wantErr(t, err, ErrNeedWith)
+			if errors.Is(err, ErrBusy) {
+				t.Errorf("%v is also ErrBusy", err)
+			}
+		}
 		// This must wait for nobody, and it sees the last committed state.
 		must(t, db.Check())
 		if db.Stats().NumPages == 0 {

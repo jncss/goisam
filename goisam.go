@@ -48,9 +48,9 @@ import (
 	"time"
 
 	"github.com/jncss/goisam/internal/btree"
+	"github.com/jncss/goisam/internal/damage"
 	"github.com/jncss/goisam/internal/keyenc"
 	"github.com/jncss/goisam/internal/pager"
-	"github.com/jncss/goisam/internal/record"
 	"github.com/jncss/goisam/internal/table"
 )
 
@@ -105,22 +105,22 @@ var (
 	ErrFailed        = pager.ErrFailed
 
 	// ErrBusy means that another write transaction has taken longer than
-	// Options.BusyTimeout, or that something is written outside the transaction
-	// from within an Update (then it is also ErrNeedWith, and waiting is
-	// pointless).
+	// Options.BusyTimeout. It is worth trying again.
 	ErrBusy = pager.ErrBusy
 
 	// ErrNeedWith means that, within an Update, a Store was used that does not
-	// belong to the transaction, or with that of another DB. It must be bound to it
-	// using With.
+	// belong to the transaction, or with that of another DB, or that Update or
+	// Close were called. It must be bound to it using With. It is a mistake in the
+	// program: trying again is pointless.
 	ErrNeedWith = errors.New("goisam: within an Update its transaction must be used (see With)")
 
 	// ErrInvalid means that the Validate method of the record returned an error,
 	// which can also be checked with errors.Is or errors.As. See Validator.
 	ErrInvalid = errors.New("goisam: invalid record")
 
-	// ErrCorrupt means that the file is damaged, whichever layer detected it.
-	ErrCorrupt = errors.New("goisam: corrupt file")
+	// ErrCorrupt means that the file is damaged, whichever layer detected it and
+	// wherever it is returned, also within a transaction.
+	ErrCorrupt = damage.ErrCorrupt
 
 	// ErrVersion means that the file is not damaged, but was made by a goisam with
 	// another version of the file format, which this one cannot read.
@@ -221,7 +221,6 @@ func Open(path string, opts *Options) (*DB, error) {
 		}
 	}
 	if err != nil {
-		err = wrap(err)
 		if errors.Is(err, ErrCorrupt) && compressedFile(path) {
 			err = fmt.Errorf("goisam: %s is a compressed backup: to open it, it has to be restored with Restore", path)
 		}
@@ -231,11 +230,11 @@ func Open(path string, opts *Options) (*DB, error) {
 }
 
 // Close closes the file. It waits for the current Update to finish; if that
-// takes too long it returns ErrBusy and the file stays open. The Views must
-// have finished before.
+// takes too long it returns ErrBusy and the file stays open. Within an Update it
+// returns ErrNeedWith. The Views must have finished before.
 func (db *DB) Close() error {
 	if db.insideUpdate() {
-		return fmt.Errorf("%w: Close within an Update", ErrBusy)
+		return fmt.Errorf("%w: Close within an Update", ErrNeedWith)
 	}
 	return db.p.Close()
 }
@@ -291,7 +290,7 @@ func (db *DB) UpdateContext(ctx context.Context, f func(tx *Tx) error) error {
 	}
 	me := goroutineID()
 	if me != 0 && db.updater.Load() == me {
-		return nestedError{}
+		return ErrNeedWith
 	}
 	tx, err := table.BeginWriteContext(ctx, db.p, &db.defs)
 	if err != nil {
@@ -303,13 +302,13 @@ func (db *DB) UpdateContext(ctx context.Context, f func(tx *Tx) error) error {
 	db.updater.Store(me)
 	defer db.updater.CompareAndSwap(me, 0)
 	if err := f(&Tx{tx, db, ctx}); err != nil {
-		return wrap(err)
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	db.updater.CompareAndSwap(me, 0)
-	return wrap(tx.Commit())
+	return tx.Commit()
 }
 
 // syncTables runs f, which creates or adapts tables, in an Update; with
@@ -324,13 +323,6 @@ func (db *DB) syncTables(f func(tx *Tx) error) error {
 	}
 	return err
 }
-
-// nestedError is the ErrNeedWith for whoever, within an Update, wants the write
-// turn.
-type nestedError struct{}
-
-func (nestedError) Error() string        { return ErrNeedWith.Error() }
-func (nestedError) Is(target error) bool { return target == ErrBusy || target == ErrNeedWith }
 
 // viewStore is View for a Store without a transaction. Within an Update it is
 // an error: it would not see its changes. If the committed state is wanted, it
@@ -381,7 +373,7 @@ func (db *DB) ViewContext(ctx context.Context, f func(tx *Tx) error) error {
 		return err
 	}
 	defer tx.Rollback()
-	return wrap(f(&Tx{tx, db, ctx}))
+	return f(&Tx{tx, db, ctx})
 }
 
 // Check checks the whole file: checksums, structure, that the indexes match the
@@ -423,7 +415,7 @@ func (db *DB) Check() error {
 		}
 		seen[id] = true
 	}); err != nil {
-		return wrap(err)
+		return err
 	}
 	if shared != 0 {
 		return fmt.Errorf("%w: page %d belongs to two trees", ErrCorrupt, shared)
@@ -433,17 +425,4 @@ func (db *DB) Check() error {
 		return fmt.Errorf("%w: there are %d pages and %d were counted", ErrCorrupt, st.NumPages, used)
 	}
 	return nil
-}
-
-// wrap adds ErrCorrupt to the corruption errors of the lower layers.
-func wrap(err error) error {
-	if err == nil || errors.Is(err, ErrCorrupt) {
-		return err
-	}
-	for _, e := range []error{pager.ErrCorrupt, btree.ErrCorrupt, table.ErrCorrupt, record.ErrCorrupt, keyenc.ErrCorrupt, keyenc.ErrShortKey} {
-		if errors.Is(err, e) {
-			return fmt.Errorf("%w: %w", ErrCorrupt, err)
-		}
-	}
-	return err
 }

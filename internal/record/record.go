@@ -20,11 +20,12 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/jncss/goisam/internal/damage"
 	"github.com/jncss/goisam/internal/keyenc"
 )
 
 var (
-	ErrCorrupt = errors.New("goisam: corrupt record")
+	ErrCorrupt = damage.New("goisam: corrupt record")
 	ErrType    = errors.New("goisam: wrong value")
 
 	le = binary.LittleEndian

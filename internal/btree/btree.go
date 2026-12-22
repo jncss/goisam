@@ -43,12 +43,13 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/jncss/goisam/internal/damage"
 	"github.com/jncss/goisam/internal/keyenc"
 	"github.com/jncss/goisam/internal/pager"
 )
 
 var (
-	ErrCorrupt       = errors.New("goisam: corrupt tree")
+	ErrCorrupt       = damage.New("goisam: corrupt tree")
 	ErrReadOnly      = errors.New("goisam: tree opened read-only")
 	ErrKeyTooLarge   = keyenc.ErrKeyTooLarge // the same one, so that only one has to be checked
 	ErrValueTooLarge = errors.New("goisam: value too long")

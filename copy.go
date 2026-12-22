@@ -63,7 +63,7 @@ func (db *DB) copyTo(path string, check func(tmp string) error) (err error) {
 	}
 	if err != nil {
 		os.Remove(tmp)
-		return wrap(err)
+		return err
 	}
 	pager.SyncDir(path)
 	return nil

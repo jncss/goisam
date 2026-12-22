@@ -118,7 +118,7 @@ func TestCloseInsideUpdate(t *testing.T) {
 	db := emptyDB(t)
 	must(t, db.Update(func(*Tx) error {
 		err := db.Close()
-		wantErr(t, err, ErrBusy)
+		wantErr(t, err, ErrNeedWith)
 		if !strings.Contains(err.Error(), "Close") {
 			t.Error(err)
 		}

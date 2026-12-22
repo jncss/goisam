@@ -26,11 +26,12 @@ import (
 	"slices"
 
 	"github.com/jncss/goisam/internal/btree"
+	"github.com/jncss/goisam/internal/damage"
 	"github.com/jncss/goisam/internal/pager"
 )
 
 var (
-	ErrCorrupt     = errors.New("goisam: corrupt data")
+	ErrCorrupt     = damage.New("goisam: corrupt data")
 	ErrReadOnly    = errors.New("goisam: read-only transaction")
 	ErrSchema      = errors.New("goisam: invalid definition")
 	ErrTableExists = errors.New("goisam: the table already exists")

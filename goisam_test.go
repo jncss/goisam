@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jncss/goisam/internal/btree"
+	"github.com/jncss/goisam/internal/pager"
 )
 
 func people() Def {
@@ -237,4 +238,51 @@ func TestConcurrentUse(t *testing.T) {
 		t.Fatalf("%d records", n)
 	}
 	must(t, db.Check())
+}
+
+// ErrCorrupt also matches the errors that come out within a transaction, before
+// View or Update return them, whichever layer detects the damage.
+func TestCorruptWithinTransaction(t *testing.T) {
+	db, path := newDB(t)
+	for range 20 {
+		must(t, insert(db, "Anna"))
+	}
+	st := db.Stats()
+	must(t, db.Close())
+	good, err := os.ReadFile(path)
+	must(t, err)
+	seen := 0
+	for pg := 2; pg < int(st.NumPages); pg++ {
+		for _, at := range []int{300, 12} { // the checksum of the page, and what it says
+			bad := append([]byte{}, good...)
+			bad[pg*512+at] ^= 1
+			if at == 12 {
+				fixChecksum(pager.PageID(pg), bad[pg*512:][:512])
+			}
+			must(t, os.WriteFile(path, bad, 0o600))
+			db, err := Open(path, nil)
+			if err != nil {
+				continue // the damage is seen before any transaction
+			}
+			var inside error
+			db.View(func(tx *Tx) error {
+				tb, err := tx.Table("people")
+				for id := int64(1); err == nil && id <= 20; id++ {
+					_, err = tb.Get(id)
+				}
+				inside = err
+				return nil
+			})
+			db.Close()
+			if inside != nil {
+				seen++
+				if !errors.Is(inside, ErrCorrupt) {
+					t.Errorf("page %d, byte %d: %v is not ErrCorrupt", pg, at, inside)
+				}
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no damage was seen within a transaction")
+	}
 }

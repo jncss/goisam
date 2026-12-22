@@ -79,6 +79,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/jncss/goisam/internal/damage"
 )
 
 // PageID identifies a page. Pages 0 and 1 are meta pages and are never returned
@@ -113,7 +115,7 @@ const (
 var (
 	ErrClosed      = errors.New("goisam: closed")
 	ErrLocked      = errors.New("goisam: file open by another process")
-	ErrCorrupt     = errors.New("goisam: corrupt file")
+	ErrCorrupt     = damage.ErrCorrupt
 	ErrVersion     = errors.New("goisam: the file has another version of the format")
 	ErrInvalidPage = errors.New("goisam: invalid page identifier")
 	ErrDoubleFree  = errors.New("goisam: page freed twice")

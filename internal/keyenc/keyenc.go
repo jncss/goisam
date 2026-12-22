@@ -9,15 +9,16 @@ package keyenc
 
 import (
 	"encoding/binary"
-	"errors"
 	"math"
+
+	"github.com/jncss/goisam/internal/damage"
 )
 
 var (
 	// ErrShortKey means that the key ends too early while decoding.
-	ErrShortKey = errors.New("goisam: truncated key")
+	ErrShortKey = damage.New("goisam: truncated key")
 	// ErrCorrupt means that a sequence of bytes cannot be valid.
-	ErrCorrupt = errors.New("goisam: corrupt key")
+	ErrCorrupt = damage.New("goisam: corrupt key")
 )
 
 const (
