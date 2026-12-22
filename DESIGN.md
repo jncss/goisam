@@ -142,8 +142,9 @@ The design is in the comment of [pager/shared.go](internal/pager/shared.go). Wha
 
 ## Changing the file format
 
-- From 1.0 on, every 1.x opens the files of the previous ones from 1.0. Opening never converts a file: a conversion makes a copy (a `goisam upgrade old.db new.db`, when there is a version 4; not before).
-- **Anything that an older goisam would misread or ignore needs a new `version`** in [pager.go](internal/pager/pager.go), even if this one could read both. That includes a new field in the JSON of the catalog, which `json.Unmarshal` skips silently: an old program would write indexes without the new option.
+- From 1.0 on, every 1.x opens the files of the previous ones from 1.0. Opening never converts a file: a conversion makes a copy (`Upgrade`, `goisam upgrade`, and `Restore` and `goisam recover` by themselves).
+- The pager reads `oldVersion` (3) with `Options.ReadOld`, only with `ReadOnly`: its pages are the same, only the meta page is shorter. `Upgrade` is `CopyTo` from there. `IsOld` tells this `ErrVersion` apart from the others.
+- **Anything that an older goisam would misread or ignore needs a bit of the features**, or a new `version` if it cannot go there: see the comment of [pager.go](internal/pager/pager.go). `incompat` if an older one cannot read it, `roCompat` if it can read but not write, `compat` only if the file is still right when an older one writes to it without knowing it. That includes a new field in the JSON of the catalog, which `json.Unmarshal` skips silently: an old program would write indexes without the new option (`roCompat` at least).
 - In every version, the magic, the version, the page size and the checksum of the meta page stay in their place, so that an old program gives `ErrVersion` and not `ErrCorrupt`. It gives it even if the other meta page is good, because that one would be an old state.
 - `testdata/v0.9.0.*` were made by the published 0.9.0 ([testdata/format.go](testdata/format.go)). `TestOldFile` and `TestOldFiles` read them, write on them and check them. **They are never made again**: each new version of the format adds its own.
 

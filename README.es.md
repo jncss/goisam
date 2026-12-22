@@ -72,7 +72,7 @@ go get github.com/jncss/goisam
 
 Hace falta Go 1.23 o posterior. También hay una
 [herramienta](docs/es/07-file.md#la-herramienta-goisam) para ver los datos, comprobar,
-exportar, importar, compactar, copiar y recuperar ficheros, borrar tablas o cambiarles el nombre, y escribir sus estructuras de Go:
+exportar, importar, compactar, copiar, recuperar y convertir ficheros, borrar tablas o cambiarles el nombre, y escribir sus estructuras de Go:
 
 ```
 go install github.com/jncss/goisam/cmd/goisam@latest

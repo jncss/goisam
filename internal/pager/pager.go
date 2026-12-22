@@ -23,10 +23,26 @@
 //	56  pending   u64   freed pages that some reader may still see, likewise
 //	64  flPages   u64   pages of the free list, likewise
 //	72  crc32c    u32   of bytes [0,72)
+//	76  compat    u64   features that an older program can ignore
+//	84  roCompat  u64   features with which an older program can only read
+//	92  incompat  u64   features without which the file cannot be read
+//	100 userVer   u64   for the application; goisam keeps it and does not use it
+//	108 reserved  [32]byte, zeros
+//	140 crc32c    u32   of bytes [76,140)
 //
 // The magic, the version, the page size and the checksum must stay where they
 // are in every future version: that is how a program recognises a file that is
 // newer than itself (ErrVersion) and does not take it for a damaged one.
+//
+// Version 3 had only the bytes [0,76). Its pages are the same: a file of version
+// 3 can be read with Options.ReadOld, to convert it.
+//
+// What a future goisam adds to the format goes, as long as it can, in a bit of
+// the features, and not in a new version: a program that does not know a bit
+// of incompat refuses the file (ErrVersion), one of roCompat it opens only with
+// ReadOnly, and one of compat it ignores, and keeps when it writes. A feature
+// can only be compat if the file is still right when a program that does not
+// know it writes to it.
 //
 // All other pages start with PageHeader bytes reserved for the pager:
 //
@@ -102,9 +118,11 @@ const (
 	// pager.
 	PageHeader = 4
 
-	version  = 3
-	metaSize = 76
-	flHeader = 16
+	version    = 4
+	oldVersion = 3 // the one that ReadOld reads
+	metaSize   = 144
+	oldMeta    = 76 // the size of a meta page of oldVersion
+	flHeader   = 16
 
 	// reusable is the txid of the pages that do not have to wait for any reader. No
 	// transaction that frees pages has it. In Pager.pending it holds the free list
@@ -154,6 +172,10 @@ type Options struct {
 	// pages.
 	ReadOnly bool
 
+	// ReadOld, with ReadOnly and without Shared, also opens the files of the
+	// previous version of the format, to convert them.
+	ReadOld bool
+
 	wrap func(disk) disk // for the tests: it simulates errors and power cuts
 }
 
@@ -191,7 +213,38 @@ type Meta struct {
 	Freelist PageID
 	NumPages PageID
 
-	counts counts
+	counts   counts
+	features Features
+	userVer  uint64
+	format   uint32 // version of the format it was read with
+}
+
+// Features are the bits of the meta page that say what the file uses beyond the
+// format of its version. See the comment of the package.
+type Features struct{ Compat, ROCompat, Incompat uint64 }
+
+// The features that this goisam knows: none yet.
+var known Features
+
+// unknown returns the bits of f that this goisam does not know.
+func (f Features) unknown() Features {
+	return Features{f.Compat &^ known.Compat, f.ROCompat &^ known.ROCompat, f.Incompat &^ known.Incompat}
+}
+
+// versionError is ErrVersion, saying why.
+type versionError struct {
+	v   uint32 // the version of the file
+	why string
+}
+
+func (e *versionError) Error() string        { return ErrVersion.Error() + ": " + e.why }
+func (e *versionError) Is(target error) bool { return target == ErrVersion }
+
+// IsOld tells whether err is the ErrVersion of a file of the format that
+// Options.ReadOld reads, which can be converted.
+func IsOld(err error) bool {
+	var v *versionError
+	return errors.As(err, &v) && v.v == oldVersion
 }
 
 func (m Meta) marshal(page []byte) {
@@ -208,13 +261,19 @@ func (m Meta) marshal(page []byte) {
 	le.PutUint64(page[56:], uint64(m.counts.pending))
 	le.PutUint64(page[64:], uint64(m.counts.freelist))
 	le.PutUint32(page[72:], crc32.Checksum(page[:72], crcTable))
+	le.PutUint64(page[76:], m.features.Compat)
+	le.PutUint64(page[84:], m.features.ROCompat)
+	le.PutUint64(page[92:], m.features.Incompat)
+	le.PutUint64(page[100:], m.userVer)
+	le.PutUint32(page[140:], crc32.Checksum(page[76:140], crcTable))
 }
 
 // parseMeta returns ErrVersion, with only the PageSize, if the page is intact but
-// of another version of the format.
+// of another version of the format. If it is of oldVersion, the error says so
+// (IsOld), and the Meta is complete.
 func parseMeta(b []byte) (Meta, error) {
 	le := binary.LittleEndian
-	if len(b) < metaSize {
+	if len(b) < oldMeta {
 		return Meta{}, errors.New("truncated meta page")
 	}
 	if !bytes.Equal(b[:8], magic[:]) {
@@ -224,12 +283,12 @@ func parseMeta(b []byte) (Meta, error) {
 	if le.Uint32(b[72:]) != crc32.Checksum(b[:72], crcTable) {
 		return Meta{}, fmt.Errorf("wrong meta page checksum, version %d", v)
 	}
-	if v != version {
+	if v != version && v != oldVersion {
 		advice := "it needs a newer goisam"
-		if v < version {
+		if v < oldVersion {
 			advice = "export it with goisam dump from the program that made it"
 		}
-		return Meta{PageSize: le.Uint32(b[12:])}, fmt.Errorf("%w: %d, and this program reads %d: %s", ErrVersion, v, version, advice)
+		return Meta{PageSize: le.Uint32(b[12:])}, &versionError{v, fmt.Sprintf("%d, and this program reads %d: %s", v, version, advice)}
 	}
 	m := Meta{
 		PageSize: le.Uint32(b[12:]),
@@ -242,6 +301,17 @@ func parseMeta(b []byte) (Meta, error) {
 			pending:  int(le.Uint64(b[56:])),
 			freelist: int(le.Uint64(b[64:])),
 		},
+		format: v,
+	}
+	if v == version {
+		if len(b) < metaSize {
+			return Meta{}, errors.New("truncated meta page")
+		}
+		if le.Uint32(b[140:]) != crc32.Checksum(b[76:140], crcTable) {
+			return Meta{}, errors.New("wrong checksum of the features of the meta page")
+		}
+		m.features = Features{le.Uint64(b[76:]), le.Uint64(b[84:]), le.Uint64(b[92:])}
+		m.userVer = le.Uint64(b[100:])
 	}
 	switch {
 	case !validPageSize(int(m.PageSize)):
@@ -250,6 +320,12 @@ func parseMeta(b []byte) (Meta, error) {
 		return Meta{}, errors.New("invalid numPages")
 	case m.Root >= m.NumPages || m.Freelist >= m.NumPages:
 		return Meta{}, errors.New("root or free list out of range")
+	}
+	if v == oldVersion {
+		return m, &versionError{v, fmt.Sprintf("%d, and this program reads %d: convert it with goisam upgrade, or Upgrade", v, version)}
+	}
+	if u := m.features.unknown(); u.Incompat != 0 {
+		return Meta{PageSize: m.PageSize}, &versionError{v, fmt.Sprintf("the file uses features of a newer goisam (%#x)", u.Incompat)}
 	}
 	return m, nil
 }
@@ -266,7 +342,16 @@ func readMetaAt(f io.ReaderAt, off int64) (Meta, error) {
 // 0 is unreadable, the page size is found by trying page 1 at every possible
 // offset. If either is of another version, it returns ErrVersion even if the
 // other one is good: that one would be an old state.
-func loadMeta(f *os.File) (Meta, error) {
+//
+// With allowOld, a file of oldVersion is read as if it were of this one.
+func loadMeta(f *os.File, allowOld bool) (Meta, error) {
+	readMetaAt := func(f io.ReaderAt, off int64) (Meta, error) {
+		m, err := readMetaAt(f, off)
+		if allowOld && IsOld(err) {
+			err = nil
+		}
+		return m, err
+	}
 	m0, err0 := readMetaAt(f, 0)
 	if errors.Is(err0, ErrVersion) {
 		return Meta{}, err0
@@ -447,7 +532,7 @@ func initFile(path string, o Options) error {
 	if err != nil {
 		return err
 	}
-	m := Meta{PageSize: uint32(o.PageSize), NumPages: MetaPages}
+	m := Meta{PageSize: uint32(o.PageSize), NumPages: MetaPages, format: version}
 	buf := make([]byte, MetaPages*o.PageSize)
 	m.marshal(buf[:o.PageSize])
 	m.marshal(buf[o.PageSize:])
@@ -484,13 +569,17 @@ func Open(path string, opts *Options) (*Pager, error) {
 		f.Close()
 		return nil, err
 	}
-	m, err := loadMeta(f)
+	old := o.ReadOld && o.ReadOnly && !o.Shared
+	m, err := loadMeta(f, old)
 	for i := 0; err != nil && o.Shared && i < metaRetries; i++ {
 		time.Sleep(time.Millisecond) // another process was writing it
-		m, err = loadMeta(f)
+		m, err = loadMeta(f, false)
 	}
 	if err != nil {
 		return fail(err)
+	}
+	if u := m.features.unknown(); u.ROCompat != 0 && !o.ReadOnly {
+		return fail(&versionError{m.format, fmt.Sprintf("the file uses features of a newer goisam (%#x): it can only be opened with ReadOnly", u.ROCompat)})
 	}
 	st, err := f.Stat()
 	if err != nil {
@@ -621,7 +710,7 @@ func (p *Pager) Stats() Stats {
 	m, c := p.meta, p.counts
 	p.mu.Unlock()
 	return Stats{
-		Format:        version,
+		Format:        int(m.format),
 		PageSize:      p.pageSize,
 		TxID:          m.TxID,
 		NumPages:      uint64(m.NumPages),
@@ -1130,7 +1219,8 @@ func (t *WriteTx) commit() error {
 	}
 
 	// Commit point: the meta page.
-	m := Meta{PageSize: uint32(p.pageSize), TxID: txid, Root: t.root, NumPages: numPages}
+	m := Meta{PageSize: uint32(p.pageSize), TxID: txid, Root: t.root, NumPages: numPages,
+		features: t.meta.features, userVer: t.meta.userVer, format: version}
 	if len(fl) > 0 {
 		m.Freelist = fl[0]
 	}

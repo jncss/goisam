@@ -180,6 +180,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam backup data.db backups 30` | En fa una [còpia de seguretat](#còpies-de-seguretat) i conserva les 30 més noves |
 | `goisam restore backups/data-….db.gz new.db` | [Recupera la base de dades](#restaurar) d'una còpia |
 | `goisam recover data.db new.db` | [Salva el que pot](#recuperar-un-fitxer-malmès) d'un fitxer malmès |
+| `goisam upgrade old.db new.db` | Converteix un fitxer de la [versió anterior del format](11-file-format.md#versions-del-format) |
 
 ### Veure les dades
 

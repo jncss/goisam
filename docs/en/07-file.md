@@ -177,6 +177,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam backup data.db backups 30` | Makes a [backup](#backups) and keeps the 30 newest ones |
 | `goisam restore backups/data-….db.gz new.db` | [Gets the database back](#restoring) from a backup |
 | `goisam recover data.db new.db` | [Saves what it can](#recovering-a-damaged-file) of a damaged file |
+| `goisam upgrade old.db new.db` | Converts a file of the [previous version of the format](11-file-format.md#versions-of-the-format) |
 
 ### Looking at the data
 

@@ -96,7 +96,7 @@ el límit és un quart de pàgina. Cercar un text més llarg no és cap error: n
 |---|---|---|
 | `ErrFailed` | El disc ha fallat just en confirmar | Tancar i tornar a obrir |
 | `ErrCorrupt` | El fitxer està malmès | Restaurar una còpia |
-| `ErrVersion` | El fitxer està bé, però té [una altra versió del format](11-file-format.md#versions-del-format) | Actualitzar goisam, o `dump` i `load` |
+| `ErrVersion` | El fitxer està bé, però té [una altra versió del format](11-file-format.md#versions-del-format) | Actualitzar goisam; si és més antiga, `Upgrade` |
 | `ErrTxBroken` | Una operació ha fallat a mitges dins d'una transacció | La transacció es descarta sola |
 
 Quan el disc falla en plena confirmació, no es pot saber si els canvis s'hi han

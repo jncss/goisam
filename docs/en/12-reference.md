@@ -350,10 +350,22 @@ name, err := db.Backup("backups", &goisam.BackupOptions{Keep: 30})
 
 `func Restore(backup, path string) error`
 
-Creates a database from a backup. It checks it all and never overwrites anything.
+Creates a database from a backup. It checks it all and never overwrites anything. A backup of the previous version of the format is converted, as `Upgrade` does.
 
 ```go
 err := goisam.Restore("backups/data-20261231-235959Z.db.gz", "data.db")
+```
+
+### `Upgrade`
+
+`func Upgrade(from, to string) error`
+
+Converts a file of the previous version of the format, which `Open` refuses with `ErrVersion`, into a new file with the current one. It does not touch the old one, and checks the new one before giving it its name.
+
+```go
+if _, err := goisam.Open("data.db", nil); errors.Is(err, goisam.ErrVersion) {
+	err = goisam.Upgrade("data.db", "data-new.db")
+}
 ```
 
 ### `DB.Dump`

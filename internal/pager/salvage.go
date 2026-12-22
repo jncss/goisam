@@ -39,7 +39,7 @@ func OpenSalvage(path string) (*Salvage, error) {
 		return nil, err
 	}
 	s := &Salvage{f: f, damaged: map[PageID]bool{}}
-	last, err := loadMeta(f)
+	last, err := loadMeta(f, true) // the old format too: what is saved is made new
 	if err == nil {
 		var st os.FileInfo
 		if st, err = f.Stat(); err == nil {
@@ -53,6 +53,9 @@ func OpenSalvage(path string) (*Salvage, error) {
 	s.states = []*Snapshot{{s, last}}
 	for id, off := range []int64{0, int64(last.PageSize)} {
 		m, err := readMetaAt(f, off)
+		if IsOld(err) {
+			err = nil
+		}
 		if err != nil || m.PageSize != last.PageSize {
 			s.damaged[PageID(id)] = true
 		} else if m.TxID < last.TxID {

@@ -36,7 +36,7 @@ func (s spy) Read(id pager.PageID) ([]byte, error) {
 // allRecords reads a good file.
 func allRecords(t *testing.T, path string) (recs []needed, pages, pageSize int) {
 	t.Helper()
-	p, err := pager.Open(path, &pager.Options{ReadOnly: true})
+	p, err := pager.Open(path, &pager.Options{ReadOnly: true, ReadOld: true})
 	if err != nil {
 		t.Fatal(err)
 	}

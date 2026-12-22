@@ -5,9 +5,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jncss/goisam/internal/pager"
 )
 
 // The structs that made the files of testdata: see testdata/format.go.
@@ -38,14 +41,31 @@ type (
 	}
 )
 
-// TestOldFile opens the file made by version 0.9.0 with its structs, which must
-// still match, and goes on working with it. The test with the same name of
-// cmd/goisam compares all the data.
+// TestOldFile converts the file made by version 0.9.0, of format 3, opens it
+// with its structs, which must still match, and goes on working with it. The
+// test with the same name of cmd/goisam compares all the data.
 func TestOldFile(t *testing.T) {
 	data, err := os.ReadFile("testdata/v0.9.0.goisam")
 	must(t, err)
-	path := filepath.Join(t.TempDir(), "data.db")
-	must(t, os.WriteFile(path, data, 0o600))
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, "old.db")
+	must(t, os.WriteFile(oldPath, data, 0o640))
+	for _, o := range []*Options{nil, {ReadOnly: true}, {Shared: true}} {
+		_, err := Open(oldPath, o)
+		if wantErr(t, err, ErrVersion); !strings.Contains(err.Error(), "upgrade") {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(dir, "data.db")
+	must(t, Upgrade(oldPath, path))
+	wantErr(t, Upgrade(oldPath, path), os.ErrExist)
+	if after, err := os.ReadFile(oldPath); err != nil || string(after) != string(data) {
+		t.Fatal("the old file has changed", err)
+	}
+	if st, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o640 {
+		t.Fatal("the permissions are those of the old file:", st.Mode(), err)
+	}
+	must(t, os.Chmod(path, 0o600))
 
 	// Read-only, the tables cannot be adapted: the structs match as they are.
 	db, err := Open(path, &Options{ReadOnly: true})
@@ -62,11 +82,8 @@ func TestOldFile(t *testing.T) {
 	db, err = Open(path, nil)
 	must(t, err)
 	defer db.Close()
-	if f := db.Stats().Format; f != 3 {
+	if f := db.Stats().Format; f != 4 {
 		t.Fatal("format", f)
-	}
-	if db.Stats().FreelistPages == 0 {
-		t.Fatal("the file should have a free list")
 	}
 	people, err := OpenStore[fmtPerson](db, "people")
 	must(t, err)
@@ -111,29 +128,45 @@ func TestOldFile(t *testing.T) {
 	must(t, db.Check())
 }
 
-// TestErrVersion opens files of other versions of the format. They are not
-// damaged, and must not be touched.
+// TestErrVersion opens files of other versions of the format, or with features
+// that this goisam does not know. They are not damaged, and must not be
+// touched.
 func TestErrVersion(t *testing.T) {
-	data, err := os.ReadFile("testdata/v0.9.0.goisam")
+	dir := t.TempDir()
+	current := filepath.Join(dir, "current.db")
+	must(t, Upgrade("testdata/v0.9.0.goisam", current))
+	data, err := os.ReadFile(current)
 	must(t, err)
 	const pageSize = 512
+	meta := func(b []byte, page int) []byte { return b[page*pageSize : (page+1)*pageSize] }
 	setVersion := func(b []byte, page int, v uint32) {
-		p := b[page*pageSize : (page+1)*pageSize]
-		binary.LittleEndian.PutUint32(p[8:], v)
-		fixChecksum(0, p)
+		binary.LittleEndian.PutUint32(meta(b, page)[8:], v)
+		fixChecksum(pager.PageID(page), meta(b, page))
 	}
+	setFeature := func(b []byte, at int, bit uint64) {
+		for page := range 2 {
+			binary.LittleEndian.PutUint64(meta(b, page)[at:], bit)
+			fixChecksum(pager.PageID(page), meta(b, page))
+		}
+	}
+	const compat, roCompat, incompat = 76, 84, 92
 	for name, c := range map[string]struct {
-		change func(b []byte)
-		want   error
-		text   string
+		change   func(b []byte)
+		want     error
+		text     string
+		readOnly bool // ReadOnly opens it
 	}{
-		"newer":            {func(b []byte) { setVersion(b, 0, 4); setVersion(b, 1, 4) }, ErrVersion, "newer"},
-		"older":            {func(b []byte) { setVersion(b, 0, 2); setVersion(b, 1, 2) }, ErrVersion, "dump"},
-		"only page 0":      {func(b []byte) { setVersion(b, 0, 4) }, ErrVersion, "newer"},
-		"only page 1":      {func(b []byte) { setVersion(b, 1, 4) }, ErrVersion, "newer"},
-		"page 0 damaged":   {func(b []byte) { b[20] ^= 1; setVersion(b, 1, 4) }, ErrVersion, "newer"},
-		"version damaged":  {func(b []byte) { b[8] ^= 4; b[pageSize+8] ^= 4 }, ErrCorrupt, "checksum"},
-		"one version flip": {func(b []byte) { b[8] ^= 4 }, nil, ""},
+		"newer":            {func(b []byte) { setVersion(b, 0, 5); setVersion(b, 1, 5) }, ErrVersion, "newer", false},
+		"older":            {func(b []byte) { setVersion(b, 0, 2); setVersion(b, 1, 2) }, ErrVersion, "dump", false},
+		"only page 0":      {func(b []byte) { setVersion(b, 0, 5) }, ErrVersion, "newer", false},
+		"only page 1":      {func(b []byte) { setVersion(b, 1, 5) }, ErrVersion, "newer", false},
+		"page 0 damaged":   {func(b []byte) { b[20] ^= 1; setVersion(b, 1, 5) }, ErrVersion, "newer", false},
+		"version damaged":  {func(b []byte) { b[8] ^= 4; b[pageSize+8] ^= 4 }, ErrCorrupt, "checksum", false},
+		"one version flip": {func(b []byte) { b[8] ^= 4 }, nil, "", true},
+		"features damaged": {func(b []byte) { b[incompat] ^= 1; b[pageSize+incompat] ^= 1 }, ErrCorrupt, "features", false},
+		"incompat":         {func(b []byte) { setFeature(b, incompat, 1<<40) }, ErrVersion, "0x10000000000", false},
+		"roCompat":         {func(b []byte) { setFeature(b, roCompat, 1<<41) }, ErrVersion, "ReadOnly", true},
+		"compat":           {func(b []byte) { setFeature(b, compat, 1<<42) }, nil, "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -141,26 +174,63 @@ func TestErrVersion(t *testing.T) {
 			b := append([]byte(nil), data...)
 			c.change(b)
 			must(t, os.WriteFile(path, b, 0o600))
-			check := func(err error) {
+			check := func(err error, want error) {
 				t.Helper()
-				if !errors.Is(err, c.want) || c.want != nil && !strings.Contains(err.Error(), c.text) {
+				if !errors.Is(err, want) || want != nil && !strings.Contains(err.Error(), c.text) {
 					t.Fatal(err)
 				}
-				if c.want == ErrVersion && errors.Is(err, ErrCorrupt) {
+				if want == ErrVersion && errors.Is(err, ErrCorrupt) {
 					t.Fatalf("it is not damaged: %v", err)
 				}
 			}
 			for _, o := range []*Options{nil, {ReadOnly: true}} {
+				want := c.want
+				if o != nil && c.readOnly {
+					want = nil
+				}
 				db, err := Open(path, o)
-				check(err)
+				check(err, want)
 				if err == nil {
 					must(t, db.Close())
 				}
 			}
-			check(Restore(path, filepath.Join(dir, "restored.db")))
-			if after, err := os.ReadFile(path); err != nil || string(after) != string(b) {
-				t.Fatal("the file has changed", err)
+			if c.want != nil {
+				check(Restore(path, filepath.Join(dir, "restored.db")), c.want)
+				if after, err := os.ReadFile(path); err != nil || string(after) != string(b) {
+					t.Fatal("the file has changed", err)
+				}
 			}
 		})
+	}
+}
+
+// A feature of compat that this goisam does not know stays when it writes.
+func TestUnknownCompatStays(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.db")
+	must(t, Upgrade("testdata/v0.9.0.goisam", path))
+	b, err := os.ReadFile(path)
+	must(t, err)
+	for page := range 2 {
+		m := b[page*512 : (page+1)*512]
+		binary.LittleEndian.PutUint64(m[76:], 1<<42)
+		binary.LittleEndian.PutUint64(m[100:], 7) // the version of the application
+		fixChecksum(pager.PageID(page), m)
+	}
+	must(t, os.WriteFile(path, b, 0o600))
+	db, err := Open(path, nil)
+	must(t, err)
+	for range 3 { // in both meta pages
+		must(t, db.Update(func(tx *Tx) error { return tx.DropTable("keys") }))
+		_, err := OpenStore[fmtKey](db, "keys")
+		must(t, err)
+	}
+	must(t, db.Close())
+	b, err = os.ReadFile(path)
+	must(t, err)
+	for page := range 2 {
+		m := b[page*512 : (page+1)*512]
+		if f, v := binary.LittleEndian.Uint64(m[76:]), binary.LittleEndian.Uint64(m[100:]); f != 1<<42 || v != 7 {
+			t.Fatalf("page %d: compat %#x, version of the application %d", page, f, v)
+		}
 	}
 }

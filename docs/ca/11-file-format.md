@@ -71,7 +71,7 @@ retorna una altra cosa, llegir-la dona `ErrCorrupt`.
 | Byte | Camp | Tipus | Què és |
 |---|---|---|---|
 | 0 | marca | 8 bytes | `GOISAM`, 0 i 1 |
-| 8 | versió | `u32` | Versió del format: 3 |
+| 8 | versió | `u32` | Versió del format: 4 |
 | 12 | mida de pàgina | `u32` | |
 | 16 | transacció | `u64` | Número de l'última transacció confirmada |
 | 24 | arrel | `u64` | Primera pàgina del catàleg |
@@ -81,6 +81,12 @@ retorna una altra cosa, llegir-la dona `ErrCorrupt`.
 | 56 | pendents | `u64` | Pàgines alliberades que encara no (informatiu) |
 | 64 | pàgines de la llista | `u64` | Pàgines que ocupa la llista de lliures (informatiu) |
 | 72 | comprovació | `u32` | CRC-32C dels 72 bytes anteriors |
+| 76 | compat | `u64` | [Funcions](#funcions) que un goisam més antic pot ignorar |
+| 84 | ro-compat | `u64` | Funcions amb què un goisam més antic només pot llegir |
+| 92 | incompat | `u64` | Funcions sense les quals el fitxer no es pot llegir |
+| 100 | versió de l'aplicació | `u64` | Per al programa; goisam la guarda i no la fa servir |
+| 108 | | 32 bytes | Zeros, per al futur |
+| 140 | comprovació | `u32` | CRC-32C dels bytes 76 a 139 |
 
 N'hi ha dues perquè sempre n'hi hagi una de bona. La transacció `n` escriu la pàgina `n % 2`, i en
 obrir el fitxer val la que sigui correcta i tingui el número de transacció més alt.
@@ -325,7 +331,7 @@ func run() error {
 		value := binary.LittleEndian.Uint16(page[at+2:])
 		return page[at : at+4+key+value]
 	}
-	fmt.Printf("meta\n%s", hex.Dump(page(0)[:76]))
+	fmt.Printf("meta\n%s", hex.Dump(page(0)[:144]))
 	fmt.Printf("table, header and slots\n%s", hex.Dump(page(3)[:20]))
 	fmt.Printf("table, record 2\n%s", hex.Dump(cell(page(3), 1)))
 	fmt.Printf("index, first entry\n%s", hex.Dump(cell(page(4), 0)))
@@ -335,11 +341,15 @@ func run() error {
 
 ```text
 meta
-00000000  47 4f 49 53 41 4d 00 01  03 00 00 00 00 10 00 00  |GOISAM..........|
+00000000  47 4f 49 53 41 4d 00 01  04 00 00 00 00 10 00 00  |GOISAM..........|
 00000010  02 00 00 00 00 00 00 00  05 00 00 00 00 00 00 00  |................|
 00000020  06 00 00 00 00 00 00 00  07 00 00 00 00 00 00 00  |................|
 00000030  00 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  |................|
-00000040  01 00 00 00 00 00 00 00  09 c5 cf c3              |............|
+00000040  01 00 00 00 00 00 00 00  f6 3e 0b 8a 00 00 00 00  |.........>......|
+00000050  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00000060  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00000070  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00000080  00 00 00 00 00 00 00 00  00 00 00 00 67 eb c8 03  |............g...|
 table, header and slots
 00000000  83 4a 21 b5 01 00 02 00  b4 0f 00 00 4c 00 00 00  |.J!.........L...|
 00000010  d7 0f b4 0f                                       |....|
@@ -352,9 +362,10 @@ index, first entry
 00000010  00 00 00 01                                       |....|
 ```
 
-A la **pàgina meta** es poden llegir la marca, la versió 3, pàgines de 4096 bytes (`00 10 00 00`), la
+A la **pàgina meta** es poden llegir la marca, la versió 4, pàgines de 4096 bytes (`00 10 00 00`), la
 transacció 2, l'arrel del catàleg a la pàgina 5, la llista de lliures a la 6, i 7 pàgines en total.
-Han calgut dues transaccions: crear la taula i inserir.
+Han calgut dues transaccions: crear la taula i inserir. Després de la primera comprovació, les
+funcions són totes zero, i els últims 4 bytes en són la comprovació.
 
 La **pàgina 3** és una fulla (`01`) amb dues cel·les, que comencen a `0fb4`. Les posicions diuen que la
 primera, l'Àngels, és a `0fd7`, i la segona, en Biel, a `0fb4`.
@@ -400,7 +411,8 @@ ja no compta.
 ### Versions del format
 
 El número de les pàgines meta és la versió del format, i no té res a veure amb la de goisam:
-la 0.9.0 escriu la versió 3. `goisam check` la mostra, i `db.Stats().Format` la dona.
+de la 0.9.0 a la 0.13 escriuen la versió 3, i la 0.14 la versió 4. `goisam check` la mostra, i
+`db.Stats().Format` la dona.
 
 - **A partir de goisam 1.0, qualsevol 1.x obrirà els fitxers de la 1.0 i de les 1.x anteriors.**
   Un goisam més antic potser no podrà obrir els d'un de més nou.
@@ -408,12 +420,32 @@ la 0.9.0 escriu la versió 3. `goisam check` la mostra, i `db.Stats().Format` la
   feien servir ho poden continuar fent.
 - Si goisam no coneix la versió d'un fitxer, `Open` dona `ErrVersion` i no el toca. Si el número
   és més alt que el seu, cal actualitzar goisam.
-- Fins a la 1.0 el format pot canviar sense que el goisam nou llegeixi l'antic. Llavors les dades
-  es treuen amb l'eina de la versió antiga, i es posen amb la nova:
+- Un fitxer de la versió anterior, la 3, es converteix en un fitxer nou amb
+  [`Upgrade`](12-reference.md#upgrade) o `goisam upgrade`. `Restore` i `goisam recover` també
+  accepten còpies i fitxers de la versió 3, i els fan de la versió 4.
+
+```
+goisam upgrade old.db new.db
+```
+
+De versions més antigues, les dades es treuen amb l'eina del goisam antic, i es posen amb la nova:
 
 ```
 old-goisam dump data.db > data.json
 goisam load new.db data.json
 ```
+
+### Funcions
+
+El que un goisam afegeix al format a partir de la versió 4 va, quan es pot, en un bit de les
+funcions de la pàgina meta, i no en una versió nova. Un goisam més antic que hi troba un bit que
+no coneix:
+
+- a **incompat**, refusa el fitxer amb `ErrVersion`;
+- a **ro-compat**, només l'obre amb `ReadOnly`, i si no, dona `ErrVersion`;
+- a **compat**, no en fa cas, i el conserva quan escriu.
+
+Així una novetat que només fan servir alguns fitxers no fa illegibles els altres per als goisam més
+antics. De moment no n'hi ha cap: tots els bits són zero.
 
 Següent: [Referència](12-reference.md).

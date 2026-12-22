@@ -1,5 +1,5 @@
-// The goisam command shows, checks, dumps, loads, compacts, backs up and restores
-// goisam files, drops and renames tables, and writes their Go structs.
+// The goisam command shows, checks, dumps, loads, compacts, backs up, restores and
+// upgrades goisam files, drops and renames tables, and writes their Go structs.
 //
 //	goisam show file [table]        shows the tables, or the records of one
 //	goisam check file               checks that the file is correct
@@ -9,6 +9,7 @@
 //	goisam backup file folder [n]   makes a compressed backup of it in the folder
 //	goisam restore backup new       makes a file from a backup
 //	goisam recover file new         saves what it can of a damaged file
+//	goisam upgrade file new         converts a file of the previous format
 //	goisam drop file table...       drops tables with all their records
 //	goisam rename file table new    changes the name of a table
 //	goisam clear file table...      deletes all the records of tables
@@ -43,6 +44,7 @@ const usage = `Usage:
                                 makes a compressed backup of it in the folder
   goisam restore backup new     makes a file from a backup
   goisam recover file new       saves what it can of a damaged file
+  goisam upgrade file new       converts a file of the previous format
   goisam drop file table...     drops tables with all their records
   goisam rename file table new  changes the name of a table
   goisam clear file table...    deletes all the records of tables
@@ -83,6 +85,10 @@ it: it writes to a new file all the records that can be read, and tells which on
 are missing. What cannot be read is looked for as it was before the last change. If a
 record that others refer to is lost, the reference is removed from the table. No
 program can have the file open.
+
+upgrade is for a file that goisam refuses because it has the previous version of the
+format. It does not touch it, and writes the same data to a new file with the
+current one, checked. restore and recover also convert the old files by themselves.
 
 drop drops all the tables given or none. It fails if a table that stays refers to
 one of them. There is no undo: make a backup first. The file does not shrink; the
@@ -174,6 +180,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case len(args) == 3 && args[0] == "restore":
 		if err := goisam.Restore(args[1], args[2]); err != nil {
+			return explain(stderr, err)
+		}
+		fmt.Fprintln(stdout, "ok:", args[2])
+		return 0
+	case len(args) == 3 && args[0] == "upgrade":
+		if err := goisam.Upgrade(args[1], args[2]); err != nil {
 			return explain(stderr, err)
 		}
 		fmt.Fprintln(stdout, "ok:", args[2])

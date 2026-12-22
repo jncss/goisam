@@ -350,10 +350,22 @@ name, err := db.Backup("backups", &goisam.BackupOptions{Keep: 30})
 
 `func Restore(backup, path string) error`
 
-Crea una base de datos a partir de una copia de seguridad. La comprueba toda y no sobrescribe nunca nada.
+Crea una base de datos a partir de una copia de seguridad. La comprueba toda y no sobrescribe nunca nada. Una copia de la versión anterior del formato la convierte, como hace `Upgrade`.
 
 ```go
 err := goisam.Restore("backups/data-20261231-235959Z.db.gz", "data.db")
+```
+
+### `Upgrade`
+
+`func Upgrade(from, to string) error`
+
+Convierte un fichero de la versión anterior del formato, que `Open` rechaza con `ErrVersion`, en un fichero nuevo con la actual. No toca el viejo, y comprueba el nuevo antes de darle el nombre.
+
+```go
+if _, err := goisam.Open("data.db", nil); errors.Is(err, goisam.ErrVersion) {
+	err = goisam.Upgrade("data.db", "data-new.db")
+}
 ```
 
 ### `DB.Dump`

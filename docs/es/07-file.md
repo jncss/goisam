@@ -180,6 +180,7 @@ go install github.com/jncss/goisam/cmd/goisam@latest
 | `goisam backup data.db backups 30` | Hace una [copia de seguridad](#copias-de-seguridad) y conserva las 30 más nuevas |
 | `goisam restore backups/data-….db.gz new.db` | [Recupera la base de datos](#restaurar) de una copia |
 | `goisam recover data.db new.db` | [Salva lo que puede](#recuperar-un-fichero-dañado) de un fichero dañado |
+| `goisam upgrade old.db new.db` | Convierte un fichero de la [versión anterior del formato](11-file-format.md#versiones-del-formato) |
 
 ### Ver los datos
 

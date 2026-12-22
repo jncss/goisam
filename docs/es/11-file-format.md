@@ -71,7 +71,7 @@ disco devuelve otra cosa, leerla da `ErrCorrupt`.
 | Byte | Campo | Tipo | Qué es |
 |---|---|---|---|
 | 0 | marca | 8 bytes | `GOISAM`, 0 y 1 |
-| 8 | versión | `u32` | Versión del formato: 3 |
+| 8 | versión | `u32` | Versión del formato: 4 |
 | 12 | tamaño de página | `u32` | |
 | 16 | transacción | `u64` | Número de la última transacción confirmada |
 | 24 | raíz | `u64` | Primera página del catálogo |
@@ -81,6 +81,12 @@ disco devuelve otra cosa, leerla da `ErrCorrupt`.
 | 56 | pendientes | `u64` | Páginas liberadas que todavía no (informativo) |
 | 64 | páginas de la lista | `u64` | Páginas que ocupa la lista de libres (informativo) |
 | 72 | comprobación | `u32` | CRC-32C de los 72 bytes anteriores |
+| 76 | compat | `u64` | [Funciones](#funciones) que un goisam más antiguo puede ignorar |
+| 84 | ro-compat | `u64` | Funciones con las que un goisam más antiguo solo puede leer |
+| 92 | incompat | `u64` | Funciones sin las que el fichero no se puede leer |
+| 100 | versión de la aplicación | `u64` | Para el programa; goisam la guarda y no la usa |
+| 108 | | 32 bytes | Ceros, para el futuro |
+| 140 | comprobación | `u32` | CRC-32C de los bytes 76 a 139 |
 
 Hay dos para que siempre haya una buena. La transacción `n` escribe la página `n % 2`, y al abrir el
 fichero vale la que sea correcta y tenga el número de transacción más alto.
@@ -325,7 +331,7 @@ func run() error {
 		value := binary.LittleEndian.Uint16(page[at+2:])
 		return page[at : at+4+key+value]
 	}
-	fmt.Printf("meta\n%s", hex.Dump(page(0)[:76]))
+	fmt.Printf("meta\n%s", hex.Dump(page(0)[:144]))
 	fmt.Printf("table, header and slots\n%s", hex.Dump(page(3)[:20]))
 	fmt.Printf("table, record 2\n%s", hex.Dump(cell(page(3), 1)))
 	fmt.Printf("index, first entry\n%s", hex.Dump(cell(page(4), 0)))
@@ -335,11 +341,15 @@ func run() error {
 
 ```text
 meta
-00000000  47 4f 49 53 41 4d 00 01  03 00 00 00 00 10 00 00  |GOISAM..........|
+00000000  47 4f 49 53 41 4d 00 01  04 00 00 00 00 10 00 00  |GOISAM..........|
 00000010  02 00 00 00 00 00 00 00  05 00 00 00 00 00 00 00  |................|
 00000020  06 00 00 00 00 00 00 00  07 00 00 00 00 00 00 00  |................|
 00000030  00 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  |................|
-00000040  01 00 00 00 00 00 00 00  09 c5 cf c3              |............|
+00000040  01 00 00 00 00 00 00 00  f6 3e 0b 8a 00 00 00 00  |.........>......|
+00000050  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00000060  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00000070  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00000080  00 00 00 00 00 00 00 00  00 00 00 00 67 eb c8 03  |............g...|
 table, header and slots
 00000000  83 4a 21 b5 01 00 02 00  b4 0f 00 00 4c 00 00 00  |.J!.........L...|
 00000010  d7 0f b4 0f                                       |....|
@@ -352,9 +362,10 @@ index, first entry
 00000010  00 00 00 01                                       |....|
 ```
 
-En la **página meta** se pueden leer la marca, la versión 3, páginas de 4096 bytes (`00 10 00 00`), la
+En la **página meta** se pueden leer la marca, la versión 4, páginas de 4096 bytes (`00 10 00 00`), la
 transacción 2, la raíz del catálogo en la página 5, la lista de libres en la 6, y 7 páginas en total.
-Han hecho falta dos transacciones: crear la tabla e insertar.
+Han hecho falta dos transacciones: crear la tabla e insertar. Después de la primera comprobación,
+las funciones son todas cero, y los últimos 4 bytes son su comprobación.
 
 La **página 3** es una hoja (`01`) con dos celdas, que empiezan en `0fb4`. Las posiciones dicen que la
 primera, Àngels, está en `0fd7`, y la segunda, Biel, en `0fb4`.
@@ -400,7 +411,8 @@ no cuenta.
 ### Versiones del formato
 
 El número de las páginas meta es la versión del formato, y no tiene nada que ver con la de goisam:
-la 0.9.0 escribe la versión 3. `goisam check` la muestra, y `db.Stats().Format` la da.
+de la 0.9.0 a la 0.13 escriben la versión 3, y la 0.14 la versión 4. `goisam check` la muestra, y
+`db.Stats().Format` la da.
 
 - **A partir de goisam 1.0, cualquier 1.x abrirá los ficheros de la 1.0 y de las 1.x anteriores.**
   Un goisam más antiguo quizá no podrá abrir los de uno más nuevo.
@@ -408,12 +420,33 @@ la 0.9.0 escribe la versión 3. `goisam check` la muestra, y `db.Stats().Format`
   pueden seguir haciéndolo.
 - Si goisam no conoce la versión de un fichero, `Open` da `ErrVersion` y no lo toca. Si el número
   es más alto que el suyo, hay que actualizar goisam.
-- Hasta la 1.0 el formato puede cambiar sin que el goisam nuevo lea el antiguo. Entonces los datos
-  se sacan con la herramienta de la versión antigua, y se meten con la nueva:
+- Un fichero de la versión anterior, la 3, se convierte en un fichero nuevo con
+  [`Upgrade`](12-reference.md#upgrade) o `goisam upgrade`. `Restore` y `goisam recover` también
+  aceptan copias y ficheros de la versión 3, y los hacen de la versión 4.
+
+```
+goisam upgrade old.db new.db
+```
+
+De versiones más antiguas, los datos se sacan con la herramienta del goisam antiguo, y se meten con
+la nueva:
 
 ```
 old-goisam dump data.db > data.json
 goisam load new.db data.json
 ```
+
+### Funciones
+
+Lo que un goisam añade al formato a partir de la versión 4 va, cuando se puede, en un bit de las
+funciones de la página meta, y no en una versión nueva. Un goisam más antiguo que encuentra un bit
+que no conoce:
+
+- en **incompat**, rechaza el fichero con `ErrVersion`;
+- en **ro-compat**, solo lo abre con `ReadOnly`, y si no, da `ErrVersion`;
+- en **compat**, no le hace caso, y lo conserva cuando escribe.
+
+Así una novedad que solo usan algunos ficheros no hace ilegibles los demás para los goisam más
+antiguos. De momento no hay ninguna: todos los bits son cero.
 
 Siguiente: [Referencia](12-reference.md).

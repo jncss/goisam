@@ -145,6 +145,9 @@ func fixChecksum(id pager.PageID, p []byte) {
 	crc := crc32.MakeTable(crc32.Castagnoli)
 	if id < pager.MetaPages {
 		le.PutUint32(p[72:], crc32.Checksum(p[:72], crc))
+		if len(p) >= 144 {
+			le.PutUint32(p[140:], crc32.Checksum(p[76:140], crc)) // the features, from version 4 on
+		}
 		return
 	}
 	var b [8]byte

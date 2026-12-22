@@ -203,7 +203,8 @@ func compressedFile(path string) bool {
 // path must not exist: Restore never overwrites anything. To go back to a backup
 // of a database, close it and rename its file first. All of it is checked before
 // giving it its name, and if it is not correct it returns ErrCorrupt and leaves
-// nothing. The backup is not modified.
+// nothing. The backup is not modified. A backup of the previous version of the
+// format is converted to the current one, as Upgrade does.
 func Restore(backup, path string) error {
 	if err := restore(backup, path); err != nil {
 		return fmt.Errorf("goisam: restoring %s: %w", backup, err)
@@ -236,6 +237,20 @@ func restore(backup, path string) error {
 		return err
 	}
 	err = checkCopy(tmp)
+	if pager.IsOld(err) {
+		// Upgrade makes its copy at tmp: this one has to move aside.
+		old := path + ".old.tmp"
+		if err = os.Rename(tmp, old); err == nil {
+			err = Upgrade(old, path) // it checks and publishes the new one
+			os.Remove(old)
+		}
+		if err != nil {
+			os.Remove(tmp)
+			return err
+		}
+		pager.SyncDir(path)
+		return nil
+	}
 	if err == nil {
 		err = pager.Publish(tmp, path) // something could have appeared at path meanwhile
 	}
