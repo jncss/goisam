@@ -168,15 +168,29 @@ func checkSalvage(t *testing.T, r *SalvageReport, want, got []needed, damaged fu
 	}
 }
 
-const goldenPath = "../../testdata/v0.9.0.goisam"
-
-// golden is the file of format 3 of testdata.
-func golden(t *testing.T) (b []byte, recs []needed, pages, size int) {
-	b, err := os.ReadFile(goldenPath)
+// goldenPath makes a copy of the file of format 3 of testdata. The tests of
+// other packages, which run at the same time, use that one too, and opening it
+// locks it.
+func goldenPath(t *testing.T) string {
+	b, err := os.ReadFile("../../testdata/v0.9.0.goisam")
 	if err != nil {
 		t.Fatal(err)
 	}
-	recs, pages, size = allRecords(t, goldenPath)
+	path := filepath.Join(t.TempDir(), "v3.db")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// golden is the file of format 3 of testdata.
+func golden(t *testing.T) (b []byte, recs []needed, pages, size int) {
+	path := goldenPath(t)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs, pages, size = allRecords(t, path)
 	return b, recs, pages, size
 }
 
@@ -185,7 +199,7 @@ func golden(t *testing.T) (b []byte, recs []needed, pages, size int) {
 // no other refers to.
 func golden4(t *testing.T) (b []byte, recs []needed, pages, size int) {
 	path := filepath.Join(t.TempDir(), "v4.db")
-	src, err := pager.Open(goldenPath, &pager.Options{ReadOnly: true, ReadOld: true})
+	src, err := pager.Open(goldenPath(t), &pager.Options{ReadOnly: true, ReadOld: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -41,15 +41,25 @@ type (
 	}
 )
 
+// oldFile makes a copy of the file of format 3 of testdata. The tests of other
+// packages, which run at the same time, use that one too, and opening it locks
+// it.
+func oldFile(t *testing.T) string {
+	data, err := os.ReadFile("testdata/v0.9.0.goisam")
+	must(t, err)
+	path := filepath.Join(t.TempDir(), "old.db")
+	must(t, os.WriteFile(path, data, 0o640))
+	return path
+}
+
 // TestOldFile converts the file made by version 0.9.0, of format 3, opens it
 // with its structs, which must still match, and goes on working with it. The
 // test with the same name of cmd/goisam compares all the data.
 func TestOldFile(t *testing.T) {
-	data, err := os.ReadFile("testdata/v0.9.0.goisam")
-	must(t, err)
 	dir := t.TempDir()
-	oldPath := filepath.Join(dir, "old.db")
-	must(t, os.WriteFile(oldPath, data, 0o640))
+	oldPath := oldFile(t)
+	data, err := os.ReadFile(oldPath)
+	must(t, err)
 	for _, o := range []*Options{nil, {ReadOnly: true}, {Shared: true}} {
 		_, err := Open(oldPath, o)
 		if wantErr(t, err, ErrVersion); !strings.Contains(err.Error(), "upgrade") {
@@ -134,7 +144,7 @@ func TestOldFile(t *testing.T) {
 func TestErrVersion(t *testing.T) {
 	dir := t.TempDir()
 	current := filepath.Join(dir, "current.db")
-	must(t, Upgrade("testdata/v0.9.0.goisam", current))
+	must(t, Upgrade(oldFile(t), current))
 	data, err := os.ReadFile(current)
 	must(t, err)
 	const pageSize = 512
@@ -207,7 +217,7 @@ func TestErrVersion(t *testing.T) {
 // A feature of compat that this goisam does not know stays when it writes.
 func TestUnknownCompatStays(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.db")
-	must(t, Upgrade("testdata/v0.9.0.goisam", path))
+	must(t, Upgrade(oldFile(t), path))
 	b, err := os.ReadFile(path)
 	must(t, err)
 	for page := range 2 {

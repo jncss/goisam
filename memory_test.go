@@ -222,7 +222,7 @@ func TestRestoreMemoryOld(t *testing.T) {
 
 func dumpOfOld(t *testing.T) string {
 	path := filepath.Join(t.TempDir(), "new.db")
-	must(t, Upgrade("testdata/v0.9.0.goisam", path))
+	must(t, Upgrade(oldFile(t), path))
 	return dumpOf(t, path)
 }
 
