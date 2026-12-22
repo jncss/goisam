@@ -79,7 +79,7 @@ exportar, importar, compactar, copiar, recuperar y convertir ficheros, borrar ta
 go install github.com/jncss/goisam/cmd/goisam@latest
 ```
 
-**Versión 0.14.** La API es la prevista para la 1.0, pero hasta entonces ella y el formato del
+**Versión 0.15.** La API es la prevista para la 1.0, pero hasta entonces ella y el formato del
 fichero aún pueden cambiar, si al usarla surge algún problema. Cada cambio se explica en las
 [versiones publicadas](https://github.com/jncss/goisam/releases).
 
