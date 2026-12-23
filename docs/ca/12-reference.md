@@ -25,13 +25,19 @@ estructures `Client`, `Invoice` i `Line`, `shop` és una estructura amb totes le
 | [`Tx.Context`](#txcontext) | El context d'`UpdateContext` o `ViewContext`, o `context.Background()`. |
 | [`DB.Close`](#dbclose) | Tanca el fitxer. |
 | [`DB.Check`](#dbcheck) | Llegeix tot el fitxer i el comprova: sumes de control, estructura i índexs. |
+| [`DB.CheckContext`](#dbcheckcontext) | Un `DB.Check` que s'atura quan s'acaba `ctx`. |
 | [`DB.Sync`](#dbsync) | Amb `SyncEvery`, espera que tot sigui al disc. |
 | [`DB.Stats`](#dbstats) | Comptadors interns: pàgines, espai lliure, memòria cau, versió del format... |
 | [`DB.CopyTo`](#dbcopyto) | Copia la base de dades a un fitxer nou i compacte, mentre es fa servir. |
+| [`DB.CopyToContext`](#dbcopytocontext) | Un `DB.CopyTo` que s'atura quan s'acaba `ctx`. |
 | [`DB.Backup`](#dbbackup) | Fa una còpia de seguretat comprimida i comprovada en una carpeta. |
+| [`DB.BackupContext`](#dbbackupcontext) | Un `DB.Backup` que s'atura quan s'acaba `ctx`. |
 | [`BackupOptions`](#backupoptions) | Opcions de `Backup`: `Keep` és quantes còpies de la base de dades cal conservar, comptant-hi la nova; les més velles s'esborren (0 = cap). |
 | [`Restore`](#restore) | Crea una base de dades a partir d'una còpia de seguretat. |
+| [`RestoreContext`](#restorecontext) | Un `Restore` que s'atura quan s'acaba `ctx`. |
 | [`RestoreMemory`](#restorememory) | Obre una còpia de seguretat en memòria, sense escriure cap fitxer. |
+| [`Upgrade`](#upgrade) | Converteix un fitxer de la versió anterior del format en un de nou. |
+| [`UpgradeContext`](#upgradecontext) | Un `Upgrade` que s'atura quan s'acaba `ctx`. |
 | [`DB.Dump`](#dbdump) | Escriu les taules en JSON, un objecte per línia, mentre la base de dades es fa servir. |
 | [`Load`](#load) | Carrega el que escriu `Dump`, en una base de dades nova o en una que ja existeix. |
 | [`DB.Load`](#dbload) | Carrega el que escriu `Dump` en aquesta base de dades, mentre es fa servir. |
@@ -321,6 +327,16 @@ if err := db.Check(); errors.Is(err, goisam.ErrCorrupt) {
 }
 ```
 
+### `DB.CheckContext`
+
+`func (db *DB) CheckContext(ctx context.Context) error`
+
+Com [`DB.Check`](#dbcheck), però s'atura amb `ctx.Err()` quan s'acaba `ctx`.
+
+```go
+err := db.CheckContext(ctx)
+```
+
 ### `DB.Sync`
 
 `func (db *DB) Sync() error`
@@ -357,6 +373,16 @@ Copia la base de dades a un fitxer nou i compacte, mentre es fa servir. No sobre
 err := db.CopyTo("compact.db")
 ```
 
+### `DB.CopyToContext`
+
+`func (db *DB) CopyToContext(ctx context.Context, path string) error`
+
+Com [`DB.CopyTo`](#dbcopyto), però s'atura amb `ctx.Err()` quan s'acaba `ctx`, i no deixa cap fitxer.
+
+```go
+err := db.CopyToContext(ctx, "compact.db")
+```
+
 ### `DB.Backup`
 
 `func (db *DB) Backup(dir string, opts *BackupOptions) (string, error)`
@@ -369,6 +395,20 @@ if err != nil {
 	return err
 }
 fmt.Println(name) // backups/data-20261231-235959Z.db.gz
+```
+
+### `DB.BackupContext`
+
+`func (db *DB) BackupContext(ctx context.Context, dir string, opts *BackupOptions) (string, error)`
+
+Com [`DB.Backup`](#dbbackup), però s'atura amb `ctx.Err()` quan s'acaba `ctx`, no deixa cap fitxer i no esborra cap còpia antiga.
+
+```go
+name, err := db.BackupContext(ctx, "backups", nil)
+if err != nil {
+	return err
+}
+fmt.Println(name)
 ```
 
 ### `BackupOptions`
@@ -389,6 +429,16 @@ Crea una base de dades a partir d'una còpia de seguretat. La comprova tota i no
 
 ```go
 err := goisam.Restore("backups/data-20261231-235959Z.db.gz", "data.db")
+```
+
+### `RestoreContext`
+
+`func RestoreContext(ctx context.Context, backup, path string) error`
+
+Com [`Restore`](#restore), però s'atura amb `ctx.Err()` quan s'acaba `ctx`, i no deixa cap fitxer.
+
+```go
+err := goisam.RestoreContext(ctx, "backups/data-20261231-235959Z.db.gz", "data.db")
 ```
 
 ### `RestoreMemory`
@@ -415,6 +465,16 @@ Converteix un fitxer de la versió anterior del format, que `Open` refusa amb `E
 if _, err := goisam.Open("data.db", nil); errors.Is(err, goisam.ErrVersion) {
 	err = goisam.Upgrade("data.db", "data-new.db")
 }
+```
+
+### `UpgradeContext`
+
+`func UpgradeContext(ctx context.Context, from, to string) error`
+
+Com [`Upgrade`](#upgrade), però s'atura amb `ctx.Err()` quan s'acaba `ctx`, i no deixa cap fitxer.
+
+```go
+err := goisam.UpgradeContext(ctx, "data.db", "data-new.db")
 ```
 
 ### `DB.Dump`

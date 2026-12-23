@@ -47,8 +47,10 @@ func (t *Table) check(visit func(pager.PageID)) error {
 		}
 	}
 	for _, r := range t.refs {
-		if err := t.tx.checkTarget(&t.meta, t.meta.Fields[t.live[r.pos]]); err != nil {
+		if err := t.tx.checkTarget(&t.meta, t.meta.Fields[t.live[r.pos]]); errors.Is(err, ErrSchema) {
 			return fmt.Errorf("%w: %w", ErrCorrupt, err)
+		} else if err != nil {
+			return err // it could not be read, which is another matter
 		}
 	}
 	c := t.primary.Cursor()

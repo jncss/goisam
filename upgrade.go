@@ -1,6 +1,8 @@
 package goisam
 
 import (
+	"context"
+
 	"github.com/jncss/goisam/internal/pager"
 )
 
@@ -12,12 +14,16 @@ import (
 //
 // The data does not change: only the way it is kept. Restore and goisam recover
 // also accept files of the previous version, and make them new.
-func Upgrade(from, to string) error {
+func Upgrade(from, to string) error { return UpgradeContext(context.Background(), from, to) }
+
+// UpgradeContext is Upgrade, but it stops with ctx.Err() when ctx ends, and then
+// it leaves no file.
+func UpgradeContext(ctx context.Context, from, to string) error {
 	p, err := pager.Open(from, &pager.Options{ReadOnly: true, ReadOld: true, CachePages: -1})
 	if err != nil {
 		return err
 	}
 	db := &DB{p: p, path: from, readOnly: true}
 	defer db.Close()
-	return db.copyTo(to, checkCopy)
+	return db.copyTo(ctx, to, func(tmp string) error { return checkCopy(ctx, tmp) })
 }

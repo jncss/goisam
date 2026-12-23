@@ -189,6 +189,8 @@ en que se llama. Con un fichero de 2 GB tarda entre uno y dos minutos.
 - La carpeta tiene que existir. No la crea porque, si estuviera en un disco que no está
   montado, las copias irían a parar a otro sitio sin avisar.
 - La fecha del nombre está en UTC.
+- Con `db.BackupContext` se puede detener, por ejemplo cuando el programa se cierra: entonces no hay
+  copia nueva, y no se borra ninguna. Con `goisam backup`, pulsa Ctrl-C.
 - Mientras se hace, en la carpeta tiene que caber también la copia sin comprimir.
 - Si la copia falla, no queda nada de ella y las antiguas no se tocan. Si el error es
   `ErrCorrupt`, seguramente lo que está dañado es el original: no borres ninguna copia.

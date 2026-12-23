@@ -18,6 +18,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/base64"
 	"errors"
 	"flag"
@@ -25,6 +26,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -112,9 +114,21 @@ programs must use the new name: with OpenAll, the tag goisam:"new,was=old" also
 renames it by itself.
 `
 
-func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
+func main() {
+	ctx := context.Background()
+	if len(os.Args) > 1 && stoppable[os.Args[1]] {
+		c, stop := signal.NotifyContext(ctx, os.Interrupt)
+		context.AfterFunc(c, stop) // a second Ctrl-C kills it as always
+		ctx = c
+	}
+	os.Exit(run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
 
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+// stoppable has the commands that, with Ctrl-C, have to clean up what they have
+// left halfway: a temporary file would not let the next copy begin.
+var stoppable = map[string]bool{"compact": true, "backup": true, "restore": true, "upgrade": true}
+
+func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var f func(db *goisam.DB) error
 	writes := false // only drop and rename change the file
 	out := bufio.NewWriter(stdout)
@@ -162,7 +176,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		path = o.path
 		f = func(db *goisam.DB) error { return genStruct(db, out, o) }
 	case len(args) == 3 && args[0] == "compact":
-		f = func(db *goisam.DB) error { return compact(db, out, args[2]) }
+		f = func(db *goisam.DB) error { return compact(ctx, db, out, args[2]) }
 	case (len(args) == 3 || len(args) == 4) && args[0] == "backup":
 		keep := 0
 		if len(args) == 4 {
@@ -172,20 +186,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				return 2
 			}
 		}
-		f = func(db *goisam.DB) error { return backup(db, out, args[2], keep) }
+		f = func(db *goisam.DB) error { return backup(ctx, db, out, args[2], keep) }
 	case (len(args) == 2 || len(args) == 3) && args[0] == "load":
 		if err := runLoad(args[1:], stdin, stdout); err != nil {
 			return explain(stderr, err)
 		}
 		return 0
 	case len(args) == 3 && args[0] == "restore":
-		if err := goisam.Restore(args[1], args[2]); err != nil {
+		if err := goisam.RestoreContext(ctx, args[1], args[2]); err != nil {
 			return explain(stderr, err)
 		}
 		fmt.Fprintln(stdout, "ok:", args[2])
 		return 0
 	case len(args) == 3 && args[0] == "upgrade":
-		if err := goisam.Upgrade(args[1], args[2]); err != nil {
+		if err := goisam.UpgradeContext(ctx, args[1], args[2]); err != nil {
 			return explain(stderr, err)
 		}
 		fmt.Fprintln(stdout, "ok:", args[2])
@@ -219,6 +233,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 // explain writes the error and returns the exit code.
 func explain(stderr io.Writer, err error) int {
+	if errors.Is(err, context.Canceled) {
+		err = errors.New(strings.ReplaceAll(err.Error(), context.Canceled.Error(), "interrupted"))
+	}
 	fmt.Fprintln(stderr, "goisam:", strings.TrimPrefix(err.Error(), "goisam: "))
 	if errors.Is(err, goisam.ErrLocked) {
 		fmt.Fprintln(stderr, "To do this while the program is running, it must open the file with Options.Shared. For backups, it can also call DB.Backup itself.")
@@ -251,8 +268,8 @@ func runLoad(args []string, in io.Reader, out io.Writer) error {
 	return err
 }
 
-func backup(db *goisam.DB, out io.Writer, dir string, keep int) error {
-	path, err := db.Backup(dir, &goisam.BackupOptions{Keep: keep})
+func backup(ctx context.Context, db *goisam.DB, out io.Writer, dir string, keep int) error {
+	path, err := db.BackupContext(ctx, dir, &goisam.BackupOptions{Keep: keep})
 	if path != "" {
 		fmt.Fprintln(out, "ok:", path)
 	}
@@ -334,8 +351,8 @@ func countRows(tx *goisam.Tx, name string) (int, error) {
 	return n, c.Err()
 }
 
-func compact(db *goisam.DB, out io.Writer, path string) error {
-	if err := db.CopyTo(path); err != nil {
+func compact(ctx context.Context, db *goisam.DB, out io.Writer, path string) error {
+	if err := db.CopyToContext(ctx, path); err != nil {
 		return err
 	}
 	// If the original had an index that did not match, so does the copy.
@@ -344,7 +361,10 @@ func compact(db *goisam.DB, out io.Writer, path string) error {
 		return err
 	}
 	defer dst.Close()
-	if err := dst.Check(); err != nil {
+	if err := dst.CheckContext(ctx); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("the copy %s is made, but it has not been checked: %w", path, err)
+		}
 		return fmt.Errorf("the copy %s is not correct: %w", path, err)
 	}
 	a, b := db.Stats(), dst.Stats()

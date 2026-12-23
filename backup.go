@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"compress/flate"
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -50,6 +51,12 @@ type BackupOptions struct {
 //
 // opts can be nil: then no old backup is deleted. See BackupOptions.
 func (db *DB) Backup(dir string, opts *BackupOptions) (string, error) {
+	return db.BackupContext(context.Background(), dir, opts)
+}
+
+// BackupContext is Backup, but it stops with ctx.Err() when ctx ends, and then it
+// leaves no file and deletes no old backup.
+func (db *DB) BackupContext(ctx context.Context, dir string, opts *BackupOptions) (string, error) {
 	var keep int
 	if opts != nil {
 		keep = opts.Keep
@@ -69,12 +76,15 @@ func (db *DB) Backup(dir string, opts *BackupOptions) (string, error) {
 	for try := 0; ; try++ {
 		plain := filepath.Join(dir, prefix+at.Format(backupTime)+ext)
 		path = plain + backupExt
-		err := db.copyTo(path, func(tmp string) error {
-			if err := checkCopy(tmp); err != nil {
+		err := db.copyTo(ctx, path, func(tmp string) error {
+			if err := checkCopy(ctx, tmp); err != nil {
+				if ctx.Err() != nil {
+					return err // it has not been checked whole
+				}
 				return fmt.Errorf("goisam: the backup is not correct, and it is not kept: %w", err)
 			}
 			// tmp keeps its name all the time: it is what reserves path.
-			return compress(tmp, plain+".tmp")
+			return compress(ctx, tmp, plain+".tmp")
 		})
 		if err == nil {
 			break
@@ -91,12 +101,12 @@ func (db *DB) Backup(dir string, opts *BackupOptions) (string, error) {
 }
 
 // checkCopy opens a finished copy and checks all of it.
-func checkCopy(path string) error {
+func checkCopy(ctx context.Context, path string) error {
 	c, err := Open(path, &Options{MustExist: true})
 	if err != nil {
 		return err
 	}
-	err = c.Check()
+	err = c.CheckContext(ctx)
 	if e := c.Close(); err == nil {
 		err = e
 	}
@@ -105,7 +115,7 @@ func checkCopy(path string) error {
 
 // compress replaces the file with its compressed version, which it writes to tmp
 // and reads back before replacing anything.
-func compress(path, tmp string) error {
+func compress(ctx context.Context, path, tmp string) error {
 	in, err := os.Open(path)
 	if err != nil {
 		return err
@@ -117,7 +127,7 @@ func compress(path, tmp string) error {
 	}
 	err = writeNew(tmp, fi.Mode(), func(out *os.File) error {
 		z := gzip.NewWriter(out)
-		if _, err := io.Copy(z, in); err != nil {
+		if _, err := io.Copy(z, ctxReader{ctx, in}); err != nil {
 			return err
 		}
 		if err := z.Close(); err != nil {
@@ -126,7 +136,7 @@ func compress(path, tmp string) error {
 		if _, err := out.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
-		n, err := decompress(io.Discard, out) // it has its own checksum
+		n, err := decompress(io.Discard, ctxReader{ctx, out}) // it has its own checksum
 		if err == nil && n != fi.Size() {
 			err = fmt.Errorf("%w: the compressed copy has %d bytes instead of %d", ErrCorrupt, n, fi.Size())
 		}
@@ -141,6 +151,19 @@ func compress(path, tmp string) error {
 		return err
 	}
 	return nil
+}
+
+// ctxReader reads from r until ctx ends.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r ctxReader) Read(b []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(b)
 }
 
 // writeNew creates a file with what write puts in it, and leaves it on disk. If
@@ -207,13 +230,22 @@ func compressedFile(path string) bool {
 // nothing. The backup is not modified. A backup of the previous version of the
 // format is converted to the current one, as Upgrade does.
 func Restore(backup, path string) error {
-	if err := restore(backup, path); err != nil {
+	return RestoreContext(context.Background(), backup, path)
+}
+
+// RestoreContext is Restore, but it stops with ctx.Err() when ctx ends, and then
+// it leaves no file.
+func RestoreContext(ctx context.Context, backup, path string) error {
+	if err := restore(ctx, backup, path); err != nil {
 		return fmt.Errorf("goisam: restoring %s: %w", backup, err)
 	}
 	return nil
 }
 
-func restore(backup, path string) error {
+func restore(ctx context.Context, backup, path string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	in, err := os.Open(backup)
 	if err != nil {
 		return err
@@ -232,17 +264,17 @@ func restore(backup, path string) error {
 	// The backup can be read-only, but the database is to be written.
 	tmp := path + ".tmp"
 	if err := writeNew(tmp, fi.Mode()|0o600, func(out *os.File) error {
-		_, err := decompress(out, in)
+		_, err := decompress(out, ctxReader{ctx, in})
 		return err
 	}); err != nil {
 		return err
 	}
-	err = checkCopy(tmp)
+	err = checkCopy(ctx, tmp)
 	if pager.IsOld(err) {
 		// Upgrade makes its copy at tmp: this one has to move aside.
 		old := path + ".old.tmp"
 		if err = os.Rename(tmp, old); err == nil {
-			err = Upgrade(old, path) // it checks and publishes the new one
+			err = UpgradeContext(ctx, old, path) // it checks and publishes the new one
 			os.Remove(old)
 		}
 		if err != nil {
@@ -251,6 +283,9 @@ func restore(backup, path string) error {
 		}
 		pager.SyncDir(path)
 		return nil
+	}
+	if err == nil {
+		err = ctx.Err()
 	}
 	if err == nil {
 		err = pager.Publish(tmp, path) // something could have appeared at path meanwhile

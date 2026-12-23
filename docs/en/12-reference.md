@@ -25,13 +25,19 @@ structs `Client`, `Invoice` and `Line`, `shop` is a struct with all the tables, 
 | [`Tx.Context`](#txcontext) | The context of `UpdateContext` or `ViewContext`, or `context.Background()`. |
 | [`DB.Close`](#dbclose) | Closes the file. |
 | [`DB.Check`](#dbcheck) | Reads the whole file and checks it: checksums, structure and indexes. |
+| [`DB.CheckContext`](#dbcheckcontext) | `DB.Check` that stops when `ctx` ends. |
 | [`DB.Sync`](#dbsync) | With `SyncEvery`, waits until everything is on disk. |
 | [`DB.Stats`](#dbstats) | Internal counters: pages, free space, cache, version of the format... |
 | [`DB.CopyTo`](#dbcopyto) | Copies the database to a new compact file, while it is in use. |
+| [`DB.CopyToContext`](#dbcopytocontext) | `DB.CopyTo` that stops when `ctx` ends. |
 | [`DB.Backup`](#dbbackup) | Makes a compressed and checked backup in a folder. |
+| [`DB.BackupContext`](#dbbackupcontext) | `DB.Backup` that stops when `ctx` ends. |
 | [`BackupOptions`](#backupoptions) | Options of `Backup`: `Keep` is how many backups of the database to keep, counting the new one; the oldest are deleted (0 = none). |
 | [`Restore`](#restore) | Creates a database from a backup. |
+| [`RestoreContext`](#restorecontext) | `Restore` that stops when `ctx` ends. |
 | [`RestoreMemory`](#restorememory) | Opens a backup in memory, without writing any file. |
+| [`Upgrade`](#upgrade) | Converts a file of the previous version of the format into a new one. |
+| [`UpgradeContext`](#upgradecontext) | `Upgrade` that stops when `ctx` ends. |
 | [`DB.Dump`](#dbdump) | Writes the tables as JSON, one object per line, while the database is in use. |
 | [`Load`](#load) | Loads what `Dump` writes, into a new database or one that exists. |
 | [`DB.Load`](#dbload) | Loads what `Dump` writes into this database, while it is in use. |
@@ -321,6 +327,16 @@ if err := db.Check(); errors.Is(err, goisam.ErrCorrupt) {
 }
 ```
 
+### `DB.CheckContext`
+
+`func (db *DB) CheckContext(ctx context.Context) error`
+
+Like [`DB.Check`](#dbcheck), but it stops with `ctx.Err()` when `ctx` ends.
+
+```go
+err := db.CheckContext(ctx)
+```
+
 ### `DB.Sync`
 
 `func (db *DB) Sync() error`
@@ -357,6 +373,16 @@ Copies the database to a new compact file, while it is in use. It never overwrit
 err := db.CopyTo("compact.db")
 ```
 
+### `DB.CopyToContext`
+
+`func (db *DB) CopyToContext(ctx context.Context, path string) error`
+
+Like [`DB.CopyTo`](#dbcopyto), but it stops with `ctx.Err()` when `ctx` ends, and leaves no file.
+
+```go
+err := db.CopyToContext(ctx, "compact.db")
+```
+
 ### `DB.Backup`
 
 `func (db *DB) Backup(dir string, opts *BackupOptions) (string, error)`
@@ -369,6 +395,20 @@ if err != nil {
 	return err
 }
 fmt.Println(name) // backups/data-20261231-235959Z.db.gz
+```
+
+### `DB.BackupContext`
+
+`func (db *DB) BackupContext(ctx context.Context, dir string, opts *BackupOptions) (string, error)`
+
+Like [`DB.Backup`](#dbbackup), but it stops with `ctx.Err()` when `ctx` ends, leaves no file and deletes no old backup.
+
+```go
+name, err := db.BackupContext(ctx, "backups", nil)
+if err != nil {
+	return err
+}
+fmt.Println(name)
 ```
 
 ### `BackupOptions`
@@ -389,6 +429,16 @@ Creates a database from a backup. It checks it all and never overwrites anything
 
 ```go
 err := goisam.Restore("backups/data-20261231-235959Z.db.gz", "data.db")
+```
+
+### `RestoreContext`
+
+`func RestoreContext(ctx context.Context, backup, path string) error`
+
+Like [`Restore`](#restore), but it stops with `ctx.Err()` when `ctx` ends, and leaves no file.
+
+```go
+err := goisam.RestoreContext(ctx, "backups/data-20261231-235959Z.db.gz", "data.db")
 ```
 
 ### `RestoreMemory`
@@ -415,6 +465,16 @@ Converts a file of the previous version of the format, which `Open` refuses with
 if _, err := goisam.Open("data.db", nil); errors.Is(err, goisam.ErrVersion) {
 	err = goisam.Upgrade("data.db", "data-new.db")
 }
+```
+
+### `UpgradeContext`
+
+`func UpgradeContext(ctx context.Context, from, to string) error`
+
+Like [`Upgrade`](#upgrade), but it stops with `ctx.Err()` when `ctx` ends, and leaves no file.
+
+```go
+err := goisam.UpgradeContext(ctx, "data.db", "data-new.db")
 ```
 
 ### `DB.Dump`

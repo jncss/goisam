@@ -188,6 +188,8 @@ With a 2 GB file it takes between one and two minutes.
 - The folder must exist. It is not created because, if it were on a disk that is not mounted,
   the backups would end up somewhere else without warning.
 - The date in the name is in UTC.
+- With `db.BackupContext` it can be stopped, for example when the program is closing: then there is
+  no new backup, and none is deleted. With `goisam backup`, press Ctrl-C.
 - While it is being made, the folder needs room for the copy without compressing too.
 - If the backup fails, nothing of it is left and the old ones are not touched. If the error is
   `ErrCorrupt`, most likely it is the original that is damaged: do not delete any backup.

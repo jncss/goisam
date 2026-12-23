@@ -70,6 +70,32 @@ func BeginRead(p *pager.Pager, c *Cache) (*Tx, error) {
 	return &Tx{r: r, end: r.Close, cat: btree.View(r, r.Root()), tables: map[string]*Table{}, cache: c}, nil
 }
 
+// BeginReadContext is BeginRead, and once ctx ends no page can be read any more:
+// everything that is done with the transaction stops with ctx.Err().
+func BeginReadContext(ctx context.Context, p *pager.Pager, c *Cache) (*Tx, error) {
+	tx, err := BeginRead(p, c)
+	if err != nil || ctx.Done() == nil {
+		return tx, err
+	}
+	root := tx.cat.Root()
+	tx.r = ctxPages{tx.r, ctx}
+	tx.cat = btree.View(tx.r, root)
+	return tx, nil
+}
+
+// ctxPages reads pages until ctx ends.
+type ctxPages struct {
+	btree.Reader
+	ctx context.Context
+}
+
+func (r ctxPages) Read(id pager.PageID) ([]byte, error) {
+	if err := r.ctx.Err(); err != nil {
+		return nil, err
+	}
+	return r.Reader.Read(id)
+}
+
 // BeginWrite opens the write transaction; it waits for the previous one to
 // finish. The Cache is like that of BeginRead.
 func BeginWrite(p *pager.Pager, c *Cache) (*Tx, error) {

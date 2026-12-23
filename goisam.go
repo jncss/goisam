@@ -484,7 +484,13 @@ func (db *DB) ViewContext(ctx context.Context, f func(tx *Tx) error) error {
 // data and that no page is lost or shared. It reads all the data, but does not
 // block writes. Pages that are already in the cache are not read from disk
 // again.
-func (db *DB) Check() error {
+func (db *DB) Check() error { return db.CheckContext(context.Background()) }
+
+// CheckContext is Check, but it stops with ctx.Err() when ctx ends.
+func (db *DB) CheckContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// The counters are only useful if they are from the same moment as the
 	// snapshot. If there are too many writes to achieve that, they are not looked
 	// at.
@@ -494,7 +500,7 @@ func (db *DB) Check() error {
 	for range 10 {
 		before := db.p.Stats()
 		var err error
-		if tx, err = table.BeginRead(db.p, &db.defs); err != nil {
+		if tx, err = table.BeginReadContext(ctx, db.p, &db.defs); err != nil {
 			return err
 		}
 		st = db.p.Stats()
@@ -506,7 +512,7 @@ func (db *DB) Check() error {
 	}
 	if tx == nil {
 		var err error
-		if tx, err = table.BeginRead(db.p, &db.defs); err != nil {
+		if tx, err = table.BeginReadContext(ctx, db.p, &db.defs); err != nil {
 			return err
 		}
 	}

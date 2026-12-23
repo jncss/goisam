@@ -1,6 +1,7 @@
 package goisam
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -123,7 +124,7 @@ func TestCopyToDoesNotReplace(t *testing.T) {
 	db, _ := newDB(t)
 	must(t, insert(db, "Anna"))
 	dst := filepath.Join(t.TempDir(), "copy.db")
-	err := db.copyTo(dst, func(tmp string) error {
+	err := db.copyTo(context.Background(), dst, func(tmp string) error {
 		other, err := Open(dst, nil)
 		if err != nil {
 			return err

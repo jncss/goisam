@@ -189,6 +189,8 @@ en què es crida. Amb un fitxer de 2 GB triga entre un i dos minuts.
 - La carpeta ha d'existir. No la crea perquè, si fos en un disc que no està muntat, les
   còpies anirien a parar a un altre lloc sense avisar.
 - La data del nom és en UTC.
+- Amb `db.BackupContext` es pot aturar, per exemple quan el programa es tanca: llavors no hi ha
+  còpia nova, i no se n'esborra cap. Amb `goisam backup`, premeu Ctrl-C.
 - Mentre es fa, a la carpeta hi ha de cabre també la còpia sense comprimir.
 - Si la còpia falla, no en queda res i les antigues no es toquen. Si l'error és
   `ErrCorrupt`, segurament el que està malmès és l'original: no n'esborreu cap còpia.

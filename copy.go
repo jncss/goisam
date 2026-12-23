@@ -1,6 +1,7 @@
 package goisam
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -18,16 +19,23 @@ import (
 // it lasts it counts as a View. path must not exist (os.ErrExist). The data is
 // first written to path + ".tmp", and path only appears when the copy is
 // complete and on disk.
-func (db *DB) CopyTo(path string) error { return db.copyTo(path, nil) }
+func (db *DB) CopyTo(path string) error { return db.copyTo(context.Background(), path, nil) }
 
-// copyTo is CopyTo. If check is not nil, it is called with the finished
+// CopyToContext is CopyTo, but it stops with ctx.Err() when ctx ends, and then
+// it leaves no file.
+func (db *DB) CopyToContext(ctx context.Context, path string) error { return db.copyTo(ctx, path, nil) }
+
+// copyTo is CopyToContext. If check is not nil, it is called with the finished
 // temporary file, which it can replace, and the copy is only kept if it returns
 // no error.
-func (db *DB) copyTo(path string, check func(tmp string) error) (err error) {
+func (db *DB) copyTo(ctx context.Context, path string, check func(tmp string) error) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := absent(path); err != nil {
 		return err
 	}
-	tx, err := table.BeginRead(db.p, &db.defs)
+	tx, err := table.BeginReadContext(ctx, db.p, &db.defs)
 	if err != nil {
 		return err
 	}
@@ -54,6 +62,9 @@ func (db *DB) copyTo(path string, check func(tmp string) error) (err error) {
 	}
 	if err == nil && check != nil {
 		err = check(tmp)
+	}
+	if err == nil {
+		err = ctx.Err() // from here on it is quick, and it is finished
 	}
 	if err == nil {
 		err = os.Chmod(tmp, mode) // at the end: they can be read-only

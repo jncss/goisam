@@ -192,6 +192,8 @@ if errors.Is(err, context.Canceled) {
 - Dins de la funció, `tx.Context()` torna el context.
 - Amb `OpenAll`, hi ha `shop.UpdateContext` i `shop.ViewContext`.
 - Per a una consulta sola, hi ha [`WithContext`](04-queries.md#cancellar).
+- El que llegeix tot el fitxer també es pot aturar: `db.CheckContext`, `db.CopyToContext`,
+  `db.BackupContext`, `goisam.RestoreContext` i `goisam.UpgradeContext`. No queda cap fitxer a mitges.
 
 ## Goroutines
 

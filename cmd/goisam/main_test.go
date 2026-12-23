@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -58,7 +59,7 @@ func exec(args ...string) (int, string, string) { return execIn("", args...) }
 
 func execIn(in string, args ...string) (int, string, string) {
 	var out, errOut strings.Builder
-	code := run(args, strings.NewReader(in), &out, &errOut)
+	code := run(context.Background(), args, strings.NewReader(in), &out, &errOut)
 	return code, out.String(), errOut.String()
 }
 

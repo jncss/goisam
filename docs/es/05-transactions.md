@@ -192,6 +192,8 @@ if errors.Is(err, context.Canceled) {
 - Dentro de la función, `tx.Context()` devuelve el contexto.
 - Con `OpenAll`, están `shop.UpdateContext` y `shop.ViewContext`.
 - Para una consulta sola, está [`WithContext`](04-queries.md#cancelar).
+- Lo que lee todo el fichero también se puede detener: `db.CheckContext`, `db.CopyToContext`,
+  `db.BackupContext`, `goisam.RestoreContext` y `goisam.UpgradeContext`. No queda ningún fichero a medias.
 
 ## Goroutines
 

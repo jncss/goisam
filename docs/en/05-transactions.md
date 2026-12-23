@@ -192,6 +192,8 @@ if errors.Is(err, context.Canceled) {
 - Within the function, `tx.Context()` gives the context back.
 - With `OpenAll`, there are `shop.UpdateContext` and `shop.ViewContext`.
 - For a query on its own, there is [`WithContext`](04-queries.md#cancelling).
+- What reads the whole file can also be stopped: `db.CheckContext`, `db.CopyToContext`,
+  `db.BackupContext`, `goisam.RestoreContext` and `goisam.UpgradeContext`. No file is left halfway.
 
 ## Goroutines
 
