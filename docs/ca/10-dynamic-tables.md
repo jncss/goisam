@@ -140,6 +140,7 @@ la transacció. `tx.DropTable(nom)` l'esborra amb totes les dades,
 tret que una altra hi faci referència. Des de fora del programa, l'eina ho fa amb
 [`goisam drop`](07-file.md#leina-goisam).
 `tx.RenameTable(antic, nom)` li canvia el nom, i també els `ref` que hi apunten.
+Un nom pot tenir fins a `goisam.MaxName` bytes, 64.
 
 | Mètode de `Table` | |
 |---|---|

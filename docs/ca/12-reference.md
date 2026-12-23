@@ -129,6 +129,7 @@ estructures `Client`, `Invoice` i `Line`, `shop` és una estructura amb totes le
 | [`Tx.Tables`](#txtables) | Els noms de totes les taules, ordenats. |
 | [`Tx.DropTable`](#txdroptable) | Elimina una taula amb totes les dades. |
 | [`Tx.RenameTable`](#txrenametable) | Canvia el nom d'una taula sense tocar-ne les dades. |
+| [`MaxName`](#maxname) | La llargada màxima, en bytes, del nom d'una taula, d'un camp o d'un índex. |
 | [`Table.Insert`](#tableinsert) | Afegeix un registre. |
 | [`Table.InsertSerial`](#tableinsertserial) | Com `Insert`, i retorna el número que ha agafat el camp `Serial`. |
 | [`Table.Get`](#tableget) | El registre amb aquesta clau primària, o `ErrNotFound`. |
@@ -1265,6 +1266,19 @@ Canvia el nom d'una taula sense tocar-ne les dades. També canvien els `ref` de 
 err := db.Update(func(tx *goisam.Tx) error {
 	return tx.RenameTable("readings", "measures")
 })
+```
+
+### `MaxName`
+
+`const MaxName = 64`
+
+La llargada màxima, en bytes, del nom d'una taula, d'un camp o d'un índex: 64. Un de més llarg dona `ErrSchema`.
+
+```go
+name := "readings"
+if len(name) > goisam.MaxName {
+	return errors.New("the name is too long")
+}
 ```
 
 ### `Table.Insert`

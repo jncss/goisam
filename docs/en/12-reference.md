@@ -129,6 +129,7 @@ structs `Client`, `Invoice` and `Line`, `shop` is a struct with all the tables, 
 | [`Tx.Tables`](#txtables) | The names of all the tables, sorted. |
 | [`Tx.DropTable`](#txdroptable) | Drops a table with all its data. |
 | [`Tx.RenameTable`](#txrenametable) | Changes the name of a table without touching its data. |
+| [`MaxName`](#maxname) | The maximum length, in bytes, of the name of a table, a field or an index. |
 | [`Table.Insert`](#tableinsert) | Adds a record. |
 | [`Table.InsertSerial`](#tableinsertserial) | Like `Insert`, and returns the number that the `Serial` field has got. |
 | [`Table.Get`](#tableget) | The record with this primary key, or `ErrNotFound`. |
@@ -1265,6 +1266,19 @@ Changes the name of a table without touching its data. The `ref` of the tables t
 err := db.Update(func(tx *goisam.Tx) error {
 	return tx.RenameTable("readings", "measures")
 })
+```
+
+### `MaxName`
+
+`const MaxName = 64`
+
+The maximum length, in bytes, of the name of a table, a field or an index: 64. A longer one gives `ErrSchema`.
+
+```go
+name := "readings"
+if len(name) > goisam.MaxName {
+	return errors.New("the name is too long")
+}
 ```
 
 ### `Table.Insert`

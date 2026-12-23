@@ -139,6 +139,10 @@ func Fold(s string) string { return keyenc.Fold(s) }
 // DefaultBusyTimeout is the default value of Options.BusyTimeout.
 const DefaultBusyTimeout = 30 * time.Second
 
+// MaxName is the maximum length, in bytes, of the name of a table, a field or an
+// index. They must also be UTF-8, without the zero character.
+const MaxName = table.MaxName
+
 // Options configures Open. nil is the same as the default values.
 type Options struct {
 	// PageSize only applies when creating the file: a power of 2 between 512 and

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -285,4 +286,17 @@ func TestCorruptWithinTransaction(t *testing.T) {
 	if seen == 0 {
 		t.Fatal("no damage was seen within a transaction")
 	}
+}
+
+func TestMaxName(t *testing.T) {
+	db := emptyDB(t)
+	create := func(n int) error {
+		name := strings.Repeat("x", n)
+		return db.Update(func(tx *Tx) error {
+			_, err := tx.CreateTable(Def{Name: name, Fields: []Field{{Name: name, Kind: Int64}}, Key: []KeyField{{Name: name}}})
+			return err
+		})
+	}
+	must(t, create(MaxName))
+	wantErr(t, create(MaxName+1), ErrSchema)
 }

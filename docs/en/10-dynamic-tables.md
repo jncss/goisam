@@ -137,6 +137,7 @@ is still an `int64`, but the tool shows it as a date.
 the transaction. `tx.DropTable(name)` drops it with all its data, unless another one refers to it.
 From outside the program, the tool does it with [`goisam drop`](07-file.md#the-goisam-tool).
 `tx.RenameTable(old, name)` changes its name, and the `ref` that point to it.
+A name can have up to `goisam.MaxName` bytes, 64.
 
 | Method of `Table` | |
 |---|---|
