@@ -97,7 +97,7 @@ veure les dades, comprovar, exportar, importar, compactar, copiar, recuperar i c
 go install github.com/jncss/goisam/cmd/goisam@latest
 ```
 
-**Versió 0.16.** L'API és la prevista per a la 1.0, però fins llavors ella i el format del
+**Versió 0.17.** L'API és la prevista per a la 1.0, però fins llavors ella i el format del
 fitxer encara poden canviar, si en fer-la servir surt algun problema. Cada canvi s'explica a les
 [versions publicades](https://github.com/jncss/goisam/releases).
 
