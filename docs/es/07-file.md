@@ -382,6 +382,7 @@ escrituras**, o usa [`SyncEvery`](#syncevery) si puedes perder las últimas:
 | Operación | Registros por segundo |
 |---|---|
 | Insertar, 1 por commit | de 120 a 370 |
+| Lo mismo, desde 8 y desde 32 [goroutines a la vez](05-transactions.md#goroutines) | de 330 a 590, y de 1.700 a 1.900 |
 | Insertar, 1 por commit, con `SyncEvery` de 100 ms | 25.000 |
 | Insertar, 100 por commit | 30.000 |
 | Insertar, 200.000 en un commit | 440.000 |

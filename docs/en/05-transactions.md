@@ -215,6 +215,15 @@ for i := range 10 {
 wg.Wait()
 ```
 
+They write one after the other, but they **share the wait for the disk**: those that commit while the
+disk is busy all reach it together the next time. That is why a web server with many small writes goes
+much faster than one goroutine making them one by one. With a single one there is nothing to share.
+
+- `Update` still returns only when its data is on disk.
+- Whoever reads only sees what is already there. A write that comes after sees everything before it,
+  and does not end until that is on disk too.
+- With [`Shared`](07-file.md#several-processes) each `Update` waits on its own.
+
 ## Modifying while looping
 
 Outside a transaction it is allowed: the loop sees the data as it was at the start.

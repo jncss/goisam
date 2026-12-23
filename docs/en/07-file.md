@@ -379,6 +379,7 @@ else costs microseconds. Therefore, **group your writes**, or use
 | Operation | Records per second |
 |---|---|
 | Insert, 1 per commit | 120 to 370 |
+| The same, from 8 and from 32 [goroutines at once](05-transactions.md#goroutines) | 330 to 590, and 1,700 to 1,900 |
 | Insert, 1 per commit, with `SyncEvery` of 100 ms | 25,000 |
 | Insert, 100 per commit | 30,000 |
 | Insert, 200,000 in one commit | 440,000 |

@@ -347,8 +347,14 @@ func (tx *Tx) RenameTable(old, name string) error { return tx.tx.RenameTable(old
 // Options.SyncEvery says otherwise. If it returns an error, or panics, they are
 // all discarded.
 //
+// Several goroutines can call it at once. Each f runs when the one before has
+// ended, and sees its changes, but they share the wait for the disk: many small
+// Updates at once are much faster than one after the other. A View only sees what
+// is already on disk.
+//
 // If what fails is the disk right at the commit, it is not known whether the
-// changes were saved to it. From then on Update returns ErrFailed, and the file
+// changes were saved to it, nor those of the Updates that were waiting for the
+// disk with it, which return an error too. From then on Update returns ErrFailed, and the file
 // has to be closed and opened again: either all the changes or none will be
 // there. With SyncEvery, those of the last Updates before it can be missing too.
 func (db *DB) Update(f func(tx *Tx) error) error { return db.UpdateContext(context.Background(), f) }

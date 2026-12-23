@@ -47,12 +47,12 @@ una potència de 2 entre 512 i 65536. La pàgina `n` comença al byte `n × mida
 de l'[exemple del final](#un-fitxer-de-debò):
 
 ```text
-page      0       1       2       3       4       5       6
-       +-------+-------+-------+-------+-------+-------+-------+
-       | meta  | meta  | (old) | table | index |catalog| free  |
-       | tx 2  | tx 1  |       |clients| name  |       | list  |
-       +-------+-------+-------+-------+-------+-------+-------+
-offset 0       4096    8192    12288   16384   20480   24576   28672
+page      0       1       2       3       4       5       6       7       8
+       +-------+-------+-------+-------+-------+-------+-------+-------+-------+
+       | meta  | meta  | (old) | (old) | free  | table | index |catalog| (free)|
+       | tx 2  | tx 1  |       |       | list  |clients| name  |       |       |
+       +-------+-------+-------+-------+-------+-------+-------+-------+-------+
+offset 0       4096    8192    12288   16384   20480   24576   28672   32768   36864
 ```
 
 | Tipus de pàgina | Què hi ha |
@@ -108,8 +108,8 @@ l'altra pàgina meta encara porta a l'estat anterior, que és intacte; si se'n v
 comprovació no quadra i es fa servir l'altra. Per això no hi ha cap registre d'operacions, ni cap
 recuperació en obrir el fitxer.
 
-Amb [`SyncEvery`](07-file.md#syncevery) aquests dos passos es fan un sol cop per a totes les
-transaccions des de la vegada anterior. Mentrestant el fitxer en té les pàgines, però cap pàgina meta
+Si diverses goroutines fan el commit alhora, aquests dos passos es fan un sol cop per a totes, i amb
+[`SyncEvery`](07-file.md#syncevery), un sol cop per a totes les transaccions des de la vegada anterior. Mentrestant el fitxer en té les pàgines, però cap pàgina meta
 no hi porta, i per això hi poden faltar números de transacció. El format és el mateix.
 
 ### Llegir mentre algú escriu
@@ -216,8 +216,8 @@ JSON. La de l'exemple, amb salts de línia perquè es llegeixi bé, és:
     {"Name": "city", "Kind": 4, "Nullable": true, "Added": 1}
   ],
   "Key": [{"Field": 0}],
-  "Root": 3,
-  "Indexes": [{"Name": "name", "Parts": [{"Field": 1, "Text": true}], "Root": 4}],
+  "Root": 5,
+  "Indexes": [{"Name": "name", "Parts": [{"Field": 1, "Text": true}], "Root": 6}],
   "Serial": 2
 }
 ```
@@ -346,9 +346,9 @@ func run() error {
 		return page[at : at+4+key+value]
 	}
 	fmt.Printf("meta\n%s", hex.Dump(page(0)[:144]))
-	fmt.Printf("table, header and slots\n%s", hex.Dump(page(3)[:20]))
-	fmt.Printf("table, record 2\n%s", hex.Dump(cell(page(3), 1)))
-	fmt.Printf("index, first entry\n%s", hex.Dump(cell(page(4), 0)))
+	fmt.Printf("table, header and slots\n%s", hex.Dump(page(5)[:20]))
+	fmt.Printf("table, record 2\n%s", hex.Dump(cell(page(5), 1)))
+	fmt.Printf("index, first entry\n%s", hex.Dump(cell(page(6), 0)))
 	return nil
 }
 ```
@@ -356,16 +356,16 @@ func run() error {
 ```text
 meta
 00000000  47 4f 49 53 41 4d 00 01  04 00 00 00 00 10 00 00  |GOISAM..........|
-00000010  02 00 00 00 00 00 00 00  05 00 00 00 00 00 00 00  |................|
-00000020  06 00 00 00 00 00 00 00  07 00 00 00 00 00 00 00  |................|
-00000030  00 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  |................|
-00000040  01 00 00 00 00 00 00 00  f6 3e 0b 8a 00 00 00 00  |.........>......|
+00000010  02 00 00 00 00 00 00 00  07 00 00 00 00 00 00 00  |................|
+00000020  04 00 00 00 00 00 00 00  09 00 00 00 00 00 00 00  |................|
+00000030  02 00 00 00 00 00 00 00  01 00 00 00 00 00 00 00  |................|
+00000040  01 00 00 00 00 00 00 00  a7 b9 4a 18 00 00 00 00  |..........J.....|
 00000050  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
 00000060  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
 00000070  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
 00000080  00 00 00 00 00 00 00 00  00 00 00 00 67 eb c8 03  |............g...|
 table, header and slots
-00000000  d8 08 7f 90 01 00 02 00  ac 0f 00 00 4c 00 00 00  |............L...|
+00000000  7b 98 cd 14 01 00 02 00  ac 0f 00 00 4c 00 00 00  |{...........L...|
 00000010  cf 0f ac 0f                                       |....|
 table, record 2
 00000000  08 00 17 00 80 00 00 00  00 00 00 02 01 00 04 02  |................|
@@ -377,11 +377,11 @@ index, first entry
 ```
 
 A la **pàgina meta** es poden llegir la marca, la versió 4, pàgines de 4096 bytes (`00 10 00 00`), la
-transacció 2, l'arrel del catàleg a la pàgina 5, la llista de lliures a la 6, i 7 pàgines en total.
+transacció 2, l'arrel del catàleg a la pàgina 7, la llista de lliures a la 4, i 9 pàgines en total.
 Han calgut dues transaccions: crear la taula i inserir. Després de la primera comprovació, les
 funcions són totes zero, i els últims 4 bytes en són la comprovació.
 
-La **pàgina 3** és una fulla (`01`) amb dues cel·les, que comencen a `0fac`. Les posicions diuen que la
+La **pàgina 5** és una fulla (`01`) amb dues cel·les, que comencen a `0fac`. Les posicions diuen que la
 primera, l'Àngels, és a `0fcf`, i la segona, en Biel, a `0fac`.
 
 La cel·la del **registre 2** té una clau de 8 bytes i un valor de 23. Són:

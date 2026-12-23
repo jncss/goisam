@@ -478,11 +478,12 @@ type Pager struct {
 	cache    *cache
 	txPages  int      // maximum of WriteTx.dirty before Spill; <0 = no limit
 	shared   *shared  // nil if the file belongs to this process only
-	relaxed  *relaxed // nil if each commit waits for the disk
+	relaxed  *relaxed // nil if each commit goes to the disk on its own: see relaxed.go
 
-	mu      sync.Mutex // protects meta, counts, readers, closed, failed, durable
+	mu      sync.Mutex // protects meta, counts, synced, readers, closed, failed, durable
 	meta    Meta
 	counts  counts
+	synced  Meta           // with group commit, the last durable one, with its counts: see visible
 	readers map[uint64]int // txid -> number of readers
 	closed  bool
 	failed  error
@@ -676,7 +677,11 @@ func Open(path string, opts *Options) (*Pager, error) {
 	if err := p.start(); err != nil {
 		return fail(err)
 	}
-	p.relaxed = newRelaxed(o, p)
+	if p.relaxed = newRelaxed(o, p); p.relaxed != nil {
+		p.counts = p.count() // relaxed has the chain
+	}
+	p.synced = m
+	p.synced.counts = p.counts
 	return p, nil
 }
 
@@ -758,6 +763,9 @@ func (p *Pager) Close() error {
 	}
 	defer p.unlockWriter()
 	unsynced := p.Sync()
+	if p.relaxed != nil && p.relaxed.group {
+		unsynced = nil // each Commit tells its own
+	}
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -804,6 +812,14 @@ func (p *Pager) count() counts {
 	return c
 }
 
+// visible returns the state that a new reader sees. p.mu must be held.
+func (p *Pager) visible() (Meta, counts) {
+	if p.relaxed != nil && p.relaxed.group {
+		return p.synced, p.synced.counts
+	}
+	return p.meta, p.counts
+}
+
 // Stats waits for nobody: the counters are those at the end of the last write
 // transaction, and they always correspond to TxID.
 func (p *Pager) Stats() Stats {
@@ -811,7 +827,7 @@ func (p *Pager) Stats() Stats {
 	if !p.closed {
 		p.refresh() // if it fails, the last known state is given
 	}
-	m, c := p.meta, p.counts
+	m, c := p.visible()
 	p.mu.Unlock()
 	return Stats{
 		Format:        int(m.format),
@@ -942,7 +958,7 @@ func (p *Pager) BeginRead() (*ReadTx, error) {
 	if err := p.enterReader(); err != nil {
 		return nil, err
 	}
-	m := p.meta
+	m, _ := p.visible()
 	p.readers[m.TxID]++
 	return &ReadTx{p: p, meta: m}, nil
 }
@@ -1213,6 +1229,7 @@ func (t *WriteTx) Rollback() error {
 	}
 	t.restore()
 	t.finish()
+	t.p.settle(t.meta.TxID) // see relaxed.go; an error stays in p.failed
 	return nil
 }
 
@@ -1285,28 +1302,47 @@ func (p *Pager) writeFreelist(fl []PageID, pages []flPage, txid uint64) error {
 // from writing the meta page: then it is not known whether it was committed,
 // and the Pager is unusable (ErrFailed) until it is closed and reopened.
 //
-// With Options.SyncEvery it leaves both fsyncs and the meta page for later.
+// Those that are committed at the same time from several goroutines share both
+// fsyncs. With Options.SyncEvery they are left for later. See relaxed.go.
 func (t *WriteTx) Commit() error {
+	txid, err := t.enter()
+	if err == ErrTxDone {
+		return err
+	}
+	// Also if it has failed or had nothing to do: it may have seen changes that are
+	// not on disk yet.
+	if e := t.p.settle(txid); err == nil {
+		err = e
+	}
+	if r := t.p.relaxed; err == nil && r != nil && !r.group && r.full() {
+		err = t.p.Sync()
+	}
+	return err
+}
+
+// enter does the part of Commit that needs the write turn, and lets it go. It
+// returns the transaction that has to be durable for Commit to end.
+func (t *WriteTx) enter() (txid uint64, err error) {
 	if t.done {
-		return ErrTxDone
+		return 0, ErrTxDone
 	}
 	if len(t.dirty) == 0 && len(t.spilled) == 0 && len(t.freed) == 0 && t.spillErr == nil && t.root == t.meta.Root {
 		t.restore() // nothing to commit
 		t.finish()
-		return nil
+		return t.meta.TxID, nil
 	}
-	err := t.spillErr
+	err = t.spillErr
 	if err == nil {
 		err = t.commit()
 	}
-	if err != nil {
+	txid = t.meta.TxID
+	if err == nil {
+		txid++
+	} else {
 		t.restore()
 	}
 	t.finish()
-	if r := t.p.relaxed; err == nil && r != nil && r.full() {
-		err = t.p.Sync()
-	}
-	return err
+	return txid, err
 }
 
 func (t *WriteTx) commit() error {
@@ -1334,7 +1370,11 @@ func (t *WriteTx) commit() error {
 		freed, held = r.split(freed)
 	}
 	if len(freed) > 0 {
-		newPending[txid] = spansOf(freed)
+		k := txid
+		if r != nil && r.group {
+			k = reusable // no reader can see them: see relaxed.go
+		}
+		newPending[k] = spansOf(freed)
 	}
 	// The old chain is only needed by the previous meta, in case this commit is
 	// left halfway: no reader reads it, and the next transaction can already reuse
@@ -1384,6 +1424,11 @@ func (t *WriteTx) commit() error {
 		return err
 	}
 	if err := p.writeFreelist(fl, pages, txid); err != nil {
+		return err
+	}
+	// Empty: if the disk is full, it has to be known now that this commit can still
+	// be discarded, and not in the flush.
+	if err := p.writeFreelist(reserve, nil, txid); err != nil {
 		return err
 	}
 	if r == nil {

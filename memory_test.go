@@ -185,7 +185,11 @@ func TestRestoreMemory(t *testing.T) {
 			_, err := RestoreMemory(damaged, nil)
 			wantErr(t, err, ErrCorrupt)
 		}
-		for _, at := range []int{len(good) / 3, len(good) * 2 / 3, len(good) - 6} {
+		last := len(good) - 6
+		if from == plain {
+			last -= 512 // the last page is free: nothing is damaged there
+		}
+		for _, at := range []int{len(good) / 3, len(good) * 2 / 3, last} {
 			bad := bytes.Clone(good)
 			bad[at] ^= 0x55
 			must(t, os.WriteFile(damaged, bad, 0o600))

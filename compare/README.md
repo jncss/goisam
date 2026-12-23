@@ -19,19 +19,20 @@ reading them all, and operations in the rest. Except the size, more is better. W
 
 | Operation | goisam | bbolt | SQLite (C) | SQLite (Go) |
 |---|---:|---:|---:|---:|
-| Insert, 1 per commit | 150 | 140 | 420 | 300 |
-| Insert, 100 per commit | 12,000 | 12,000 | 22,000 | 30,000 |
-| Insert, 1 per commit, 8 goroutines | 130 | 130 | 200 | 240 |
-| Insert, 10,000 per commit | 250,000 | 230,000 | 300,000 | 270,000 |
-| Get by key, at random | 620,000 | 1,300,000 | 230,000 | 200,000 |
-| The same, 8 goroutines | 2,000,000 | 1,800,000 | 990,000 | 650,000 |
-| The 10 of a client, with the index | 110,000 | 260,000 | 52,000 | 88,000 |
-| Read all the records | 4,900,000 | 35,000,000 | 2,300,000 | 3,900,000 |
-| Modify one, with its commit | 120 | 120 | 290 | 400 |
+| Insert, 1 per commit | 130 | 140 | 250 | 240 |
+| Insert, 100 per commit | 11,000 | 11,000 | 19,000 | 20,000 |
+| Insert, 1 per commit, 8 goroutines | 470 | 130 | 190 | 200 |
+| Insert, 10,000 per commit | 240,000 | 200,000 | 260,000 | 220,000 |
+| Get by key, at random | 590,000 | 1,200,000 | 220,000 | 190,000 |
+| The same, 8 goroutines | 1,600,000 | 1,700,000 | 870,000 | 590,000 |
+| The 10 of a client, with the index | 96,000 | 240,000 | 50,000 | 85,000 |
+| Read all the records | 4,600,000 | 32,000,000 | 2,300,000 | 3,900,000 |
+| Modify one, with its commit | 130 | 120 | 240 | 240 |
 | Size of the file | 33 MB | 71 MB | 20 MB | 20 MB |
 
-With 8 goroutines inserting at once, none goes faster than with one: each commit still waits for the
-disk on its own, one after the other.
+With 8 goroutines inserting at once, goisam makes several commits reach the disk together, and goes
+more than three times faster than with one. In the others each commit waits for the disk on its own, one
+after the other. With 32 goroutines goisam gets to between 1,700 and 1,900 per second.
 
 With 2 million, in a single round, before the test with 8 writers existed:
 

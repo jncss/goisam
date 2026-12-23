@@ -295,7 +295,11 @@ func (p *Pager) enterWriter(ctx context.Context) (oldest uint64, err error) {
 	if p.shared == nil {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		return p.minReader(), nil
+		// One that begins from now on sees at least this. It matters with group commit:
+		// if it begins right now, and a flush ends before release looks, release hands
+		// over pages that it still sees.
+		m, _ := p.visible()
+		return min(p.minReader(), m.TxID), nil
 	}
 	if err := p.shared.lockWrite(ctx, p.busy); err != nil {
 		return 0, err

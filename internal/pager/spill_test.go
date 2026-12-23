@@ -72,7 +72,7 @@ func TestSpill(t *testing.T) {
 	}
 	check(tx.SetRoot(a))
 	check(tx.Commit())
-	if st := p.Stats(); st.FreePages+st.PendingPages != 0 || st.NumPages != 5 {
+	if st := p.Stats(); MetaPages+3+st.FreePages+st.PendingPages+st.FreelistPages != int(st.NumPages) || st.NumPages > 7 {
 		t.Fatalf("lost pages: %+v", st)
 	}
 	p.cache.clear()
@@ -93,7 +93,7 @@ func TestSpillOnly(t *testing.T) {
 	if err := errors.Join(tx.Spill(), tx.Commit()); err != nil {
 		t.Fatal(err)
 	}
-	if st := p.Stats(); st.NumPages != 4 || st.TxID != 1 {
+	if st := p.Stats(); st.NumPages < 4 || st.NumPages > 6 || st.TxID != 1 {
 		t.Fatalf("%+v", st)
 	}
 }

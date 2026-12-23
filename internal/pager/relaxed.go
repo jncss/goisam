@@ -9,13 +9,26 @@ import (
 	"time"
 )
 
-// Relaxed durability (Options.SyncEvery).
+// Commits apart from the disk: group commit, and relaxed durability
+// (Options.SyncEvery).
 //
-// Commit does not wait for the disk: it writes its pages, without fsync, and
-// only changes the meta in memory. Later, a flush makes durable everything that
-// has been committed until then, with the same two steps as a normal commit:
-// fsync of the pages, then the meta page and another fsync. If the process dies
-// or the power goes out, the file is as in the last flush.
+// A commit writes its pages, without fsync, only changes the meta in memory, and
+// lets the next writer in. Later, a flush makes durable everything that has been
+// committed until then, with two steps: fsync of the pages, then the meta page
+// and another fsync. If the process dies or the power goes out, the file is as in
+// the last flush.
+//
+// With group commit, which is the normal way, Commit then waits for its flush.
+// The first one that arrives makes it, and those that commit meanwhile are all in
+// the next one (settle): the slower the disk, the larger the groups. Nobody sees
+// what is not on disk yet, except the writers, which build on top of it: readers
+// begin from the last durable meta (Pager.synced), and a writer does not end,
+// not even with a Rollback, until what it has seen is durable. With SyncEvery,
+// Commit does not wait, everybody sees its changes, and a timer makes the flush.
+//
+// With Shared, a commit does both things on its own, with the write turn: another
+// process starts from the meta in the file. With NoSync there is nothing to wait
+// for, so it is done that way too.
 //
 // For that, the pages of the last durable meta, D, must stay as they are until
 // the next one is on disk, and those of the one that is being flushed, S, too.
@@ -23,7 +36,8 @@ import (
 //
 //   - fresh: written after S was taken. Neither D nor S have it, so it only waits
 //     for the readers, in Pager.pending, as always. As most commits rewrite the
-//     same few pages, this keeps the file from growing between flushes.
+//     same few pages, this keeps the file from growing between flushes. With
+//     group commit no reader can have it either, and the next writer reuses it.
 //   - held: it waits first for a durable meta >= T, and then for the readers.
 //
 // The free list is only needed in the file to open it again, so the commits do
@@ -36,8 +50,9 @@ import (
 // txids reach the disk. If S has the parity of D it would be written over it, so
 // a flush first gives S the next txid, as if there had been an empty commit.
 type relaxed struct {
-	every time.Duration
-	limit int // fresh pages with which Commit waits for a flush
+	group bool          // Commit waits for the flush
+	every time.Duration // otherwise, when it is made
+	limit int           // fresh pages with which Commit waits for a flush
 
 	flushing sync.Mutex // held during a flush; it is taken before commit
 
@@ -77,10 +92,11 @@ var errRelaxedShared = errors.New("goisam: SyncEvery cannot be used with Shared"
 const maxUnsynced = 64 << 20
 
 func newRelaxed(o Options, p *Pager) *relaxed {
-	if o.SyncEvery <= 0 || o.NoSync || o.ReadOnly {
+	if o.Shared || o.NoSync || o.ReadOnly {
 		return nil
 	}
 	return &relaxed{
+		group: o.SyncEvery <= 0,
 		every: o.SyncEvery,
 		limit: maxUnsynced / p.pageSize,
 		fresh: map[PageID]struct{}{},
@@ -153,7 +169,7 @@ func (r *relaxed) committed(p *Pager, t *WriteTx, b freeState, held, reserve []P
 	for id := range t.spilled {
 		r.fresh[id] = struct{}{}
 	}
-	if r.timer == nil {
+	if r.timer == nil && !r.group {
 		r.timer = time.AfterFunc(r.every, func() { p.Sync() }) // an error stays in p.failed
 	}
 }
@@ -187,14 +203,32 @@ func (p *Pager) durableTxID() uint64 {
 }
 
 // Sync waits until everything committed so far is on disk. Without
-// Options.SyncEvery it already is. It does not wait for the current writer.
+// Options.SyncEvery, what Commit has returned already is. It does not wait for the current writer.
 func (p *Pager) Sync() error {
-	r := p.relaxed
-	if r == nil {
+	if p.relaxed == nil {
 		return nil
 	}
+	return p.flush(unknownTxID)
+}
+
+// settle waits, with group commit, until txid is durable. Whoever finds nobody
+// flushing does it for all those that have committed until then.
+func (p *Pager) settle(txid uint64) error {
+	if r := p.relaxed; r == nil || !r.group || p.durableTxID() >= txid {
+		return nil // also if it is not known: then nobody has written yet
+	}
+	return p.flush(txid)
+}
+
+// flush makes durable the last commit, unless txid has become durable while it
+// waited for the flush before.
+func (p *Pager) flush(txid uint64) error {
+	r := p.relaxed
 	r.flushing.Lock()
 	defer r.flushing.Unlock()
+	if d := p.durableTxID(); d != unknownTxID && d >= txid {
+		return nil // also if a later flush has failed
+	}
 
 	s, err := r.snapshot(p)
 	if err != nil || s == nil {
@@ -206,6 +240,7 @@ func (p *Pager) Sync() error {
 	}
 	p.mu.Lock()
 	p.durable = s.meta.TxID
+	p.synced = s.meta
 	p.mu.Unlock()
 	r.commit.Lock()
 	r.reserve = append(r.reserve, r.chain...) // nobody else reads the previous one

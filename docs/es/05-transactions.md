@@ -215,6 +215,16 @@ for i := range 10 {
 wg.Wait()
 ```
 
+Escriben una detrás de otra, pero **comparten la espera del disco**: las que hacen el commit mientras el
+disco está ocupado llegan a él todas juntas la vez siguiente. Por eso un servidor web con muchas
+escrituras pequeñas va mucho más deprisa que una goroutine que las haga de una en una. Con una sola no
+hay nada que compartir.
+
+- `Update` sigue volviendo solo cuando sus datos están en el disco.
+- Quien lee solo ve lo que ya está allí. Una escritura que viene después ve todo lo anterior, y no
+  acaba hasta que eso también está en el disco.
+- Con [`Shared`](07-file.md#varios-procesos), cada `Update` espera por su cuenta.
+
 ## Modificar mientras se recorre
 
 Fuera de una transacción se puede hacer: el bucle ve los datos tal como eran al empezar.

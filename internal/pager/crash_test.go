@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -380,6 +381,13 @@ var found = map[bool][]int64{
 	false: {116668},
 }
 
+// firstSeed is where the simulators begin: with GOISAM_SEED, several processes
+// can each try different cases.
+func firstSeed() int64 {
+	n, _ := strconv.ParseInt(os.Getenv("GOISAM_SEED"), 10, 64)
+	return n
+}
+
 func TestPowerLoss(t *testing.T) {
 	for _, shared := range []bool{false, true} {
 		if shared && sharedSupported() != nil {
@@ -396,7 +404,7 @@ func TestPowerLoss(t *testing.T) {
 			}
 			limit, _ := time.ParseDuration(os.Getenv("GOISAM_STRESS"))
 			start := time.Now()
-			for seed := int64(0); seed < seeds && (limit == 0 || time.Since(start) < limit) && !t.Failed(); seed++ {
+			for seed := firstSeed(); seed < firstSeed()+seeds && (limit == 0 || time.Since(start) < limit) && !t.Failed(); seed++ {
 				t.Run(fmt.Sprint(seed), func(t *testing.T) { cuts += runPowerLoss(t, seed, shared) })
 			}
 			t.Logf("%d power cuts", cuts)

@@ -382,6 +382,7 @@ escriptures**, o feu servir [`SyncEvery`](#syncevery) si podeu perdre les últim
 | Operació | Registres per segon |
 |---|---|
 | Inserir, 1 per commit | de 120 a 370 |
+| El mateix, des de 8 i des de 32 [goroutines alhora](05-transactions.md#goroutines) | de 330 a 590, i de 1.700 a 1.900 |
 | Inserir, 1 per commit, amb `SyncEvery` de 100 ms | 25.000 |
 | Inserir, 100 per commit | 30.000 |
 | Inserir, 200.000 en un commit | 440.000 |

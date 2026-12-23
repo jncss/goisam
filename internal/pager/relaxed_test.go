@@ -60,6 +60,18 @@ type relaxedSim struct {
 	tx      *WriteTx // the one that is half done
 	readers []relaxedReader
 	lost    int // commits undone by a cut
+	groups  int // flushes of more than one commit
+}
+
+func (s *relaxedSim) group() bool { return s.opts.SyncEvery == 0 }
+
+// seen notes that somebody has been able to look at txid: with group commit, no
+// cut can undo it any more. If nobody has written since the file was opened, it
+// is not known whether it is on disk.
+func (s *relaxedSim) seen(txid uint64) {
+	if s.group() && s.p.durable != unknownTxID {
+		s.acked = max(s.acked, txid)
+	}
 }
 
 type relaxedReader struct {
@@ -142,7 +154,7 @@ func (s *relaxedSim) broken() {
 	if _, err := s.p.BeginWrite(); !errors.Is(err, ErrFailed) {
 		s.t.Fatal(err)
 	}
-	if err := s.p.Close(); !errors.Is(err, ErrFailed) {
+	if err := s.p.Close(); !s.group() && !errors.Is(err, ErrFailed) || s.group() && err != nil {
 		s.t.Fatalf("Close does not tell that there are commits that have been lost: %v", err)
 	}
 	s.readers = nil
@@ -152,6 +164,9 @@ func (s *relaxedSim) broken() {
 // sync is a flush, with commits meanwhile.
 func (s *relaxedSim) sync() {
 	m := s.p.meta.TxID
+	if s.p.durable != unknownTxID && m > s.p.durable+1 {
+		s.groups++
+	}
 	if s.p.durable != unknownTxID && s.p.durable != m && s.p.durable%2 == m%2 {
 		s.history[m+1] = s.history[m] // the flush changes its number
 		m++
@@ -173,7 +188,18 @@ func (s *relaxedSim) sync() {
 	case 1:
 		s.d.failIn = s.rng.Intn(4)
 	}
-	err := s.p.Sync()
+	var err error
+	if want := m; s.group() { // whoever made this commit is waiting for it
+		if s.p.durable != unknownTxID && s.rng.Intn(4) == 0 {
+			want = s.p.durable + uint64(s.rng.Intn(int(m-s.p.durable)+1))
+			if want == s.p.durable {
+				m = want // there is nothing to wait for
+			}
+		}
+		err = s.p.settle(want)
+	} else {
+		err = s.p.Sync()
+	}
 	dead := s.d.killIn == 0
 	s.d.killIn, s.d.failIn, s.d.during = -1, -1, nil
 	switch {
@@ -238,20 +264,25 @@ func (s *relaxedSim) commit(halfway func()) bool {
 		}
 	}
 	if s.rng.Intn(8) == 0 {
-		if err := tx.Rollback(); err != nil {
-			s.t.Fatal(err)
-		}
+		tx.restore() // as Rollback, without waiting
+		tx.finish()
 		return s.d.killIn != 0
 	}
 	before := p.meta.TxID
-	if err := tx.Commit(); err != nil {
+	// With group commit, whoever has made it waits for its flush, which is s.sync.
+	if s.group() {
+		_, err = tx.enter()
+	} else {
+		err = tx.Commit()
+	}
+	if err != nil {
 		return s.d.killIn != 0 && p.failed == nil // discarded
 	}
 	if p.meta.TxID != before+1 {
 		s.t.Fatalf("after %d comes %d", before, p.meta.TxID)
 	}
 	s.history[p.meta.TxID] = next
-	st := p.Stats()
+	next, st := s.history[p.visibleTxID()], p.Stats()
 	if n := MetaPages + len(next) + st.FreePages + st.PendingPages + st.FreelistPages; uint64(n) != st.NumPages {
 		s.t.Fatalf("after committing %d: lost pages: %d of %+v", p.meta.TxID, n, st)
 	}
@@ -265,7 +296,15 @@ func (s *relaxedSim) read() {
 		if err != nil {
 			s.t.Fatal(err)
 		}
-		s.readers = append(s.readers, relaxedReader{r, s.history[r.TxID()]})
+		want, ok := s.history[r.TxID()]
+		if !ok {
+			s.t.Fatalf("a reader sees transaction %d", r.TxID())
+		}
+		if s.group() && s.p.durable != unknownTxID && r.TxID() != s.p.durable {
+			s.t.Fatalf("a reader sees %d, and what is on disk is %d", r.TxID(), s.p.durable)
+		}
+		s.seen(r.TxID())
+		s.readers = append(s.readers, relaxedReader{r, want})
 	}
 	for _, x := range s.readers {
 		for id, v := range x.want {
@@ -285,11 +324,18 @@ func (s *relaxedSim) read() {
 	}
 }
 
-func runRelaxed(t *testing.T, seed int64) (cuts, lost int) {
+func (p *Pager) visibleTxID() uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	m, _ := p.visible()
+	return m.TxID
+}
+
+func runRelaxed(t *testing.T, seed int64, every time.Duration) (cuts, lost, groups int) {
 	rng := rand.New(rand.NewSource(seed))
 	s := &relaxedSim{crashSim: crashSim{
 		t: t, rng: rng, dir: t.TempDir(),
-		opts:    Options{SyncEvery: time.Hour, CachePages: []int{0, 3, -1}[seed%3], TxPages: 1, BusyTimeout: 5 * time.Second},
+		opts:    Options{SyncEvery: every, CachePages: []int{0, 3, -1}[seed%3], TxPages: 1, BusyTimeout: 5 * time.Second},
 		history: map[uint64]pages{0: {}},
 	}}
 	s.path = s.newPath()
@@ -338,24 +384,30 @@ func runRelaxed(t *testing.T, seed int64) (cuts, lost int) {
 			s.commit(nil)
 		}
 	}
-	return s.cuts, s.lost
+	return s.cuts, s.lost, s.groups
 }
 
-func TestPowerLossRelaxed(t *testing.T) {
-	seeds, cuts, lost := int64(60), 0, 0
+func TestPowerLossRelaxed(t *testing.T) { testRelaxed(t, time.Hour) }
+
+// TestPowerLossGroup is the same with group commit, where only what somebody
+// still waits for can be lost: commits that have not returned.
+func TestPowerLossGroup(t *testing.T) { testRelaxed(t, 0) }
+
+func testRelaxed(t *testing.T, every time.Duration) {
+	seeds, cuts, lost, groups := int64(60), 0, 0, 0
 	limit, _ := time.ParseDuration(os.Getenv("GOISAM_STRESS"))
 	if limit > 0 {
 		seeds = 1 << 40
 	}
 	start := time.Now()
-	for seed := int64(0); seed < seeds && (limit == 0 || time.Since(start) < limit) && !t.Failed(); seed++ {
+	for seed := firstSeed(); seed < firstSeed()+seeds && (limit == 0 || time.Since(start) < limit) && !t.Failed(); seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
-			c, l := runRelaxed(t, seed)
-			cuts, lost = cuts+c, lost+l
+			c, l, g := runRelaxed(t, seed, every)
+			cuts, lost, groups = cuts+c, lost+l, groups+g
 		})
 	}
-	t.Logf("%d power cuts, %d commits lost", cuts, lost)
-	if lost == 0 {
+	t.Logf("%d power cuts, %d commits lost, %d groups", cuts, lost, groups)
+	if lost == 0 || groups == 0 {
 		t.Error("it has never lost anything: the simulation proves nothing")
 	}
 }
