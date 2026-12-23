@@ -141,6 +141,7 @@ estructures `Client`, `Invoice` i `Line`, `shop` és una estructura amb totes le
 | [`Table.RenameIndex`](#tablerenameindex) | Canvia el nom d'un índex, sense refer-lo. |
 | [`Table.AddRef`](#tableaddref) | Fa que un camp hagi de tenir la clau primària d'un registre de `target`. |
 | [`Table.DropRef`](#tabledropref) | Treu la referència d'un camp. |
+| [`Table.SetTime`](#tablesettime) | Diu si un camp `Int64` és una data. |
 | [`Table.LastSerial`](#tablelastserial) | L'últim número del camp `Serial`, o 0. |
 | [`Table.AdvanceSerial`](#tableadvanceserial) | Fa que la numeració continuï després de `n`. |
 | [`Table.Cursor`](#tablecursor) | Un cursor sobre un índex (`""` = clau primària), sense posició. |
@@ -1500,6 +1501,23 @@ err := db.Update(func(tx *goisam.Tx) error {
 		return err
 	}
 	return t.DropRef("sensor")
+})
+```
+
+### `Table.SetTime`
+
+`func (t *Table) SetTime(field string, isTime bool) error`
+
+Diu si un camp `Int64` és una data, en microsegons des del 1970. Els valors no canvien: és per a qui els
+mostra. `Store` ho fa sol amb els camps `time.Time`.
+
+```go
+err := db.Update(func(tx *goisam.Tx) error {
+	t, err := tx.Table("events")
+	if err != nil {
+		return err
+	}
+	return t.SetTime("at", true)
 })
 ```
 

@@ -141,6 +141,7 @@ structs `Client`, `Invoice` and `Line`, `shop` is a struct with all the tables, 
 | [`Table.RenameIndex`](#tablerenameindex) | Changes the name of an index, without rebuilding it. |
 | [`Table.AddRef`](#tableaddref) | Makes a field have to hold the primary key of a record of `target`. |
 | [`Table.DropRef`](#tabledropref) | Removes the reference of a field. |
+| [`Table.SetTime`](#tablesettime) | Tells whether an `Int64` field is a date. |
 | [`Table.LastSerial`](#tablelastserial) | The last number of the `Serial` field, or 0. |
 | [`Table.AdvanceSerial`](#tableadvanceserial) | Makes the numbering go on after `n`. |
 | [`Table.Cursor`](#tablecursor) | A cursor on an index (`""` = primary key), without a position. |
@@ -1500,6 +1501,23 @@ err := db.Update(func(tx *goisam.Tx) error {
 		return err
 	}
 	return t.DropRef("sensor")
+})
+```
+
+### `Table.SetTime`
+
+`func (t *Table) SetTime(field string, isTime bool) error`
+
+Tells whether an `Int64` field is a date, in microseconds since 1970. The values do not change: it is for
+whoever shows them. `Store` does it by itself with the `time.Time` fields.
+
+```go
+err := db.Update(func(tx *goisam.Tx) error {
+	t, err := tx.Table("events")
+	if err != nil {
+		return err
+	}
+	return t.SetTime("at", true)
 })
 ```
 

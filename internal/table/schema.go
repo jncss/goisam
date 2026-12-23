@@ -44,6 +44,12 @@ type Field struct {
 	// Cascade makes deleting the record that Ref refers to also delete the one that
 	// has this field, instead of giving ErrInUse.
 	Cascade bool
+
+	// Time tells that an Int64 field is a date: microseconds since 1970, in UTC.
+	// It is only information for whoever shows the data or writes a struct for it:
+	// the values are still int64. Store sets it for the time.Time fields. See
+	// SetTime.
+	Time bool
 }
 
 // KeyField is a field of a key, either primary or of an index.
@@ -94,6 +100,7 @@ type fieldMeta struct {
 	Serial   bool   `json:",omitempty"`
 	Ref      string `json:",omitempty"`
 	Cascade  bool   `json:",omitempty"`
+	Time     bool   `json:",omitempty"`
 	Default  []byte `json:",omitempty"` // record of a single field, version 0
 	Added    uint16
 	Dropped  uint16 `json:",omitempty"`
@@ -129,7 +136,7 @@ func (f fieldMeta) defaultValue() (any, error) {
 }
 
 func newFieldMeta(f Field, version uint16) (fieldMeta, error) {
-	m := fieldMeta{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable, Serial: f.Serial, Ref: f.Ref, Cascade: f.Cascade, Added: version}
+	m := fieldMeta{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable, Serial: f.Serial, Ref: f.Ref, Cascade: f.Cascade, Time: f.Time, Added: version}
 	if f.Default == nil {
 		return m, nil
 	}
@@ -224,6 +231,9 @@ func (m *tableMeta) validate() error {
 		}
 		if f.Added == 0 || f.Added > m.Version || f.Dropped > m.Version || f.Dropped != 0 && f.Dropped <= f.Added {
 			return fmt.Errorf("inconsistent versions in field %q", f.Name)
+		}
+		if f.Time && (f.Kind != keyenc.Int64 || f.Serial) {
+			return fmt.Errorf("field %q has Time: it must be int64, and not Serial", f.Name)
 		}
 		if f.Serial {
 			if f.Kind != keyenc.Int64 || f.Nullable || f.Default != nil || f.Added != 1 {
@@ -343,7 +353,7 @@ func (m *tableMeta) def() (Def, error) {
 		if err != nil {
 			return d, err
 		}
-		d.Fields = append(d.Fields, Field{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable, Default: v, Serial: f.Serial, Ref: f.Ref, Cascade: f.Cascade})
+		d.Fields = append(d.Fields, Field{Name: f.Name, Kind: f.Kind, Nullable: f.Nullable, Default: v, Serial: f.Serial, Ref: f.Ref, Cascade: f.Cascade, Time: f.Time})
 	}
 	key := func(parts []partMeta) (out []KeyField) {
 		for _, p := range parts {

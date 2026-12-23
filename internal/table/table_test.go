@@ -1130,3 +1130,52 @@ func TestAddIndexInBatches(t *testing.T) {
 		must(t, w.Commit())
 	}
 }
+
+func TestSetTime(t *testing.T) {
+	p, _ := newPager(t, 4096)
+	tx := begin(t, p)
+	def := Def{Name: "x", Key: []KeyField{{Name: "id"}}, Fields: []Field{
+		{Name: "id", Kind: keyenc.Int64, Serial: true},
+		{Name: "at", Kind: keyenc.Int64, Time: true},
+		{Name: "name", Kind: keyenc.String},
+	}}
+	for i, name := range []string{"serial", "", "string"} {
+		if name == "" {
+			continue
+		}
+		d := def
+		d.Name, d.Fields = name, slices.Clone(def.Fields)
+		d.Fields[i].Time = true
+		_, err := tx.CreateTable(d)
+		wantErr(t, err, ErrSchema)
+	}
+	tb, err := tx.CreateTable(def)
+	must(t, err)
+	must(t, tb.Insert(nil, 5, "a"))
+	has := func(want bool) {
+		t.Helper()
+		if d, err := tb.Def(); err != nil || d.Fields[1].Time != want {
+			t.Fatal(d, err)
+		}
+	}
+	has(true)
+	must(t, tb.SetTime("at", true))
+	must(t, tb.SetTime("at", false))
+	has(false)
+	wantErr(t, tb.SetTime("no", true), ErrSchema)
+	wantErr(t, tb.SetTime("id", true), ErrSchema)
+	wantErr(t, tb.SetTime("name", true), ErrSchema)
+	must(t, tb.SetTime("name", false))
+	must(t, tb.SetTime("at", true))
+	must(t, tb.RenameField("at", "when"))
+	must(t, tx.Commit())
+
+	r := beginRead(t, p)
+	tb = open(t, r, "x")
+	has(true)
+	if row, err := tb.Get(1); err != nil || row[1] != int64(5) {
+		t.Fatal(row, err) // the values are still int64
+	}
+	wantErr(t, tb.SetTime("when", false), ErrReadOnly)
+	checkFile(t, p)
+}

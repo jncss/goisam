@@ -141,6 +141,7 @@ estructuras `Client`, `Invoice` y `Line`, `shop` es una estructura con todas las
 | [`Table.RenameIndex`](#tablerenameindex) | Cambia el nombre de un índice, sin rehacerlo. |
 | [`Table.AddRef`](#tableaddref) | Hace que un campo tenga que tener la clave primaria de un registro de `target`. |
 | [`Table.DropRef`](#tabledropref) | Quita la referencia de un campo. |
+| [`Table.SetTime`](#tablesettime) | Dice si un campo `Int64` es una fecha. |
 | [`Table.LastSerial`](#tablelastserial) | El último número del campo `Serial`, o 0. |
 | [`Table.AdvanceSerial`](#tableadvanceserial) | Hace que la numeración continúe después de `n`. |
 | [`Table.Cursor`](#tablecursor) | Un cursor sobre un índice (`""` = clave primaria), sin posición. |
@@ -1500,6 +1501,23 @@ err := db.Update(func(tx *goisam.Tx) error {
 		return err
 	}
 	return t.DropRef("sensor")
+})
+```
+
+### `Table.SetTime`
+
+`func (t *Table) SetTime(field string, isTime bool) error`
+
+Dice si un campo `Int64` es una fecha, en microsegundos desde 1970. Los valores no cambian: es para quien los
+muestra. `Store` lo hace solo con los campos `time.Time`.
+
+```go
+err := db.Update(func(tx *goisam.Tx) error {
+	t, err := tx.Table("events")
+	if err != nil {
+		return err
+	}
+	return t.SetTime("at", true)
 })
 ```
 

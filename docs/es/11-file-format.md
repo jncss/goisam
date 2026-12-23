@@ -229,6 +229,7 @@ definición, en JSON. La del ejemplo, con saltos de línea para que se lea bien,
 | `Added`, `Dropped` | Desde qué versión existe el campo, y desde cuál ya no |
 | `Default` | Valor para los registros de antes del campo, escrito como un registro |
 | `Ref`, `Cascade` | La tabla a la que se refiere, y si se borra con ella |
+| `Time` | Si un int64 es una fecha. Solo informa: los valores no cambian |
 | `Key`, `Parts` | Posiciones dentro de `Fields`, con `Desc` y `Text` si los tienen |
 | `Root` | Primera página del árbol; 0 si está vacío |
 | `Unique` | Si el índice no admite repetidos |

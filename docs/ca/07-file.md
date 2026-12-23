@@ -297,8 +297,8 @@ id  name         email              city
 
 | Per veure | |
 |---|---|
-| Les cinc últimes factures, amb la data llegible | `goisam show data.db invoices -r -n 5 -t date` |
-| Les d'un dia | `goisam show data.db invoices -t date date~2026-12-31` |
+| Les cinc últimes factures, des del final | `goisam show data.db invoices -r -n 5` |
+| Les d'un dia | `goisam show data.db invoices date~2026-12-31` |
 | Un registre sencer, sense escurçar res | `goisam show data.db clients id=2` |
 | Els que contenen un text, sense mirar accents ni majúscules | `goisam show data.db clients name~puig` |
 | Els que no tenen correu | `goisam show data.db clients email=NULL` |
@@ -348,7 +348,7 @@ type Client struct {
 	ID    int64     `goisam:"id,key,serial"`
 	Name  string    `goisam:"name,index:text"`
 	City  *string   `goisam:"city,index"`
-	Since time.Time `goisam:"since"` // all its values look like dates
+	Since time.Time `goisam:"since"`
 }
 
 // Data has all the tables. Open it with goisam.OpenAll[Data](db).
@@ -361,8 +361,9 @@ type Data struct {
 - Les estructures obren el fitxer sense canviar-hi res. Pots canviar el nom dels tipus i dels
   camps, però no les etiquetes.
 - El fitxer no guarda quins eren els tipus de Go. Els enters són `int64` o `uint64`, i els
-  decimals `float64`. Si tots els valors d'un enter semblen dates, escriu `time.Time`, i si tots
-  els d'un text són JSON, `json.RawMessage` amb `json`. Un comentari ho diu: revisa'ls.
+  decimals `float64`. Si tots els valors d'un text són JSON, escriu `json.RawMessage` amb `json`, i
+  un comentari ho diu: reviseu-ho. Les dates estan apuntades al fitxer; si és d'abans de la 0.18 i
+  cap programa no l'ha obert des de llavors, s'endevinen de la mateixa manera.
 - `-typed` també escriu mètodes amb tipus, que el compilador comprova: `shop.Client(7)` en lloc
   de `shop.Clients.Get(7)`, `shop.ClientsByCity("Vic")`, `shop.InvoiceClient(&inv)` i
   `shop.ClientInvoices(7)` per a les referències, i constants amb els noms de les taules i dels

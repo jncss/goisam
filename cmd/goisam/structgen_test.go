@@ -117,9 +117,9 @@ func TestStruct(t *testing.T) {
 		"`goisam:\"name,index:text\"`",
 		"City  *string         `goisam:\"city,index=city_since\"`",
 		"TaxID *string         `goisam:\"tax_id,unique\"`",
-		"Since time.Time       `goisam:\"since,index=city_since:desc\"` // all its values look like dates",
+		"Since time.Time       `goisam:\"since,index=city_since:desc\"`\n",
 		"Extra json.RawMessage `goisam:\"extra,json\"` // all its values are JSON: put the real type",
-		"`goisam:\"date,index=client_date:2\"` // all its values look like dates",
+		"`goisam:\"date,index=client_date:2\"`\n",
 		"`goisam:\"client,index=client_date:1,ref=clients\"`",
 		"`goisam:\"n,key:2:desc\"`",
 		"`goisam:\"invoice,key:1,ref=invoices:cascade\"`",
@@ -205,6 +205,29 @@ goisam: read-only transaction: the file is open with ReadOnly
 `
 	if err != nil || string(out) != want {
 		t.Fatalf("%v\n%s\nwant:\n%s", err, out, want)
+	}
+}
+
+// In the files from before Field.Time, the dates are guessed.
+func TestStructGuessesDates(t *testing.T) {
+	path := sgFile(t)
+	db, err := goisam.Open(path, nil)
+	must(t, err)
+	must(t, db.Update(func(tx *goisam.Tx) error {
+		c, err := tx.Table("clients")
+		if err != nil {
+			return err
+		}
+		return c.SetTime("since", false)
+	}))
+	must(t, db.Close())
+	code, errOut, status := runTool(t, "struct", path)
+	if status != 0 {
+		t.Fatal(errOut)
+	}
+	want := "Since time.Time `goisam:\"since,index=city_since:desc\"` // all its values look like dates"
+	if !strings.Contains(spaces(code), spaces(want)) {
+		t.Errorf("missing %q in:\n%s", want, code)
 	}
 }
 

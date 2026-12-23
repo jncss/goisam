@@ -229,6 +229,7 @@ JSON. La de l'exemple, amb salts de línia perquè es llegeixi bé, és:
 | `Added`, `Dropped` | Des de quina versió hi ha el camp, i des de quina ja no hi és |
 | `Default` | Valor per als registres d'abans del camp, escrit com un registre |
 | `Ref`, `Cascade` | La taula a què es refereix, i si s'esborra amb ella |
+| `Time` | Si un int64 és una data. Només informa: els valors no canvien |
 | `Key`, `Parts` | Posicions dins de `Fields`, amb `Desc` i `Text` si en tenen |
 | `Root` | Primera pàgina de l'arbre; 0 si és buit |
 | `Unique` | Si l'índex no admet repetits |

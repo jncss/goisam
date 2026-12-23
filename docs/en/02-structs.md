@@ -282,6 +282,10 @@ A `time.Time` is kept as an integer, the microseconds since 1970. If you change 
 held seconds to `time.Time`, there is no error, but the dates come out wrong: move the data to a
 new field.
 
+The file also notes which fields are dates, so that the [tool](07-file.md#the-goisam-tool) and
+other programs show them as such. `OpenStore` does it by itself, also in the files that already
+existed.
+
 ### Moving data to a new field
 
 To change the type of a field, add a new one, copy the values to it once and stop using the

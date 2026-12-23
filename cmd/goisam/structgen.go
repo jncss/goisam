@@ -107,7 +107,8 @@ func genStruct(db *goisam.DB, out io.Writer, o structOptions) error {
 }
 
 // describe reads the definition of a table and looks at its records to guess
-// the types that the definition does not tell: time.Time and json.
+// the types that the definition does not tell: json, and time.Time in the files
+// from before Field.Time.
 func describe(t *goisam.Table) (*genTable, error) {
 	d, err := t.Def()
 	if err != nil {
@@ -143,7 +144,7 @@ func describe(t *goisam.Table) (*genTable, error) {
 	dates, jsons := map[string]*int{}, map[string]*int{}
 	for _, f := range d.Fields {
 		switch {
-		case f.Kind == goisam.Int64 && !f.Serial && f.Ref == "":
+		case f.Kind == goisam.Int64 && !f.Time && !f.Serial && f.Ref == "":
 			dates[f.Name] = new(int)
 		case f.Kind == goisam.String && !f.Nullable && !inKey[f.Name]:
 			jsons[f.Name] = new(int)
@@ -191,6 +192,8 @@ func describe(t *goisam.Table) (*genTable, error) {
 		gt.goName[f.Name] = name
 		var typ string
 		switch {
+		case f.Time:
+			typ = "time.Time"
 		case dates[f.Name] != nil && *dates[f.Name] > 0:
 			typ, gt.guess[f.Name] = "time.Time", "all its values look like dates"
 		case jsons[f.Name] != nil && *jsons[f.Name] > 0:

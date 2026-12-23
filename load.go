@@ -368,8 +368,22 @@ func (l *loader) adopt(t *Table, d Def) error {
 	if err != nil {
 		return err
 	}
+	var dates []string         // fields that only the dump knows to be dates
 	if l.refs[d.Name] != nil { // it had already come up: it does not have them
 		old, d = withoutRefs(old), withoutRefs(d)
+	}
+	// A dump from before Field.Time does not have it: that is no difference, and
+	// the table keeps what either of them knows.
+	d.Fields = slices.Clone(d.Fields)
+	for i := range d.Fields {
+		at := slices.IndexFunc(old.Fields, func(f Field) bool { return f.Name == d.Fields[i].Name })
+		if at < 0 || old.Fields[at].Time == d.Fields[i].Time {
+			continue
+		}
+		if d.Fields[i].Time {
+			dates = append(dates, d.Fields[i].Name)
+		}
+		d.Fields[i].Time = old.Fields[at].Time
 	}
 	// They are compared as JSON because NaN is not equal to itself.
 	a, err := json.Marshal(newHeader(old))
@@ -382,6 +396,11 @@ func (l *loader) adopt(t *Table, d Def) error {
 	}
 	if err != nil {
 		return err
+	}
+	for _, name := range dates {
+		if err := t.SetTime(name, true); err != nil {
+			return err
+		}
 	}
 	for _, f := range old.Fields {
 		if f.Ref != "" {
@@ -402,7 +421,7 @@ func (h *jsonHeader) def() (Def, error) {
 	}
 	d := Def{Name: h.Table, Key: keys(h.Definition.Key)}
 	for _, c := range h.Definition.Fields {
-		f := Field{Name: c.Name, Nullable: c.Nullable, Serial: c.Serial, Ref: c.Ref, Cascade: c.Cascade}
+		f := Field{Name: c.Name, Nullable: c.Nullable, Serial: c.Serial, Ref: c.Ref, Cascade: c.Cascade, Time: c.Time}
 		i := slices.IndexFunc(kinds, func(k Kind) bool { return k.String() == c.Type })
 		if i < 0 {
 			return d, fmt.Errorf("field %q: unknown type %q", c.Name, c.Type)

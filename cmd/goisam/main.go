@@ -60,7 +60,7 @@ Options:
   -n 20        how many records, at most (0 = all)
   -i index     in the order of this index
   -r           starting from the end
-  -t field,... int64 fields that are dates (time.Time), in UTC
+  -t field,... int64 fields that are dates, in UTC, if the file does not tell so
 
 dump writes, for each table, a line {"table": ..., "definition": ...} and then one
 line per record. Bytes fields are in base64. Strings that are not UTF-8 are dumped as
@@ -97,7 +97,7 @@ space is reused, or compact recovers it.
 clear is like drop, but the tables stay, empty, with their indexes.
 
 struct writes, in Go, a struct for each table with the tags that make it, and the
-struct for OpenAll. What the file does not keep, it guesses from the records: int64
+struct for OpenAll. What the file does not tell, it guesses from the records: int64
 fields whose values all look like dates are time.Time, and strings that are all JSON
 are json.RawMessage with the json option. The names of the fields of int and
 float types are int64, uint64 and float64. Options:

@@ -139,6 +139,9 @@ func showTable(t *goisam.Table, out io.Writer) error {
 			}
 			notes = append(notes, note)
 		}
+		if f.Time {
+			notes = append(notes, "date")
+		}
 		if f.Serial {
 			notes = append(notes, fmt.Sprintf("serial (last: %d)", t.LastSerial()))
 		}
@@ -198,6 +201,9 @@ func showRows(t *goisam.Table, out io.Writer, o showOptions) error {
 		return err
 	}
 	s := shower{d.Fields, make([]bool, len(d.Fields))}
+	for i, f := range d.Fields {
+		s.isTime[i] = f.Time
+	}
 	for _, name := range o.times {
 		i := s.field(name)
 		if i < 0 {

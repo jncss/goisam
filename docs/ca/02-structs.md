@@ -282,6 +282,9 @@ Un `time.Time` es guarda com un enter, els microsegons des del 1970. Si canvieu 
 tenia segons per un `time.Time`, no hi ha cap error, però les dates surten malament: passeu les
 dades a un camp nou.
 
+El fitxer també apunta quins camps són dates, perquè l'[eina](07-file.md#leina-goisam) i altres
+programes les mostrin com a tals. `OpenStore` ho fa sol, també als fitxers que ja existien.
+
 ### Passar dades a un camp nou
 
 Per canviar el tipus d'un camp, afegiu-ne un de nou, copieu-hi els valors una vegada i

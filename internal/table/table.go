@@ -745,6 +745,24 @@ func (t *Table) RenameField(old, name string) error {
 	return t.alter(m)
 }
 
+// SetTime tells whether an Int64 field is a date, like Field.Time. It touches
+// neither the records nor the indexes.
+func (t *Table) SetTime(field string, isTime bool) error {
+	if err := t.writable(); err != nil {
+		return err
+	}
+	m := t.meta.clone()
+	i := m.field(field)
+	if i < 0 {
+		return fmt.Errorf("%w: there is no field %q", ErrSchema, field)
+	}
+	if m.Fields[i].Time == isTime {
+		return nil
+	}
+	m.Fields[i].Time = isTime
+	return t.alter(m)
+}
+
 // DropField removes a field that is not in any key. It does not rewrite any
 // record: the old bytes stay there until the record is written again.
 func (t *Table) DropField(name string) error {

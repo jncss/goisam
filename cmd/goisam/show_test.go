@@ -65,7 +65,7 @@ clients: 4 records
   id           int64    key, serial (last: 4)
   name         string
   zone         int64    allows NULL
-  since        int64
+  since        int64    date
   place        string
   balance      float64
   photo        bytes
@@ -121,16 +121,16 @@ photo    0x01ff
 id       3
 name     Pere\n\x1b[31m
 zone     NULL
-since    1767349800000000
+since    2026-01-02 10:30:00
 place    Vic
 balance  0
 photo    0x
 `},
 		{"clients id=3 place=Olot", "\nno records\n"},
 		{"clients place=NULL", `
-id  name                                      zone               since  place   balance  photo
-──  ────────────────────────────────────────  ────  ──────────────────  ──────  ───────  ─────
- 4  ` + long + `  NULL  -62135596800000000  "NULL"        0  0x
+id  name                                      zone                since  place   balance  photo
+──  ────────────────────────────────────────  ────  ───────────────────  ──────  ───────  ─────
+ 4  ` + long + `  NULL  0001-01-01 00:00:00  "NULL"        0  0x
 
 1 record
 `},
@@ -177,6 +177,8 @@ func TestShowConditions(t *testing.T) {
 		{"3 1", []string{"place=Vic", "-r"}},
 		{"3", []string{"-t", "since", "place=Vic", "since=2026-01-02 10:30"}},
 		{"3", []string{"-t", "since", "since~2026-01-02"}},
+		{"3", []string{"since~2026-01-02"}}, // the file already tells that it is a date
+		{"3", []string{"place=Vic", "since=2026-01-02 10:30"}},
 		{"", []string{"-t", "since", "since=2026-01-02"}},
 		{"4 2 1 3", []string{"-i", "place_since"}},
 		{"3 1 2 4", []string{"-i", "place_since", "-r"}},

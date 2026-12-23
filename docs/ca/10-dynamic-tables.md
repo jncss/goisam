@@ -129,7 +129,9 @@ readings [id sensor degrees valid]
 | `Bool` | `bool` |
 
 Un `NULL` es llegeix com a `nil`. `Store` desa `time.Time` com a `Int64`, en
-microsegons des de 1970, i els camps `json` com a `String`.
+microsegons des de 1970, i els camps `json` com a `String`. `Field.Time` diu quins
+`Int64` són dates: el valor que es llegeix i s'escriu continua sent un `int64`, però
+l'eina el mostra com una data.
 
 ## Taules
 
@@ -150,6 +152,7 @@ tret que una altra hi faci referència. Des de fora del programa, l'eina ho fa a
 | `RenameField`, `RenameIndex` | Canviar el nom d'un camp o d'un índex, sense tocar les dades |
 | `AddIndex`, `DropIndex` | Crear o esborrar un índex |
 | `AddRef`, `DropRef` | Posar o treure una [referència](06-relations.md#referències) |
+| `SetTime` | Dir si un camp `Int64` és una data |
 | `LastSerial`, `AdvanceSerial` | Consultar o fer avançar la numeració |
 
 `DropField` és l'única manera d'esborrar de debò un camp, perquè `OpenStore` no ho

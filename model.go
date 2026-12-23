@@ -157,6 +157,7 @@ func newModel(table string, typ reflect.Type) (*model, error) {
 				if col.Kind = kindOf(base); col.Kind == 0 {
 					return fail("type %v cannot be stored directly; use the json option", sf.Type)
 				}
+				col.Time = base == timeType
 			}
 			m.byName[name] = len(m.fields)
 			m.fields = append(m.fields, f)
@@ -593,6 +594,13 @@ func (m *model) syncTable(tx *Tx) error {
 				return err
 			}
 			have.Fields[at].Ref = ""
+		}
+		// Files from before Field.Time do not have it. As it only informs, with
+		// ReadOnly it is no reason to refuse the table.
+		if have.Fields[at].Time != f.Time && !tx.db.readOnly {
+			if err := t.SetTime(f.Name, f.Time); err != nil {
+				return err
+			}
 		}
 	}
 	// If a previous name is still there, an older program has created the field

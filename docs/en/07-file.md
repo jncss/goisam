@@ -294,8 +294,8 @@ id  name         email              city
 
 | To see | |
 |---|---|
-| The last five invoices, with a readable date | `goisam show data.db invoices -r -n 5 -t date` |
-| Those of one day | `goisam show data.db invoices -t date date~2026-12-31` |
+| The last five invoices, from the end | `goisam show data.db invoices -r -n 5` |
+| Those of one day | `goisam show data.db invoices date~2026-12-31` |
 | A whole record, without shortening anything | `goisam show data.db clients id=2` |
 | Those that contain a text, ignoring accents and case | `goisam show data.db clients name~puig` |
 | Those without an email | `goisam show data.db clients email=NULL` |
@@ -345,7 +345,7 @@ type Client struct {
 	ID    int64     `goisam:"id,key,serial"`
 	Name  string    `goisam:"name,index:text"`
 	City  *string   `goisam:"city,index"`
-	Since time.Time `goisam:"since"` // all its values look like dates
+	Since time.Time `goisam:"since"`
 }
 
 // Data has all the tables. Open it with goisam.OpenAll[Data](db).
@@ -358,9 +358,9 @@ type Data struct {
 - The structs open the file without changing anything. You can rename the types and the
   fields, but not the tags.
 - The file does not keep what the Go types were. Integers are `int64` or `uint64`, and
-  decimals `float64`. If all the values of an integer look like dates, it writes `time.Time`,
-  and if all those of a string are JSON, `json.RawMessage` with `json`. A comment says so:
-  check them.
+  decimals `float64`. If all those of a string are JSON, it writes `json.RawMessage` with
+  `json`, and a comment says so: check it. The dates are noted in the file; if it is from before
+  0.18 and no program has opened it since, they are guessed in the same way.
 - `-typed` also writes methods with types, which the compiler checks: `shop.Client(7)`
   instead of `shop.Clients.Get(7)`, `shop.ClientsByCity("Vic")`, `shop.InvoiceClient(&inv)`
   and `shop.ClientInvoices(7)` for the references, and constants with the names of the tables

@@ -75,6 +75,7 @@ type (
 		Serial   bool   `json:"serial,omitempty"`
 		Ref      string `json:"ref,omitempty"`
 		Cascade  bool   `json:"cascade,omitempty"`
+		Time     bool   `json:"time,omitempty"`
 		Default  any    `json:"default,omitempty"`
 	}
 	jsonKey struct {
@@ -98,7 +99,7 @@ func newHeader(d Def) jsonHeader {
 	}
 	h := jsonHeader{Table: d.Name, Definition: jsonDef{Key: keys(d.Key)}}
 	for _, f := range d.Fields {
-		h.Definition.Fields = append(h.Definition.Fields, jsonField{f.Name, f.Kind.String(), f.Nullable, f.Serial, f.Ref, f.Cascade, jsonValue(f.Default)})
+		h.Definition.Fields = append(h.Definition.Fields, jsonField{f.Name, f.Kind.String(), f.Nullable, f.Serial, f.Ref, f.Cascade, f.Time, jsonValue(f.Default)})
 	}
 	for _, ix := range d.Indexes {
 		h.Definition.Indexes = append(h.Definition.Indexes, jsonIndex{ix.Name, keys(ix.Fields), ix.Unique})

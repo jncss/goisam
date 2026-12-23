@@ -128,7 +128,8 @@ readings [id sensor degrees valid]
 | `Bool` | `bool` |
 
 A `NULL` is read as `nil`. `Store` saves `time.Time` as `Int64`, in microseconds since 1970, and
-`json` fields as `String`.
+`json` fields as `String`. `Field.Time` tells which `Int64` are dates: the value you read and write
+is still an `int64`, but the tool shows it as a date.
 
 ## Tables
 
@@ -148,6 +149,7 @@ From outside the program, the tool does it with [`goisam drop`](07-file.md#the-g
 | `RenameField`, `RenameIndex` | Changing the name of a field or an index, without touching the data |
 | `AddIndex`, `DropIndex` | Creating or dropping an index |
 | `AddRef`, `DropRef` | Setting or removing a [reference](06-relations.md#references) |
+| `SetTime` | Telling whether an `Int64` field is a date |
 | `LastSerial`, `AdvanceSerial` | Reading the numbering or moving it forward |
 
 `DropField` is the only way to really remove a field, because `OpenStore` never does it. It shifts

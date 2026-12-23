@@ -282,6 +282,10 @@ Un `time.Time` se guarda como un entero, los microsegundos desde 1970. Si cambia
 tenía segundos por un `time.Time`, no hay ningún error, pero las fechas salen mal: pasa los datos
 a un campo nuevo.
 
+El fichero también apunta qué campos son fechas, para que la
+[herramienta](07-file.md#la-herramienta-goisam) y otros programas las muestren como tales.
+`OpenStore` lo hace solo, también en los ficheros que ya existían.
+
 ### Pasar datos a un campo nuevo
 
 Para cambiar el tipo de un campo, añade uno nuevo, copia en él los valores una vez y

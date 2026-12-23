@@ -129,7 +129,9 @@ readings [id sensor degrees valid]
 | `Bool` | `bool` |
 
 Un `NULL` se lee como `nil`. `Store` guarda `time.Time` como `Int64`, en
-microsegundos desde 1970, y los campos `json` como `String`.
+microsegundos desde 1970, y los campos `json` como `String`. `Field.Time` dice qué
+`Int64` son fechas: el valor que se lee y se escribe sigue siendo un `int64`, pero la
+herramienta lo muestra como una fecha.
 
 ## Tablas
 
@@ -150,6 +152,7 @@ salvo que otra le haga referencia. Desde fuera del programa, la herramienta lo h
 | `RenameField`, `RenameIndex` | Cambiar el nombre de un campo o de un índice, sin tocar los datos |
 | `AddIndex`, `DropIndex` | Crear o borrar un índice |
 | `AddRef`, `DropRef` | Poner o quitar una [referencia](06-relations.md#referencias) |
+| `SetTime` | Decir si un campo `Int64` es una fecha |
 | `LastSerial`, `AdvanceSerial` | Consultar o hacer avanzar la numeración |
 
 `DropField` es la única manera de borrar de verdad un campo, porque `OpenStore` no lo

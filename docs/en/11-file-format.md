@@ -228,6 +228,7 @@ its definition, in JSON. That of the example, with line breaks to make it readab
 | `Added`, `Dropped` | From which version there is the field, and since when there no longer is |
 | `Default` | Value for the records from before the field, written as a record |
 | `Ref`, `Cascade` | The table it refers to, and whether it is deleted with it |
+| `Time` | Whether an int64 is a date. It is only information: the values do not change |
 | `Key`, `Parts` | Positions in `Fields`, with `Desc` and `Text` if they have them |
 | `Root` | First page of the tree; 0 if it is empty |
 | `Unique` | Whether the index does not allow repeated values |

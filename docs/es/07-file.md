@@ -297,8 +297,8 @@ id  name         email              city
 
 | Para ver | |
 |---|---|
-| Las cinco últimas facturas, con la fecha legible | `goisam show data.db invoices -r -n 5 -t date` |
-| Las de un día | `goisam show data.db invoices -t date date~2026-12-31` |
+| Las cinco últimas facturas, desde el final | `goisam show data.db invoices -r -n 5` |
+| Las de un día | `goisam show data.db invoices date~2026-12-31` |
 | Un registro entero, sin acortar nada | `goisam show data.db clients id=2` |
 | Los que contienen un texto, sin mirar acentos ni mayúsculas | `goisam show data.db clients name~puig` |
 | Los que no tienen correo | `goisam show data.db clients email=NULL` |
@@ -348,7 +348,7 @@ type Client struct {
 	ID    int64     `goisam:"id,key,serial"`
 	Name  string    `goisam:"name,index:text"`
 	City  *string   `goisam:"city,index"`
-	Since time.Time `goisam:"since"` // all its values look like dates
+	Since time.Time `goisam:"since"`
 }
 
 // Data has all the tables. Open it with goisam.OpenAll[Data](db).
@@ -361,9 +361,9 @@ type Data struct {
 - Las estructuras abren el fichero sin cambiar nada. Puedes cambiar el nombre de los tipos y de
   los campos, pero no las etiquetas.
 - El fichero no guarda cuáles eran los tipos de Go. Los enteros son `int64` o `uint64`, y los
-  decimales `float64`. Si todos los valores de un entero parecen fechas, escribe `time.Time`, y
-  si todos los de un texto son JSON, `json.RawMessage` con `json`. Un comentario lo dice:
-  revísalos.
+  decimales `float64`. Si todos los valores de un texto son JSON, escribe `json.RawMessage` con
+  `json`, y un comentario lo dice: revísalo. Las fechas están apuntadas en el fichero; si es de
+  antes de la 0.18 y ningún programa lo ha abierto desde entonces, se adivinan del mismo modo.
 - `-typed` también escribe métodos con tipos, que el compilador comprueba: `shop.Client(7)` en
   lugar de `shop.Clients.Get(7)`, `shop.ClientsByCity("Vic")`, `shop.InvoiceClient(&inv)` y
   `shop.ClientInvoices(7)` para las referencias, y constantes con los nombres de las tablas y de
