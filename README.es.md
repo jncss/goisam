@@ -58,10 +58,15 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
 
 - **Necesitas SQL**, o tienen que abrir el fichero programas en otros lenguajes: usa SQLite, que
   también funciona [sin cgo](https://pkg.go.dev/modernc.org/sqlite).
-- **Muchas escrituras pequeñas por segundo.** Cada transacción espera al disco, y solo escribe una a
-  la vez: unas 150 por segundo en nuestra máquina, donde SQLite hace dos o tres veces más.
-  Agrupadas, con 100 registros en cada una, son 12.000 registros por segundo. Aquí están
-  [todas las cifras](compare/README.md) (en inglés).
+- **Muchas escrituras pequeñas por segundo, cada una segura en el disco antes de seguir.** En eso SQLite
+  es más rápido. En nuestra máquina, con un registro por transacción:
+  - Esperando al disco cada vez: goisam hace 150 por segundo, y SQLite (`synchronous=FULL`), de 300 a
+    420. Aquí están [todas las cifras](compare/README.md) (en inglés).
+  - Sin esperarlo: goisam, con [`SyncEvery`](docs/es/07-file.md#syncevery), hace de 16.000 a 20.000, y
+    SQLite (`synchronous=NORMAL`), más o menos las mismas. A cambio, se pueden perder las últimas: en los
+    dos si se va la luz, y en goisam también si el programa muere.
+
+  Si las puedes agrupar, 100 en cada transacción, goisam hace 12.000 por segundo esperando al disco.
 - **Varias máquinas** tienen que usar los mismos datos. goisam no tiene servidor ni réplicas, y no
   funciona en unidades de red: usa PostgreSQL, por ejemplo.
 - **El fichero tiene que estar cifrado.** goisam no lo hace: cifra el disco, o los campos desde el

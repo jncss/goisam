@@ -108,6 +108,10 @@ página meta todavía lleva al estado anterior, que está intacto; si se va a me
 comprobación no cuadra y se usa la otra. Por eso no hay ningún registro de operaciones, ni ninguna
 recuperación al abrir el fichero.
 
+Con [`SyncEvery`](07-file.md#syncevery) estos dos pasos se dan una sola vez para todas las
+transacciones desde la vez anterior. Mientras tanto el fichero tiene sus páginas, pero ninguna página
+meta lleva a ellas, y por eso pueden faltar números de transacción. El formato es el mismo.
+
 ### Leer mientras alguien escribe
 
 Quien lee se queda con la página meta del momento en que ha empezado, y solo sigue páginas a partir de

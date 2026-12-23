@@ -41,12 +41,14 @@ func TestCreateIsAtomic(t *testing.T) {
 		}()
 		p, err := Create(path, &Options{NoSync: true})
 		close(stop)
-		if e := <-done; e != nil {
+		e := <-done
+		if err == nil {
+			p.Close() // before any Fatal: on Windows an open file cannot be deleted
+		}
+		if e != nil {
 			t.Fatalf("round %d: %v", i, e)
 		}
-		if err == nil {
-			p.Close()
-		} else if !errors.Is(err, ErrLocked) { // the other one opened it first
+		if err != nil && !errors.Is(err, ErrLocked) { // the other one opened it first
 			t.Fatal(err)
 		}
 		onlyFile(t, path)

@@ -18,9 +18,10 @@ const (
 
 // openFile opens a file that already exists. While another program is renaming
 // it (like publish) or scanning it (like an antivirus), Windows does not let it
-// be opened: as that usually takes a moment, it is retried for half a second.
+// be opened. That usually takes a moment, but on a busy machine half a second has
+// not been enough: it is retried for three.
 func openFile(path string, flag int) (*os.File, error) {
-	for deadline := time.Now().Add(500 * time.Millisecond); ; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(time.Millisecond) {
 		f, err := os.OpenFile(path, flag, 0)
 		if !errors.Is(err, errorSharingViolation) || time.Now().After(deadline) {
 			return f, err

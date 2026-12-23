@@ -118,6 +118,6 @@ left: 2
 - **`Tx`** is a transaction, for when several operations must go together.
 
 When `Insert`, `Update` or `Delete` return without an error, the data is already on
-disk.
+disk, unless you open the file with [`SyncEvery`](07-file.md#syncevery).
 
 Next: [Structs and tags](02-structs.md).

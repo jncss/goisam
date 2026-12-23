@@ -39,6 +39,7 @@ db, err := goisam.Open("data.db", &goisam.Options{
 | `TxPages` | 64 MB | Modified pages that an `Update` keeps in memory before it starts writing them |
 | `FileMode` | `0600` | Permissions when creating it |
 | `PageSize` | 4096 | Page size when creating it. It rarely needs to be touched |
+| `SyncEvery` | `0` | Does not make each `Update` wait for the disk: [they reach it together](#syncevery), about this long later at most |
 | `NoSync` | `false` | Does not wait for the disk. Only for [tests](09-recipes.md#tests) |
 
 With `NoSync`, a power cut can damage the whole file, not just lose the last changes.
@@ -74,6 +75,41 @@ if errors.Is(err, goisam.ErrNoTable) {
 - **If you add a table to your program later on, `MustExist` will not create it.** For the file that
   the program works with every day, open it without `MustExist`.
 - `tx.CreateTable` and `db.Load` do create tables.
+
+### `SyncEvery`
+
+Normally each `Update` waits until its data is on disk. With `SyncEvery` it returns right away, and
+what has been committed reaches the disk together, about this long later at most:
+
+```go
+db, err := goisam.Open("data.db", &goisam.Options{SyncEvery: 100 * time.Millisecond})
+```
+
+With small changes it is some 100 times faster: here are [the figures](#speed). In exchange:
+
+- **If the program dies or the power goes out, the last changes are lost**: with 100 ms, those of
+  the last tenth of a second or so, and somewhat more if the disk is slow.
+- **The file is not damaged.** It is as after one of the previous `Update`s, whole: there is never
+  half of one, nor one without those before it.
+- `Close` waits for everything, so a program that ends normally loses nothing. Make sure that it is
+  called also when the program is stopped with a signal.
+- The others see each change right away, before it is on disk.
+- The file can take more space, because what is on disk is not reused until the next time.
+- If the disk fails, the `Update`s that had already returned do not know. `Sync`, `Close` and the
+  following `Update`s give [`ErrFailed`](08-errors.md#disk-problems).
+- If 64 MB are written before that time, the `Update` that reaches them waits for the disk.
+- It cannot be used with `Shared`. With `ReadOnly`, with `NoSync` and in memory it changes nothing.
+
+For a change that must not be lost, like a payment, wait with `Sync`:
+
+```go
+if err := clients.Insert(&Client{Name: "Anna"}); err != nil {
+	return err
+}
+if err := db.Sync(); err != nil { // now it is on disk, with everything before it
+	return err
+}
+```
 
 ## In memory
 
@@ -335,11 +371,13 @@ type Data struct {
 ## Speed
 
 Each commit waits until the data is really on disk, and that costs a few milliseconds. Everything
-else costs microseconds. Therefore, **group your writes**:
+else costs microseconds. Therefore, **group your writes**, or use
+[`SyncEvery`](#syncevery) if you can lose the last ones:
 
 | Operation | Records per second |
 |---|---|
-| Insert, 1 per commit | 370 |
+| Insert, 1 per commit | 120 to 370 |
+| Insert, 1 per commit, with `SyncEvery` of 100 ms | 25,000 |
 | Insert, 100 per commit | 30,000 |
 | Insert, 200,000 in one commit | 440,000 |
 | Random `Get` | 780,000 |

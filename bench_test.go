@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // These benchmarks call fsync. The files go to the temporary directory, which
@@ -19,8 +20,8 @@ type benchClient struct {
 	Age  int    `goisam:"age"`
 }
 
-func benchStore(b *testing.B, n int) *Store[benchClient] {
-	db, err := Open(filepath.Join(b.TempDir(), "bench.db"), nil)
+func benchStore(b *testing.B, n int, opts *Options) *Store[benchClient] {
+	db, err := Open(filepath.Join(b.TempDir(), "bench.db"), opts)
 	must(b, err)
 	b.Cleanup(func() { db.Close() })
 	s := store[benchClient](b, db, "clients")
@@ -39,7 +40,7 @@ func benchClients(n int) []*benchClient {
 func BenchmarkDiskInsert(b *testing.B) {
 	for _, n := range []int{1, 100, 10000} {
 		b.Run(fmt.Sprintf("%d_per_commit", n), func(b *testing.B) {
-			s := benchStore(b, 0)
+			s := benchStore(b, 0, nil)
 			b.ResetTimer()
 			for range b.N {
 				must(b, s.Insert(benchClients(n)...))
@@ -49,8 +50,18 @@ func BenchmarkDiskInsert(b *testing.B) {
 	}
 }
 
+func BenchmarkDiskSyncEvery(b *testing.B) {
+	s := benchStore(b, 0, &Options{SyncEvery: 100 * time.Millisecond})
+	b.ResetTimer()
+	for range b.N {
+		must(b, s.Insert(benchClients(1)...))
+	}
+	must(b, s.db.Sync())
+	b.ReportMetric(float64(b.N)/b.Elapsed().Seconds(), "rec/s")
+}
+
 func BenchmarkDiskGet(b *testing.B) {
-	s := benchStore(b, 200000)
+	s := benchStore(b, 200000, nil)
 	b.ResetTimer()
 	for range b.N {
 		_, err := s.Get(1 + rand.Intn(200000))
@@ -59,7 +70,7 @@ func BenchmarkDiskGet(b *testing.B) {
 }
 
 func BenchmarkDiskScan(b *testing.B) {
-	s := benchStore(b, 200000)
+	s := benchStore(b, 200000, nil)
 	b.ResetTimer()
 	for range b.N {
 		for _, err := range s.All() {
@@ -71,7 +82,7 @@ func BenchmarkDiskScan(b *testing.B) {
 
 // Ten records that are in different pages.
 func BenchmarkDiskIndex(b *testing.B) {
-	s := benchStore(b, 200000)
+	s := benchStore(b, 200000, nil)
 	find := func() error {
 		l, err := s.By("city").Eq(fmt.Sprintf("City %d", rand.Intn(500))).Limit(10).Slice()
 		if err == nil && len(l) != 10 {

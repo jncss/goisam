@@ -102,7 +102,8 @@ el límite es un cuarto de página. Buscar un texto más largo no es ningún err
 
 Cuando el disco falla en plena confirmación, no se puede saber si los cambios se han
 guardado. Al reabrir el fichero encontrarás todos los de aquella transacción o ninguno, y todos
-los anteriores.
+los anteriores. Con [`SyncEvery`](07-file.md#syncevery) también pueden faltar los últimos de antes:
+los que todavía no habían llegado al disco.
 
 Si el disco está lleno, el `Update` da el error del sistema y no cambia nada: el fichero vuelve
 al tamaño de antes y puedes continuar. Borrar registros también necesita un poco de espacio,

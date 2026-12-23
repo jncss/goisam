@@ -108,6 +108,10 @@ l'altra pàgina meta encara porta a l'estat anterior, que és intacte; si se'n v
 comprovació no quadra i es fa servir l'altra. Per això no hi ha cap registre d'operacions, ni cap
 recuperació en obrir el fitxer.
 
+Amb [`SyncEvery`](07-file.md#syncevery) aquests dos passos es fan un sol cop per a totes les
+transaccions des de la vegada anterior. Mentrestant el fitxer en té les pàgines, però cap pàgina meta
+no hi porta, i per això hi poden faltar números de transacció. El format és el mateix.
+
 ### Llegir mentre algú escriu
 
 Qui llegeix es queda amb la pàgina meta del moment en què ha començat, i només segueix pàgines a
