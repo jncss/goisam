@@ -357,7 +357,7 @@ if err := db.Sync(); err != nil { // now it is on disk
 
 `func (db *DB) Stats() Stats`
 
-Internal counters: pages, free space, cache, version of the format...
+Internal counters: pages, free space, cache, version of the format... And [what has been done](07-file.md#logger) since the file was opened: reads, writes, waits.
 
 ```go
 s := db.Stats()

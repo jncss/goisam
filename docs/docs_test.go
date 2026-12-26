@@ -115,7 +115,7 @@ type Line struct {
 const params = `db *goisam.DB, clients *goisam.Store[Client], invoices *goisam.Store[Invoice], lines *goisam.Store[Line], invoiceID int64, shop *Shop, ctx context.Context`
 
 var imports = []string{
-	"context", "encoding/csv", "encoding/json", "errors", "fmt", "io", "log", "math", "net/http", "os", "path/filepath",
+	"context", "encoding/csv", "encoding/json", "errors", "expvar", "fmt", "io", "log", "log/slog", "math", "net/http", "os", "path/filepath",
 	"strconv", "strings", "sync", "testing", "time", "github.com/jncss/goisam",
 }
 

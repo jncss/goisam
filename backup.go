@@ -349,6 +349,7 @@ func restoreMemory(backup string, opts *Options) (*DB, error) {
 		db.Close()
 		return nil, err
 	}
+	db.watch = opts.watcher()
 	return db, nil
 }
 

@@ -40,6 +40,8 @@ db, err := goisam.Open("data.db", &goisam.Options{
 | `FileMode` | `0600` | Permissions when creating it |
 | `PageSize` | 4096 | Page size when creating it. It rarely needs to be touched |
 | `SyncEvery` | `0` | Does not make each `Update` wait for the disk: [they reach it together](#syncevery), about this long later at most |
+| `Logger` | `nil` | Where to tell [what goes slowly](#logger), and at once if the disk fails |
+| `SlowTx` | 1 s | How long an `Update` or a `View` takes to be told to `Logger` (negative = never) |
 | `NoSync` | `false` | Does not wait for the disk. Only for [tests](09-recipes.md#tests) |
 
 With `NoSync`, a power cut can damage the whole file, not just lose the last changes.
@@ -95,7 +97,7 @@ With small changes it is some 100 times faster: here are [the figures](#speed). 
   called also when the program is stopped with a signal.
 - The others see each change right away, before it is on disk.
 - The file can take more space, because what is on disk is not reused until the next time.
-- If the disk fails, the `Update`s that had already returned do not know. `Sync`, `Close` and the
+- If the disk fails, the `Update`s that had already returned do not know, but [`Logger`](#logger) does. `Sync`, `Close` and the
   following `Update`s give [`ErrFailed`](08-errors.md#disk-problems).
 - If 64 MB are written before that time, the `Update` that reaches them waits for the disk.
 - It cannot be used with `Shared`. With `ReadOnly`, with `NoSync` and in memory it changes nothing.
@@ -109,6 +111,52 @@ if err := clients.Insert(&Client{Name: "Anna"}); err != nil {
 if err := db.Sync(); err != nil { // now it is on disk, with everything before it
 	return err
 }
+```
+
+### `Logger`
+
+With a `Logger`, goisam writes a line for each `Update` or `View` that takes longer than `SlowTx`,
+also those that a `Store` or a query make on their own. It says which line of your program made it:
+
+```go
+db, err := goisam.Open("data.db", &goisam.Options{
+	Logger: slog.Default(),
+	SlowTx: 500 * time.Millisecond,
+})
+```
+
+```text
+WARN goisam: slow Update at=shop/web.go:88 total=901ms wait=0s run=901ms commit=0s
+WARN goisam: slow Update at=shop/shop.go:243 total=907ms wait=901ms run=0s commit=6ms
+```
+
+In an `Update` it also says where the time went. Here the second one was not slow: it waited for the
+first.
+
+| If it is high | It means | What to do |
+|---|---|---|
+| `wait` | Another `Update` had the turn | Find the one with a high `run`, and make it shorter |
+| `run` | Your function takes long | See with [`Explain`](04-queries.md#slow-queries) whether an index is missing |
+| `commit` | The disk is slow, or there is a lot to write | Group the writes, or [`SyncEvery`](#syncevery) |
+
+- If it ended with an error, it is there too, in `err`.
+- A `View` that walks a query includes what your loop does with each record.
+- `CheckContext`, `CopyTo` and `Backup` are not told: they are expected to take long.
+- If the disk fails, an error is written right away. With `SyncEvery` it is the only way to know
+  before the next `Update`.
+- Your `slog` handler must not use the same database.
+
+[`DB.Stats`](12-reference.md#dbstats) counts what has been done since the file was opened: reads,
+writes, how long they have waited for the turn (`TurnWait`) and for the disk (`SyncTime`), and how
+many gave `ErrBusy`. `OldestRead` finds a `View` that never ends, which makes the file grow. To see it
+from outside, `expvar` is enough:
+
+```go
+s := db.Stats()
+if s.OldestRead > time.Minute {
+	log.Printf("%d reads open, the oldest one for %v", s.OpenReads, s.OldestRead)
+}
+expvar.Publish("goisam", expvar.Func(func() any { return db.Stats() })) // in /debug/vars
 ```
 
 ## In memory

@@ -42,6 +42,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"runtime"
 	"slices"
@@ -202,6 +203,18 @@ type Options struct {
 	// file meanwhile, not even to read it; with Shared, it reads alongside the
 	// others, and only the "-readers" file has to be writable.
 	ReadOnly bool
+
+	// Logger receives a warning for each Update or View that takes longer than
+	// SlowTx, with the line of the program that made it and where the time went:
+	// waiting for the write turn, running f, and committing. It also receives an
+	// error, right away, if the file cannot be written any more (ErrFailed), which
+	// with SyncEvery would not be known until the next Update. With nil nothing is
+	// measured. The handler must not use this database.
+	Logger *slog.Logger
+
+	// SlowTx is how long a transaction has to take for Logger to be told
+	// (0 = DefaultSlowTx, negative = never).
+	SlowTx time.Duration
 }
 
 // pager translates the options to those of the pager.
@@ -213,6 +226,7 @@ func (o *Options) pager() *pager.Options {
 	return &pager.Options{
 		PageSize: o.PageSize, CachePages: o.CachePages, TxPages: o.TxPages, NoSync: o.NoSync, SyncEvery: o.SyncEvery,
 		FileMode: o.FileMode, BusyTimeout: busy, Shared: o.Shared, ReadOnly: o.ReadOnly,
+		OnFail: o.onFail(),
 	}
 }
 
@@ -223,6 +237,7 @@ type DB struct {
 	readOnly  bool
 	mustExist bool // the tables are not created either
 	defs      table.Cache
+	watch     watcher
 
 	// updater is the goroutine that is within an Update, or 0. It is only used to
 	// report right away an error that would otherwise have to be waited for or
@@ -251,7 +266,7 @@ func Open(path string, opts *Options) (*DB, error) {
 		}
 		return nil, err
 	}
-	return &DB{p: p, path: path, readOnly: o.ReadOnly, mustExist: o.MustExist}, nil
+	return &DB{p: p, path: path, readOnly: o.ReadOnly, mustExist: o.MustExist, watch: o.watcher()}, nil
 }
 
 // memoryName is the name that the backups of a database in memory start with.
@@ -277,7 +292,7 @@ func OpenMemory(opts *Options) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &DB{p: p, path: memoryName}, nil
+	return &DB{p: p, path: memoryName, watch: opts.watcher()}, nil
 }
 
 // memoryOptions translates the options of a database in memory.
@@ -311,7 +326,8 @@ func (db *DB) Close() error {
 	return db.p.Close()
 }
 
-// Stats returns internal counters, as they were at the end of the last Update.
+// Stats returns internal counters: those of the file, as they were at the end of
+// the last Update, and what has been done since it was opened, up to now.
 func (db *DB) Stats() Stats { return db.p.Stats() }
 
 // Tx is a transaction.
@@ -363,7 +379,7 @@ func (db *DB) Update(f func(tx *Tx) error) error { return db.UpdateContext(conte
 // write turn, while the queries of f read, and right before the commit. Then it
 // saves nothing and returns ctx.Err(). Once the commit has started, it goes on
 // to the end. Within f, tx.Context() returns ctx.
-func (db *DB) UpdateContext(ctx context.Context, f func(tx *Tx) error) error {
+func (db *DB) UpdateContext(ctx context.Context, f func(tx *Tx) error) (err error) {
 	if db.readOnly {
 		return fmt.Errorf("%w: the file is open with ReadOnly", ErrReadOnly)
 	}
@@ -371,16 +387,28 @@ func (db *DB) UpdateContext(ctx context.Context, f func(tx *Tx) error) error {
 	if me != 0 && db.updater.Load() == me {
 		return ErrNeedWith
 	}
+	var times *txTimes
+	if db.watch.slow > 0 {
+		times = &txTimes{start: time.Now()}
+		defer func() { db.watch.report(ctx, "Update", times, err) }()
+	}
 	tx, err := table.BeginWriteContext(ctx, db.p, &db.defs)
 	if err != nil {
 		return err
+	}
+	if times != nil {
+		times.turn = time.Now()
 	}
 	defer tx.Rollback() // after the Commit it does nothing
 	// It is removed before letting go of the turn. The CompareAndSwap is there
 	// because, after the Commit, that of another goroutine can already be in place.
 	db.updater.Store(me)
 	defer db.updater.CompareAndSwap(me, 0)
-	if err := f(&Tx{tx, db, ctx}); err != nil {
+	err = f(&Tx{tx, db, ctx})
+	if times != nil {
+		times.commit = time.Now()
+	}
+	if err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -478,9 +506,13 @@ func (db *DB) View(f func(tx *Tx) error) error { return db.ViewContext(context.B
 
 // ViewContext is View, and the queries of f stop with ctx.Err() when ctx ends.
 // Within f, tx.Context() returns ctx.
-func (db *DB) ViewContext(ctx context.Context, f func(tx *Tx) error) error {
+func (db *DB) ViewContext(ctx context.Context, f func(tx *Tx) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if db.watch.slow > 0 {
+		times := &txTimes{start: time.Now()}
+		defer func() { db.watch.report(ctx, "View", times, err) }()
 	}
 	tx, err := table.BeginRead(db.p, &db.defs)
 	if err != nil {

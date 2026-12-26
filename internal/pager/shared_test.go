@@ -86,7 +86,7 @@ func TestSharedWritersTakeTurns(t *testing.T) {
 	for i := range 20 { // the ErrBusy has left no lock
 		replaceRoot(t, []*Pager{a, b}[i%2], byte(i))
 	}
-	if got := a.Stats(); got != func() Stats { s := b.Stats(); s.CachePages = got.CachePages; return s }() {
+	if got := a.Stats(); pagesOf(got) != func() Stats { s := pagesOf(b.Stats()); s.CachePages = got.CachePages; return s }() {
 		t.Fatalf("different states: %+v %+v", got, b.Stats())
 	}
 }

@@ -357,7 +357,7 @@ if err := db.Sync(); err != nil { // ara és al disc
 
 `func (db *DB) Stats() Stats`
 
-Comptadors interns: pàgines, espai lliure, memòria cau, versió del format...
+Comptadors interns: pàgines, espai lliure, memòria cau, versió del format... I [el que s'ha fet](07-file.md#logger) des que es va obrir el fitxer: lectures, escriptures, esperes.
 
 ```go
 s := db.Stats()

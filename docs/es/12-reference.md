@@ -357,7 +357,7 @@ if err := db.Sync(); err != nil { // ahora está en el disco
 
 `func (db *DB) Stats() Stats`
 
-Contadores internos: páginas, espacio libre, caché, versión del formato...
+Contadores internos: páginas, espacio libre, caché, versión del formato... Y [lo que se ha hecho](07-file.md#logger) desde que se abrió el fichero: lecturas, escrituras, esperas.
 
 ```go
 s := db.Stats()

@@ -204,6 +204,10 @@ type Options struct {
 	// previous version of the format, to convert them.
 	ReadOld bool
 
+	// OnFail is called once, with the error, when the Pager becomes unusable. The
+	// write turn may be held, so it must not use the Pager.
+	OnFail func(error)
+
 	wrap func(disk) disk // for the tests: it simulates errors and power cuts
 }
 
@@ -485,6 +489,9 @@ type Pager struct {
 	counts  counts
 	synced  Meta           // with group commit, the last durable one, with its counts: see visible
 	readers map[uint64]int // txid -> number of readers
+	oldest  *ReadTx        // open readers of this process, from the oldest one
+	newest  *ReadTx
+	act     activity
 	closed  bool
 	failed  error
 	writing bool   // there is a writer in this process: nobody else can commit
@@ -496,6 +503,16 @@ type Pager struct {
 	flPages  []PageID         // free list chain of the current meta
 	flTxID   uint64           // meta that free, pending and flPages correspond to
 	fileSize int64
+
+	onFail func(error)
+	epoch  time.Time // the times are kept as what has gone by since then: it is cheaper than time.Now
+}
+
+// activity is the part of Stats that counts what has been done since Open.
+type activity struct {
+	reads, writes, busy, syncs uint64
+	openReads                  int
+	turnWait, syncTime         time.Duration
 }
 
 func newPager(f *os.File, d disk, o Options, m Meta, fileSize int64) *Pager {
@@ -528,6 +545,8 @@ func newPager(f *os.File, d disk, o Options, m Meta, fileSize int64) *Pager {
 		fileSize: fileSize,
 		flTxID:   m.TxID,
 		durable:  unknownTxID,
+		onFail:   o.OnFail,
+		epoch:    time.Now(),
 	}
 }
 
@@ -795,6 +814,17 @@ type Stats struct {
 	PendingPages  int // freed but still visible to some reader
 	FreelistPages int // pages that hold the free list
 	CachePages    int
+
+	// What this process has done since it opened the file. Those of the other
+	// processes, with Shared, are not counted.
+	Reads      uint64        // read transactions begun, also those of Check, Backup...
+	Writes     uint64        // write transactions that have got their turn
+	Busy       uint64        // those that have not, and have given ErrBusy
+	TurnWait   time.Duration // what all of them have waited for it
+	Syncs      uint64        // times that the disk has been waited for (fsync)
+	SyncTime   time.Duration // how long it has taken, in all
+	OpenReads  int           // read transactions open now
+	OldestRead time.Duration // how long the oldest of them has been open: the space freed meanwhile is not reused
 }
 
 // counts are the page counters that each writer publishes when it finishes.
@@ -820,16 +850,25 @@ func (p *Pager) visible() (Meta, counts) {
 	return p.meta, p.counts
 }
 
-// Stats waits for nobody: the counters are those at the end of the last write
-// transaction, and they always correspond to TxID.
+// Stats waits for nobody: the counters of pages are those at the end of the last
+// write transaction, and they always correspond to TxID. Those of what has been
+// done since Open are of this moment.
 func (p *Pager) Stats() Stats {
 	p.mu.Lock()
 	if !p.closed {
 		p.refresh() // if it fails, the last known state is given
 	}
 	m, c := p.visible()
+	a := p.act
+	var oldest time.Duration
+	if p.oldest != nil {
+		oldest = time.Since(p.epoch) - p.oldest.begun
+	}
 	p.mu.Unlock()
 	return Stats{
+		Reads: a.reads, Writes: a.writes, Busy: a.busy, TurnWait: a.turnWait,
+		Syncs: a.syncs, SyncTime: a.syncTime, OpenReads: a.openReads, OldestRead: oldest,
+
 		Format:        int(m.format),
 		PageSize:      p.pageSize,
 		TxID:          m.TxID,
@@ -871,7 +910,14 @@ func (p *Pager) sync() error {
 	if p.noSync {
 		return nil
 	}
-	if err := p.d.Sync(); err != nil {
+	start := time.Since(p.epoch)
+	err := p.d.Sync()
+	took := time.Since(p.epoch) - start
+	p.mu.Lock()
+	p.act.syncs++
+	p.act.syncTime += took
+	p.mu.Unlock()
+	if err != nil {
 		// After a failed fsync the kernel may have dropped dirty pages: going on would
 		// be dangerous.
 		return p.fail(err)
@@ -931,10 +977,14 @@ func (p *Pager) writeMetaAt(m Meta, slot uint64) error {
 // fail makes the Pager unusable and returns err.
 func (p *Pager) fail(err error) error {
 	p.mu.Lock()
-	if p.failed == nil {
+	first := p.failed == nil
+	if first {
 		p.failed = err
 	}
 	p.mu.Unlock()
+	if first && p.onFail != nil {
+		p.onFail(err)
+	}
 	return err
 }
 
@@ -946,10 +996,14 @@ type ReadTx struct {
 	p    *Pager
 	meta Meta
 	done atomic.Bool
+
+	begun      time.Duration // since Pager.epoch
+	prev, next *ReadTx       // the open readers before and after this one
 }
 
 // BeginRead opens a snapshot. It must be closed with Close.
 func (p *Pager) BeginRead() (*ReadTx, error) {
+	begun := time.Since(p.epoch) // without p.mu, which all the readers want
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
@@ -960,7 +1014,16 @@ func (p *Pager) BeginRead() (*ReadTx, error) {
 	}
 	m, _ := p.visible()
 	p.readers[m.TxID]++
-	return &ReadTx{p: p, meta: m}, nil
+	t := &ReadTx{p: p, meta: m, begun: begun, prev: p.newest}
+	if t.prev != nil {
+		t.prev.next = t
+	} else {
+		p.oldest = t
+	}
+	p.newest = t
+	p.act.reads++
+	p.act.openReads++
+	return t, nil
 }
 
 func (t *ReadTx) Meta() Meta    { return t.meta }
@@ -984,6 +1047,18 @@ func (t *ReadTx) Close() error {
 	p := t.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if t.prev != nil {
+		t.prev.next = t.next
+	} else {
+		p.oldest = t.next
+	}
+	if t.next != nil {
+		t.next.prev = t.prev
+	} else {
+		p.newest = t.prev
+	}
+	t.prev, t.next = nil, nil // whoever keeps t does not keep the others
+	p.act.openReads--
 	if p.readers[t.meta.TxID]--; p.readers[t.meta.TxID] <= 0 {
 		delete(p.readers, t.meta.TxID)
 		return p.leaveReader()
@@ -1022,7 +1097,9 @@ func (p *Pager) BeginWriteContext(ctx context.Context) (*WriteTx, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	start := time.Since(p.epoch)
 	if err := p.lockWriterContext(ctx); err != nil {
+		p.waited(start, err)
 		return nil, err
 	}
 	p.mu.Lock()
@@ -1037,6 +1114,7 @@ func (p *Pager) BeginWriteContext(ctx context.Context) (*WriteTx, error) {
 	}
 	p.mu.Unlock()
 	minR, err := p.enterWriter(ctx)
+	p.waited(start, err)
 	if err != nil {
 		p.unlockWriter()
 		return nil, err
@@ -1066,6 +1144,21 @@ func (p *Pager) BeginWriteContext(ctx context.Context) (*WriteTx, error) {
 		spilled:  make(map[PageID]struct{}),
 		freedSet: make(map[PageID]struct{}),
 	}, nil
+}
+
+// waited counts a wait for the write turn, from start. If err is not nil, it has
+// not been got.
+func (p *Pager) waited(start time.Duration, err error) {
+	took := time.Since(p.epoch) - start
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.act.turnWait += took
+	switch {
+	case err == nil:
+		p.act.writes++
+	case errors.Is(err, ErrBusy):
+		p.act.busy++
+	}
 }
 
 // TxID is the identifier that this transaction will have if it is committed.

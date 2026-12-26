@@ -40,6 +40,8 @@ db, err := goisam.Open("data.db", &goisam.Options{
 | `FileMode` | `0600` | Permisos en crear-lo |
 | `PageSize` | 4096 | Mida de pàgina en crear-lo. Rarament cal tocar-la |
 | `SyncEvery` | `0` | Els `Update` no esperen el disc: [hi arriben junts](#syncevery), com a molt al cap d'aquest temps, aproximadament |
+| `Logger` | `nil` | On s'avisa del [que va lent](#logger), i de seguida si el disc falla |
+| `SlowTx` | 1 s | Quant ha de trigar un `Update` o un `View` perquè s'avisi a `Logger` (negatiu = mai) |
 | `NoSync` | `false` | No espera el disc. Només per a [tests](09-recipes.md#tests) |
 
 Amb `NoSync`, un tall de corrent pot malmetre el fitxer sencer, no només perdre els
@@ -96,7 +98,7 @@ Amb canvis petits és unes 100 vegades més ràpid: aquí hi ha [les xifres](#ve
   també quan el programa s'atura amb un senyal.
 - Els altres veuen cada canvi de seguida, abans que sigui al disc.
 - El fitxer pot ocupar més, perquè el que hi ha al disc no es reutilitza fins a la vegada següent.
-- Si el disc falla, els `Update` que ja havien tornat no se n'assabenten. `Sync`, `Close` i els
+- Si el disc falla, els `Update` que ja havien tornat no se n'assabenten, però [`Logger`](#logger) sí. `Sync`, `Close` i els
   `Update` següents donen [`ErrFailed`](08-errors.md#problemes-amb-el-disc).
 - Si s'escriuen 64 MB abans d'aquest temps, l'`Update` que hi arriba espera el disc.
 - No es pot fer servir amb `Shared`. Amb `ReadOnly`, amb `NoSync` i en memòria no canvia res.
@@ -110,6 +112,51 @@ if err := clients.Insert(&Client{Name: "Anna"}); err != nil {
 if err := db.Sync(); err != nil { // ara és al disc, amb tot el que hi havia abans
 	return err
 }
+```
+
+### `Logger`
+
+Amb un `Logger`, goisam escriu una línia per a cada `Update` o `View` que triga més de `SlowTx`,
+també els que fan pel seu compte un `Store` o una consulta. Diu quina línia del vostre programa l'ha fet:
+
+```go
+db, err := goisam.Open("data.db", &goisam.Options{
+	Logger: slog.Default(),
+	SlowTx: 500 * time.Millisecond,
+})
+```
+
+```text
+WARN goisam: slow Update at=shop/web.go:88 total=901ms wait=0s run=901ms commit=0s
+WARN goisam: slow Update at=shop/shop.go:243 total=907ms wait=901ms run=0s commit=6ms
+```
+
+En un `Update` també diu on ha anat el temps. Aquí el segon no era lent: esperava el primer.
+
+| Si és alt | Vol dir | Què s'hi fa |
+|---|---|---|
+| `wait` | Un altre `Update` tenia el torn | Busqueu el que té el `run` alt, i feu-lo més curt |
+| `run` | La vostra funció triga | Mireu amb [`Explain`](04-queries.md#consultes-lentes) si hi falta un índex |
+| `commit` | El disc és lent, o hi ha molt per escriure | Agrupeu les escriptures, o [`SyncEvery`](#syncevery) |
+
+- Si ha acabat amb un error, també hi és, a `err`.
+- Un `View` que recorre una consulta inclou el que el vostre bucle fa amb cada registre.
+- De `CheckContext`, `CopyTo` i `Backup` no s'avisa: ja s'espera que triguin.
+- Si el disc falla, s'escriu un error de seguida. Amb `SyncEvery` és l'única manera de saber-ho
+  abans del pròxim `Update`.
+- El vostre gestor de `slog` no pot fer servir la mateixa base de dades.
+
+[`DB.Stats`](12-reference.md#dbstats) compta el que s'ha fet des que es va obrir el fitxer: lectures,
+escriptures, quant han esperat el torn (`TurnWait`) i el disc (`SyncTime`), i quantes han donat
+`ErrBusy`. `OldestRead` descobreix un `View` que no acaba mai, i que fa créixer el fitxer. Per
+veure-ho des de fora n'hi ha prou amb `expvar`:
+
+```go
+s := db.Stats()
+if s.OldestRead > time.Minute {
+	log.Printf("%d reads open, the oldest one for %v", s.OpenReads, s.OldestRead)
+}
+expvar.Publish("goisam", expvar.Func(func() any { return db.Stats() })) // in /debug/vars
 ```
 
 ## En memòria

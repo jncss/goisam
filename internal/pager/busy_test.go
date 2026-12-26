@@ -102,7 +102,7 @@ func TestStatsDuringWrite(t *testing.T) {
 	tx = mustBegin(t, p)
 	mustAlloc(t, tx, 3)
 	mustAlloc(t, tx, 4)
-	if s := check("with a writer", p); s != before {
+	if s := check("with a writer", p); pagesOf(s) != pagesOf(before) {
 		t.Fatalf("it changed without a commit: %+v, before %+v", s, before)
 	}
 	if err := tx.Rollback(); err != nil {
