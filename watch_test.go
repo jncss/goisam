@@ -127,7 +127,7 @@ func TestSlowTx(t *testing.T) {
 	// The one that waits says so. The one that makes it wait is slow too.
 	in, done := make(chan bool), make(chan error)
 	go func() {
-		done <- db.Update(func(*Tx) error { close(in); time.Sleep(2 * long); return nil })
+		done <- db.Update(func(*Tx) error { close(in); time.Sleep(5 * long); return nil })
 	}()
 	<-in
 	must(t, db.Update(func(*Tx) error { return nil }))
@@ -148,8 +148,9 @@ func TestSlowTx(t *testing.T) {
 
 	// One that gives up while it waits.
 	in = make(chan bool)
+	out := make(chan bool)
 	go func() {
-		done <- db.Update(func(*Tx) error { close(in); time.Sleep(2 * long); return nil })
+		done <- db.Update(func(*Tx) error { close(in); <-out; return nil })
 	}()
 	<-in
 	ctx, cancel := context.WithTimeout(context.Background(), long)
@@ -160,6 +161,7 @@ func TestSlowTx(t *testing.T) {
 	if s = log.one(t, "goisam: slow Update"); s.Wait < slow || s.Run != 0 || s.Commit != 0 || s.Err == "" {
 		t.Errorf("%+v", s)
 	}
+	close(out)
 	must(t, <-done)
 }
 

@@ -25,6 +25,7 @@ func TestActivity(t *testing.T) {
 	if _, err := p.BeginWrite(); !errors.Is(err, ErrBusy) {
 		t.Fatal(err)
 	}
+	p.busy = time.Minute // far from the limit of ctx: the clock of Windows goes in steps of 15 ms
 	ctx, cancel := context.WithTimeout(context.Background(), wait/2)
 	defer cancel()
 	if _, err := p.BeginWriteContext(ctx); !errors.Is(err, context.DeadlineExceeded) {
