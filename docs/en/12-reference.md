@@ -558,7 +558,7 @@ if err != nil {
 
 `func OpenAll[T any](db *DB) (*T, error)`
 
-Opens all the tables of a struct that embeds `Tables`, in a single transaction. With [`MustExist`](07-file.md#mustexist), if any is missing, `ErrNoTable`.
+Opens all the tables of a struct that embeds `Tables`, in a single transaction. With [`MustExist`](07-file.md#mustexist), if any is missing, `ErrNoTable`. It also fills in the [`Query` fields](05-transactions.md#a-field-for-each-index), one for each index.
 
 ```go
 type Shop struct {

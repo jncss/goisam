@@ -558,7 +558,7 @@ if err != nil {
 
 `func OpenAll[T any](db *DB) (*T, error)`
 
-Obre totes les taules d'una estructura que inclou `Tables`, en una sola transacció. Amb [`MustExist`](07-file.md#mustexist), si en falta alguna, `ErrNoTable`.
+Obre totes les taules d'una estructura que inclou `Tables`, en una sola transacció. Amb [`MustExist`](07-file.md#mustexist), si en falta alguna, `ErrNoTable`. També omple els [camps `Query`](05-transactions.md#un-camp-per-a-cada-índex), un per a cada índex.
 
 ```go
 type Shop struct {

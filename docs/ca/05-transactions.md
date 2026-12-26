@@ -106,6 +106,37 @@ err = shop.Update(func(s *Shop) error {
   ha de ser com a punter.
 - `shop.With(tx)` serveix si ja teniu una `tx` de `db.Update`.
 
+### Un camp per a cada índex
+
+El nom de l'índex a `By("client")` és un text: si està mal escrit, el programa compila, i
+l'error surt quan es fa aquella consulta. Si l'estructura té un camp `goisam.Query` per a
+l'índex, el nom només s'escriu un cop, al seu tag, amb el de la taula:
+
+```go
+type Shop struct {
+	goisam.Tables[Shop]
+	Clients  *goisam.Store[Client]  `goisam:"clients"`
+	Invoices *goisam.Store[Invoice] `goisam:"invoices"`
+
+	InvoicesByClient goisam.Query[Invoice] `goisam:"invoices,index=client"`
+}
+
+shop, err := goisam.OpenAll[Shop](db)
+if err != nil {
+	return err
+}
+n, err := shop.InvoicesByClient.Eq(7).Count() // el mateix que shop.Invoices.By("client")
+fmt.Println(n, err)
+```
+
+- Si el nom del camp està mal escrit, el programa no compila. Si ho està el de l'índex al tag,
+  `OpenAll` dona `ErrNoIndex` i no toca cap taula.
+- És una consulta com la que torna `By`: `Eq`, `Where`, `Reverse` o `GroupBy` funcionen igual, i
+  no canvien el camp.
+- Dins d'una transacció, feu servir la de `s`, com amb les taules: `s.InvoicesByClient`.
+- Els tipus dels valors es continuen comprovant en fer la consulta: `Eq("set")` compila.
+- És opcional, i `By` continua servint.
+
 ## Retorneu els errors
 
 Dins d'una transacció, una operació que falla (per exemple, un `Insert` amb la clau

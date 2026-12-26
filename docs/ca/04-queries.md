@@ -96,7 +96,8 @@ withTaxID, err := clients.By("taxid").After(nil).Slice() // els nil van els prim
 
 Els enters es poden donar de qualsevol tipus enter: `Eq(7)` funciona amb un camp
 `int64` o `uint`. La resta de tipus ha de coincidir amb el del camp; si no, dona
-`ErrKeyType`. Un índex que no existeix dona `ErrNoIndex`.
+`ErrKeyType`. Un índex que no existeix dona `ErrNoIndex`: amb
+[un camp per a cada índex](05-transactions.md#un-camp-per-a-cada-índex) ho sabreu en arrencar el programa.
 
 ## Filtrar
 

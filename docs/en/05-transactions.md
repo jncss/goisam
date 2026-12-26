@@ -107,6 +107,37 @@ err = shop.Update(func(s *Shop) error {
   example, has to be there as a pointer.
 - `shop.With(tx)` is for when you already have a `tx` from `db.Update`.
 
+### A field for each index
+
+The name of an index in `By("client")` is a text: if it is misspelt, the program compiles, and the
+error comes when that query is made. If the struct has a `goisam.Query` field for the index, the
+name is written only once, in its tag, with that of the table:
+
+```go
+type Shop struct {
+	goisam.Tables[Shop]
+	Clients  *goisam.Store[Client]  `goisam:"clients"`
+	Invoices *goisam.Store[Invoice] `goisam:"invoices"`
+
+	InvoicesByClient goisam.Query[Invoice] `goisam:"invoices,index=client"`
+}
+
+shop, err := goisam.OpenAll[Shop](db)
+if err != nil {
+	return err
+}
+n, err := shop.InvoicesByClient.Eq(7).Count() // the same as shop.Invoices.By("client")
+fmt.Println(n, err)
+```
+
+- If the name of the field is misspelt, the program does not compile. If it is that of the index in
+  the tag, `OpenAll` gives `ErrNoIndex`, and touches no table.
+- It is a query like the one `By` returns: `Eq`, `Where`, `Reverse` or `GroupBy` work the same, and
+  they do not change the field.
+- Within a transaction, use the one from `s`, as with the tables: `s.InvoicesByClient`.
+- The types of the values are still checked when the query is made: `Eq("seven")` compiles.
+- It is optional, and `By` still works.
+
 ## Return the errors
 
 Within a transaction, an operation that fails (for example, an `Insert` with a repeated

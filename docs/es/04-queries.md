@@ -96,7 +96,8 @@ withTaxID, err := clients.By("taxid").After(nil).Slice() // los nil van los prim
 
 Los enteros se pueden dar de cualquier tipo entero: `Eq(7)` funciona con un campo
 `int64` o `uint`. Los demás tipos tienen que coincidir con el del campo; si no, da
-`ErrKeyType`. Un índice que no existe da `ErrNoIndex`.
+`ErrKeyType`. Un índice que no existe da `ErrNoIndex`: con
+[un campo para cada índice](05-transactions.md#un-campo-para-cada-índice) lo sabrás al arrancar el programa.
 
 ## Filtrar
 

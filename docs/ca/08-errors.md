@@ -68,7 +68,7 @@ Surten de seguida, la primera vegada que s'executa aquell codi:
 |---|---|
 | `ErrSchema` | Un tag està mal escrit, l'estructura no encaixa amb la taula que hi ha, o el camp que es dona a `Join` no té `ref` a l'altra |
 | `ErrNeedWith` | Dins d'un `Update` hi falta un [`With(tx)`](05-transactions.md#feu-servir-sempre-with), o la `tx` és d'un altre fitxer, o les dues taules d'un `Join` no són a la mateixa, o s'hi ha cridat `Update` o `Close`. Tornar-ho a provar no hi fa res |
-| `ErrNoIndex` | `By` amb un índex que no existeix |
+| `ErrNoIndex` | `By`, o el [tag d'una consulta](05-transactions.md#un-camp-per-a-cada-índex) d'`OpenAll`, amb un índex que no existeix |
 | `ErrKeyType` | Es cerca un valor d'un tipus que no és el del camp |
 | `ErrBadRow` | El registre no es pot desar, o `Modify` o `Query.Update` n'han canviat la clau primària |
 | `ErrSumOverflow` | El resultat de `Sum` o `GroupBy` no cap al tipus dels valors |

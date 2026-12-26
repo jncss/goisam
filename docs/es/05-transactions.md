@@ -106,6 +106,37 @@ err = shop.Update(func(s *Shop) error {
   tiene que estar como puntero.
 - `shop.With(tx)` sirve si ya tienes una `tx` de `db.Update`.
 
+### Un campo para cada índice
+
+El nombre del índice en `By("client")` es un texto: si está mal escrito, el programa compila, y
+el error sale cuando se hace esa consulta. Si la estructura tiene un campo `goisam.Query` para
+el índice, el nombre solo se escribe una vez, en su tag, con el de la tabla:
+
+```go
+type Shop struct {
+	goisam.Tables[Shop]
+	Clients  *goisam.Store[Client]  `goisam:"clients"`
+	Invoices *goisam.Store[Invoice] `goisam:"invoices"`
+
+	InvoicesByClient goisam.Query[Invoice] `goisam:"invoices,index=client"`
+}
+
+shop, err := goisam.OpenAll[Shop](db)
+if err != nil {
+	return err
+}
+n, err := shop.InvoicesByClient.Eq(7).Count() // lo mismo que shop.Invoices.By("client")
+fmt.Println(n, err)
+```
+
+- Si el nombre del campo está mal escrito, el programa no compila. Si lo está el del índice en el
+  tag, `OpenAll` da `ErrNoIndex` y no toca ninguna tabla.
+- Es una consulta como la que devuelve `By`: `Eq`, `Where`, `Reverse` o `GroupBy` funcionan igual, y
+  no cambian el campo.
+- Dentro de una transacción, usa la de `s`, como con las tablas: `s.InvoicesByClient`.
+- Los tipos de los valores se siguen comprobando al hacer la consulta: `Eq("siete")` compila.
+- Es opcional, y `By` sigue sirviendo.
+
 ## Devuelve los errores
 
 Dentro de una transacción, una operación que falla (por ejemplo, un `Insert` con la clave

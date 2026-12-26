@@ -275,3 +275,163 @@ func TestOpenAllRenames(t *testing.T) {
 	}
 	must(t, db.Check())
 }
+
+type agenda struct {
+	Tables[agenda]
+	ByCity   Query[client]  `goisam:"clients,index=city_name"` // before its table
+	Clients  *Store[client] `goisam:"clients"`
+	Invoices *Store[invoice]
+	agendaQueries
+	last  Query[client] // not exported and without a tag: it is of the program
+	Mine  struct{ Query[client] }
+	Other Query[client] `goisam:"-"`
+}
+
+type agendaQueries struct {
+	ByClient Query[invoice] `goisam:"Invoices,index=client"`
+}
+
+func TestOpenAllQueries(t *testing.T) {
+	db := emptyDB(t)
+	b, err := OpenAll[agenda](db)
+	must(t, err)
+	must(t, b.Clients.Insert(&client{Name: "Anna", City: "Girona"}, &client{Name: "Pere", City: "Vic"},
+		&client{Name: "Marta", City: "Girona"}))
+	must(t, b.Invoices.Insert(&invoice{Client: 1}, &invoice{Client: 3}, &invoice{Client: 1}))
+
+	names := func(q Query[client]) string {
+		t.Helper()
+		var out []string
+		for _, c := range must2(q.Slice()) {
+			out = append(out, c.Name)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := names(b.ByCity.Eq("Girona")); got != "Anna Marta" {
+		t.Fatal(got)
+	}
+	if got := names(b.ByCity.Reverse().Limit(1)); got != "Pere" {
+		t.Fatal(got)
+	}
+	if got := names(b.ByCity); got != "Anna Marta Pere" { // the ones before have not changed it
+		t.Fatal(got)
+	}
+	if p := must2(b.ByCity.Eq("Vic").Explain()); p.Index != "city_name" {
+		t.Fatal(p)
+	}
+	if n := must2(b.ByClient.Eq(1).Count()); n != 2 {
+		t.Fatal(n)
+	}
+	if b.last.s != nil || b.Mine.s != nil || b.Other.s != nil {
+		t.Fatal("OpenAll must not touch them")
+	}
+
+	// Within a transaction they see what it has written, and are undone with it.
+	fail := errors.New("no")
+	err = b.Update(func(tx *agenda) error {
+		must(t, tx.Clients.Insert(&client{Name: "Joan", City: "Vic"}))
+		if got := names(tx.ByCity.Eq("Vic")); got != "Joan Pere" {
+			t.Error(got)
+		}
+		if n := must2(tx.ByClient.Eq(1).Delete()); n != 2 {
+			t.Error(n)
+		}
+		must(t, tx.View(func(tx *agenda) error {
+			if n := must2(tx.ByClient.Count()); n != 1 {
+				t.Error(n)
+			}
+			return nil
+		}))
+		// The ones from outside are not in it, as with a Store.
+		if _, err := b.ByCity.Count(); !errors.Is(err, ErrNeedWith) {
+			t.Error(err)
+		}
+		return fail
+	})
+	if err != fail {
+		t.Fatal(err)
+	}
+	if got := names(b.ByCity.Eq("Vic")); got != "Pere" {
+		t.Fatal(got)
+	}
+	if n := must2(b.ByClient.Count()); n != 3 {
+		t.Fatal(n)
+	}
+	must(t, db.View(func(tx *Tx) error {
+		if got := names(b.With(tx).ByCity.Eq("Vic")); got != "Pere" {
+			t.Error(got)
+		}
+		return nil
+	}))
+}
+
+func TestOpenAllQueryErrors(t *testing.T) {
+	db := emptyDB(t)
+	try := func(kind error, want string, _ any, err error) {
+		t.Helper()
+		if !errors.Is(err, kind) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v, want %q", err, want)
+		}
+	}
+	type noTag struct {
+		Clients *Store[client] `goisam:"clients"`
+		Q       Query[client]
+	}
+	type noIndex struct {
+		Clients *Store[client] `goisam:"clients"`
+		Q       Query[client]  `goisam:"clients"`
+	}
+	type emptyIndex struct {
+		Clients *Store[client] `goisam:"clients"`
+		Q       Query[client]  `goisam:"clients,index="`
+	}
+	type noTable struct {
+		Clients *Store[client] `goisam:"clients"`
+		Q       Query[client]  `goisam:"client,index=city_name"`
+	}
+	type otherType struct {
+		Clients *Store[client] `goisam:"clients"`
+		Q       Query[invoice] `goisam:"clients,index=city_name"`
+	}
+	type misspelt struct {
+		Clients *Store[client] `goisam:"clients"`
+		Q       Query[client]  `goisam:"clients,index=ctiy"`
+	}
+	type private struct {
+		Clients *Store[client] `goisam:"clients"`
+		q       Query[client]  `goisam:"clients,index=city_name"`
+	}
+	type pointer struct {
+		Clients *Store[client] `goisam:"clients"`
+		Q       *Query[client] `goisam:"clients,index=city_name"`
+	}
+	type AgendaQueries struct {
+		ByClient Query[invoice] `goisam:"Invoices,index=client"`
+	}
+	type embedded struct {
+		Invoices *Store[invoice]
+		*AgendaQueries
+	}
+	const tag = "the table and the index"
+	a, err := OpenAll[noTag](db)
+	try(ErrSchema, tag, a, err)
+	b, err := OpenAll[noIndex](db)
+	try(ErrSchema, tag, b, err)
+	c, err := OpenAll[emptyIndex](db)
+	try(ErrSchema, tag, c, err)
+	d, err := OpenAll[noTable](db)
+	try(ErrSchema, `there is no table "client"`, d, err)
+	e, err := OpenAll[otherType](db)
+	try(ErrSchema, "are goisam.client", e, err)
+	f, err := OpenAll[misspelt](db)
+	try(ErrNoIndex, `misspelt.Q: goisam.client has no index "ctiy"`, f, err)
+	g, err := OpenAll[private](db)
+	try(ErrSchema, "must be exported", g, err)
+	h, err := OpenAll[pointer](db)
+	try(ErrSchema, "is not a *", h, err)
+	i, err := OpenAll[embedded](db)
+	try(ErrSchema, "without a pointer", i, err)
+	if db.Stats().TxID != 0 {
+		t.Fatal("nothing should have been created")
+	}
+}

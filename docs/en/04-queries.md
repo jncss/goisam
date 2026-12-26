@@ -95,7 +95,8 @@ withTaxID, err := clients.By("taxid").After(nil).Slice() // nil values go first
 
 Integers can be given in any integer type: `Eq(7)` works with an `int64` or a `uint`
 field. Other types must match that of the field; otherwise, you get `ErrKeyType`. An
-index that does not exist gives `ErrNoIndex`.
+index that does not exist gives `ErrNoIndex`: with [a field for each index](05-transactions.md#a-field-for-each-index)
+you find out when the program starts.
 
 ## Filtering
 

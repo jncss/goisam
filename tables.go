@@ -28,6 +28,15 @@ import (
 //		return s.Invoices.Insert(&inv)
 //	})
 //
+// It can also have a Query field for each index, with the name of the table and
+// that of the index in the tag. The compiler then checks the name of the field,
+// and OpenAll that of the index, which with Store.By is not known to be wrong
+// until the query is made:
+//
+//	ByClient goisam.Query[Invoice] `goisam:"invoices,index=client"`
+//
+//	n, err := shop.ByClient.Eq(7).Count() // shop.Invoices.By("client").Eq(7).Count()
+//
 // Within a transaction, s.Update and s.View carry on in it, instead of opening
 // another one. That way, a method of Shop that uses Update can be called both
 // on its own and from another one.
@@ -37,6 +46,7 @@ type Tables[T any] struct {
 	tx   *Tx     // nil = outside a transaction
 	path []int   // where Tables is within T
 	all  [][]int // where the Stores are
+	qs   [][]int // where the queries are
 }
 
 // tableStore is a *Store of any type. The methods model and open can be called
@@ -45,6 +55,32 @@ type tableStore interface {
 	model(name string) (*model, error)
 	open(db *DB, m *model) any
 	bind(tx *Tx) any
+}
+
+// tableQuery is a Query of any type. The method by can be called with an empty
+// one: it is Store.By, or an empty Query and false if store is not of its type.
+type tableQuery interface {
+	by(store any, index string) (any, bool)
+}
+
+func (Query[T]) by(store any, index string) (any, bool) {
+	s, ok := store.(*Store[T])
+	if !ok {
+		return Query[T]{}, false
+	}
+	return s.By(index), true
+}
+
+// bindTo changes the query itself: a new one in an interface would be an
+// allocation of its whole size for each query in each transaction.
+func (q *Query[T]) bindTo(tx *Tx) { q.s = q.s.With(tx) }
+
+// queryField is a Query field of the struct of OpenAll.
+type queryField struct {
+	path         []int
+	name         string
+	table, index string
+	fail         func(format string, args ...any) error
 }
 
 func (*Store[T]) model(name string) (*model, error) { return newModel(name, reflect.TypeFor[T]()) }
@@ -56,7 +92,19 @@ type isTables interface{ tablesOf() reflect.Type }
 
 func (*Tables[T]) tablesOf() reflect.Type { return reflect.TypeFor[T]() }
 
-var tableStoreType = reflect.TypeFor[tableStore]()
+var (
+	tableStoreType = reflect.TypeFor[tableStore]()
+	tableQueryType = reflect.TypeFor[tableQuery]()
+)
+
+// isQuery tells whether t is a Query, and not a struct that embeds one.
+func isQuery(t reflect.Type) bool {
+	if t.Kind() != reflect.Struct || !t.Implements(tableQueryType) {
+		return false
+	}
+	q, _ := reflect.Zero(t).Interface().(tableQuery).by(nil, "")
+	return reflect.TypeOf(q) == t
+}
 
 // OpenAll opens all the tables of T, which is a struct like the one in the
 // example of Tables, and creates or adapts those that need it. It does so in a
@@ -66,9 +114,14 @@ var tableStoreType = reflect.TypeFor[tableStore]()
 // The tag gives the name of the table; without a tag, it is that of the field,
 // and with "-" it is not opened. With goisam:"name,was=old", if the table is
 // still called old, it is renamed first (see Tx.RenameTable); was can be
-// repeated. T can also have other fields, which OpenAll
-// does not touch. Within a transaction a copy of T is used: if there is a
-// sync.Mutex or a field that has to be seen from outside, it must be a pointer.
+// repeated.
+//
+// The tag of a Query field is goisam:"table,index=name", and the table must be
+// one of those of T. If it does not have that index, OpenAll gives ErrNoIndex.
+//
+// T can also have other fields, which OpenAll does not touch. Within a
+// transaction a copy of T is used: if there is a sync.Mutex or a field that has
+// to be seen from outside, it must be a pointer.
 func OpenAll[T any](db *DB) (*T, error) {
 	typ := reflect.TypeFor[T]()
 	if typ.Kind() != reflect.Struct {
@@ -78,6 +131,7 @@ func OpenAll[T any](db *DB) (*T, error) {
 	var all [][]int
 	var models []*model
 	var renames [][]string // the was of each model
+	var queries []queryField
 	var tables *Tables[T]
 	var tablesPath []int
 	names := map[string]bool{}
@@ -135,8 +189,18 @@ func OpenAll[T any](db *DB) (*T, error) {
 					return err
 				}
 				all, models, renames = append(all, p), append(models, m), append(renames, was)
+			case isQuery(sf.Type) && (hasTag || sf.IsExported()):
+				if !sf.IsExported() {
+					return fail("it must be exported")
+				}
+				table, opt, _ := strings.Cut(tag, ",")
+				index, ok := strings.CutPrefix(opt, "index=")
+				if !ok || table == "" || index == "" {
+					return fail("the tag of a query must be the table and the index: goisam:\"table,index=name\"")
+				}
+				queries = append(queries, queryField{p, sf.Name, table, index, fail})
 			case hasTag:
-				return fail("it has a tag but is not a *goisam.Store")
+				return fail("it has a tag but is not a *goisam.Store or a goisam.Query")
 			case sf.Anonymous && hasStores(elem(sf.Type)) && sf.Type.Kind() == reflect.Pointer:
 				return fail("a struct with tables must be embedded without a pointer")
 			case sf.Anonymous && sf.Type.Kind() == reflect.Struct:
@@ -152,6 +216,21 @@ func OpenAll[T any](db *DB) (*T, error) {
 	}
 	if len(all) == 0 {
 		return nil, fmt.Errorf("%w: %v has no *goisam.Store field", ErrSchema, typ)
+	}
+	of := make([]int, len(queries)) // the table of each query
+	for i, q := range queries {
+		of[i] = slices.IndexFunc(models, func(m *model) bool { return m.def.Name == q.table })
+		if of[i] < 0 {
+			return nil, q.fail("there is no table %q in %v", q.table, typ)
+		}
+		m := models[of[i]]
+		store := reflect.Zero(typ.FieldByIndex(all[of[i]]).Type).Interface()
+		if _, ok := reflect.Zero(typ.FieldByIndex(q.path).Type).Interface().(tableQuery).by(store, ""); !ok {
+			return nil, q.fail("the records of the table %q are %v", q.table, m.typ)
+		}
+		if !slices.ContainsFunc(m.def.Indexes, func(ix Index) bool { return ix.Name == q.index }) {
+			return nil, fmt.Errorf("%w: field %v.%s: %v has no index %q", ErrNoIndex, typ, q.name, m.typ, q.index)
+		}
 	}
 	err := db.syncTables(func(tx *Tx) error {
 		have, err := tx.Tables()
@@ -194,19 +273,29 @@ func OpenAll[T any](db *DB) (*T, error) {
 		f := v.FieldByIndex(p)
 		f.Set(reflect.ValueOf(f.Interface().(tableStore).open(db, models[i])))
 	}
+	for i, q := range queries {
+		f := v.FieldByIndex(q.path)
+		query, _ := f.Interface().(tableQuery).by(v.FieldByIndex(all[of[i]]).Interface(), q.index)
+		f.Set(reflect.ValueOf(query))
+	}
 	if tables != nil {
 		*tables = Tables[T]{self: out, db: db, path: tablesPath, all: all}
+		for _, q := range queries {
+			tables.qs = append(tables.qs, q.path)
+		}
 	}
 	return out, nil
 }
 
-// hasStores tells whether t is a struct with some *Store field.
+// hasStores tells whether t is a struct with some *Store field, or some Query
+// with a tag.
 func hasStores(t reflect.Type) bool {
 	if t.Kind() != reflect.Struct {
 		return false
 	}
 	for i := range t.NumField() {
-		if t.Field(i).Type.Implements(tableStoreType) {
+		_, hasTag := t.Field(i).Tag.Lookup(tagName)
+		if typ := t.Field(i).Type; typ.Implements(tableStoreType) || hasTag && isQuery(typ) {
 			return true
 		}
 	}
@@ -223,7 +312,10 @@ func (g *Tables[T]) With(tx *Tx) *T {
 		f := v.FieldByIndex(p)
 		f.Set(reflect.ValueOf(f.Interface().(tableStore).bind(tx)))
 	}
-	*v.FieldByIndex(g.path).Addr().Interface().(*Tables[T]) = Tables[T]{self: out, db: g.db, tx: tx, path: g.path, all: g.all}
+	for _, p := range g.qs {
+		v.FieldByIndex(p).Addr().Interface().(interface{ bindTo(*Tx) }).bindTo(tx)
+	}
+	*v.FieldByIndex(g.path).Addr().Interface().(*Tables[T]) = Tables[T]{self: out, db: g.db, tx: tx, path: g.path, all: g.all, qs: g.qs}
 	return out
 }
 
