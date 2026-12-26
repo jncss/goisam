@@ -45,12 +45,15 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
   [Text indexes](docs/en/02-structs.md#text-indexes) ignore case and accents.
 - **Transactions**: all or nothing, and readers never wait for writers.
   [`OpenAll`](docs/en/05-transactions.md#without-with-openall) puts all the tables
-  together in them.
+  together in them, with [a field for each index](docs/en/05-transactions.md#a-field-for-each-index)
+  if you want the compiler to check their names.
 - **Survives crashes**: if the program dies or the power goes out, everything that was
   committed is there. It is tested with a power cut simulator.
 - **Several processes** at once on the same file.
 - **[In memory](docs/en/07-file.md#in-memory)** too, without a file, for tests and temporary data.
 - **Backups**, compressed and checked, while the database is in use.
+- **Tells what goes slowly**: with a [`Logger`](docs/en/07-file.md#logger), which line of your program
+  made each slow transaction, and whether it waited, ran or was saving.
 
 ## When to choose something else
 
@@ -98,7 +101,7 @@ view the data, to check, export, import, compact, back up, recover and upgrade f
 go install github.com/jncss/goisam/cmd/goisam@latest
 ```
 
-**Version 0.18.** The API is the one planned for 1.0, but until then it and the file format
+**Version 0.19.** The API is the one planned for 1.0, but until then it and the file format
 can still change, if using it shows a problem. Each change is explained in the
 [releases](https://github.com/jncss/goisam/releases).
 

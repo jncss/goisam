@@ -46,12 +46,15 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
   accents.
 - **Transaccions**: es fa tot o res, i els que llegeixen no esperen mai els que
   escriuen. [`OpenAll`](docs/ca/05-transactions.md#sense-with-openall) hi posa totes les
-  taules juntes.
+  taules juntes, amb [un camp per a cada índex](docs/ca/05-transactions.md#un-camp-per-a-cada-índex) si
+  voleu que el compilador en comprovi els noms.
 - **Resistent als talls**: si el programa mor o se'n va la llum, hi ha tot el que
   s'havia confirmat. Es prova amb un simulador de talls de corrent.
 - **Diversos processos** alhora sobre el mateix fitxer.
 - També **[en memòria](docs/ca/07-file.md#en-memòria)**, sense fitxer, per a tests i dades temporals.
 - **Còpies de seguretat** comprimides i comprovades, amb la base de dades en ús.
+- **Avisa del que va lent**: amb un [`Logger`](docs/ca/07-file.md#logger), quina línia del vostre programa
+  ha fet cada transacció lenta, i si esperava, treballava o desava.
 
 ## Quan és millor una altra cosa
 
@@ -99,7 +102,7 @@ veure les dades, comprovar, exportar, importar, compactar, copiar, recuperar i c
 go install github.com/jncss/goisam/cmd/goisam@latest
 ```
 
-**Versió 0.18.** L'API és la prevista per a la 1.0, però fins llavors ella i el format del
+**Versió 0.19.** L'API és la prevista per a la 1.0, però fins llavors ella i el format del
 fitxer encara poden canviar, si en fer-la servir surt algun problema. Cada canvi s'explica a les
 [versions publicades](https://github.com/jncss/goisam/releases).
 

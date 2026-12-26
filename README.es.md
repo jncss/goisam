@@ -47,12 +47,15 @@ n, err := clients.Where(func(c *Client) bool { return c.TaxID == nil }).Delete()
   acentos.
 - **Transacciones**: se hace todo o nada, y los que leen no esperan nunca a los que
   escriben. [`OpenAll`](docs/es/05-transactions.md#sin-with-openall) pone en ellas todas las
-  tablas juntas.
+  tablas juntas, con [un campo para cada índice](docs/es/05-transactions.md#un-campo-para-cada-índice) si
+  quieres que el compilador compruebe sus nombres.
 - **Resistente a los cortes**: si el programa muere o se va la luz, está todo lo que
   se había confirmado. Se prueba con un simulador de cortes de corriente.
 - **Varios procesos** a la vez sobre el mismo fichero.
 - También **[en memoria](docs/es/07-file.md#en-memoria)**, sin fichero, para tests y datos temporales.
 - **Copias de seguridad** comprimidas y comprobadas, con la base de datos en uso.
+- **Avisa de lo que va lento**: con un [`Logger`](docs/es/07-file.md#logger), qué línea de tu programa ha
+  hecho cada transacción lenta, y si esperaba, trabajaba o guardaba.
 
 ## Cuándo es mejor otra cosa
 
@@ -102,7 +105,7 @@ exportar, importar, compactar, copiar, recuperar y convertir ficheros, borrar ta
 go install github.com/jncss/goisam/cmd/goisam@latest
 ```
 
-**Versión 0.18.** La API es la prevista para la 1.0, pero hasta entonces ella y el formato del
+**Versión 0.19.** La API es la prevista para la 1.0, pero hasta entonces ella y el formato del
 fichero aún pueden cambiar, si al usarla surge algún problema. Cada cambio se explica en las
 [versiones publicadas](https://github.com/jncss/goisam/releases).
 
