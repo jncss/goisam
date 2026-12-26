@@ -1,5 +1,5 @@
 // The goisam command shows, checks, dumps, loads, compacts, backs up, restores and
-// upgrades goisam files, drops and renames tables, and writes their Go structs.
+// upgrades database files, drops and renames tables, and writes their Go structs.
 //
 //	goisam show file [table]        shows the tables, or the records of one
 //	goisam check file               checks that the file is correct
